@@ -319,6 +319,153 @@ func TestCriticalLegacyImport(t *testing.T) {
 			t.Fatalf("the group's last owner was banned: %v", err)
 		}
 	})
+	t.Run("AK-J50-C04_a_ban_of_unknown_start_stays_unknown_wherever_it_is_read_and_is_enforced_from_its_import", func(t *testing.T) {
+		target := newSCIMTarget()
+		f := newFixture(t, withTarget(target)...)
+		f.startFleet(t)
+		f.synced(t)
+		_, session := f.rootOwner(t)
+		live := f.user(t)
+		target.await(t, live.ID)
+		token := f.signIn(t, live)
+		proof := f.resetProof(t, live.Email)
+		reason := "legacy: disabled"
+		unknown := iam.BanState{Reason: &reason}
+		// A new account takes it as it is; an existing one by a merge.
+		before := time.Now()
+		inserted := f.importRows(t, false, iam.ImportUser{Username: "disabledundated", Ban: &unknown})[0]
+		wantRow(t, inserted, iam.ImportInserted, "")
+		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, Ban: &unknown})[0], iam.ImportMerged, "")
+		after := time.Now()
+		banned := []string{inserted.UserID, live.ID}
+		for _, id := range banned {
+			u, err := f.auth.User(t.Context(), iam.UserByID(id))
+			noError(t, err)
+			if b := u.Ban; b == nil || banStart(t, b) != "null" || b.Until != nil || b.Reason == nil || *b.Reason != reason || b.By != nil || u.ExpiredBan != nil {
+				t.Fatalf("ban of %s is %+v, want the open-ended %q of unknown start", id, u.Ban, reason)
+			}
+			var entry struct {
+				Ban map[string]json.RawMessage `json:"ban"`
+			}
+			r := f.call(t, "GET", "/admin/users/"+id, session.AccessToken, nil)
+			r.want(t, http.StatusOK, "")
+			decode(t, r.body, &entry)
+			if string(entry.Ban["at"]) != "null" {
+				t.Fatalf("GET /admin/users/{id} answered %s", r.body)
+			}
+		}
+		// In force: listed as banned, never as active, at the same unknown start.
+		var list struct {
+			Data []struct {
+				ID  string                     `json:"id"`
+				Ban map[string]json.RawMessage `json:"ban"`
+			} `json:"data"`
+		}
+		r := f.call(t, "GET", "/admin/users?status=banned", session.AccessToken, nil)
+		r.want(t, http.StatusOK, "")
+		decode(t, r.body, &list)
+		var listed []string
+		for _, e := range list.Data {
+			if string(e.Ban["at"]) != "null" {
+				t.Fatalf("GET /admin/users?status=banned answered %s", r.body)
+			}
+			listed = append(listed, e.ID)
+		}
+		slices.Sort(listed)
+		slices.Sort(banned)
+		if !slices.Equal(listed, banned) {
+			t.Fatalf("status=banned lists %v, want %v", listed, banned)
+		}
+		active, err := f.auth.ListUsers(t.Context(), iam.UserQuery{Status: iam.UserStatusActive})
+		noError(t, err)
+		for _, e := range active.Items {
+			if slices.Contains(banned, e.ID) {
+				t.Fatalf("status=active lists the banned %s", e.ID)
+			}
+		}
+		// Enforced at once: the session is revoked, sign-in refused, and the
+		// directory sees both inactive.
+		cl, err := verifyToken(t, f.auth, token.AccessToken)
+		noError(t, err)
+		if !errors.Is(f.auth.CheckSession(t.Context(), cl), iam.ErrSessionRevoked) {
+			t.Fatal("the banned account's session survived")
+		}
+		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": live.Email, "password": live.Password}).want(t, http.StatusUnauthorized, "user_banned")
+		for _, id := range banned {
+			eventually(t, "the directory deactivating "+id, func() bool {
+				active, held := target.active(id)
+				return held && !active
+			})
+		}
+		// An event is never undated: user.banned is when AuthKit recorded it.
+		if e := f.userEvent(t, iam.EventUserBanned, live.ID); e.OccurredAt.Before(before) || e.OccurredAt.After(after) || e.Reason != reason {
+			t.Fatalf("user.banned is %+v, want reason %q recorded between %s and %s", e, reason, before, after)
+		}
+		// The ban voided proofs issued before it, as a dated one does.
+		noError(t, f.auth.Unban(t.Context(), iam.SystemIdentity(), live.ID))
+		f.call(t, "POST", "/password/reset/confirm", "", map[string]string{"token": proof, "new_password": "Pre-ban-reset-password-6"}).want(t, http.StatusBadRequest, "invalid_link")
+		f.signIn(t, live)
+	})
+	t.Run("AK-J50-C05_a_deletion_before_the_accounts_creation_is_invalid_and_leaves_it_as_it_was", func(t *testing.T) {
+		f := newFixture(t)
+		f.startFleet(t)
+		created := time.Date(2019, 6, 1, 0, 0, 0, 0, time.UTC)
+		earlier := created.Add(-24 * time.Hour)
+		// A new account: before its own creation is invalid, at it is not, and
+		// an unknown creation refuses nothing.
+		rows := f.importRows(t, false,
+			iam.ImportUser{Username: "deletedbeforecreated", CreatedAt: &created, DeletedAt: &earlier},
+			iam.ImportUser{Username: "deletedascreated", CreatedAt: &created, DeletedAt: &created},
+			iam.ImportUser{Username: "deletedundated", DeletedAt: &earlier})
+		wantRow(t, rows[0], iam.ImportRejected, iam.ImportInvalidDeletedAt)
+		wantRow(t, rows[1], iam.ImportInserted, "")
+		wantRow(t, rows[2], iam.ImportInserted, "")
+		// An existing account created now: an hour ago is before it.
+		live := f.user(t)
+		token := f.signIn(t, live)
+		hourAgo := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+		future := time.Now().UTC().Add(time.Hour)
+		for _, at := range []time.Time{hourAgo, future} {
+			wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, DeletedAt: &at, PublicMetadata: map[string]any{"refused": true}})[0], iam.ImportRejected, iam.ImportInvalidDeletedAt)
+		}
+		u, err := f.auth.User(t.Context(), iam.UserByID(live.ID))
+		noError(t, err)
+		if u.DeletedAt != nil || u.PublicMetadata["refused"] != nil {
+			t.Fatalf("a refused merge changed the account: %+v", u)
+		}
+		cl, err := verifyToken(t, f.auth, token.AccessToken)
+		noError(t, err)
+		noError(t, f.auth.CheckSession(t.Context(), cl))
+		// The merge compares with the creation it leaves: the row's earlier one.
+		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, CreatedAt: &created, DeletedAt: &hourAgo})[0], iam.ImportMerged, "")
+		got, err := f.auth.User(t.Context(), iam.UserByID(live.ID), authkit.IncludeDeleted())
+		noError(t, err)
+		if got.DeletedAt == nil || !got.DeletedAt.Equal(hourAgo) {
+			t.Fatalf("deleted at %v, want %s", got.DeletedAt, hourAgo)
+		}
+	})
+}
+
+// banStart is a ban's start as its JSON carries it: null when unknown.
+func banStart(t *testing.T, b *iam.BanState) string {
+	t.Helper()
+	raw, err := json.Marshal(b)
+	noError(t, err)
+	var fields map[string]json.RawMessage
+	noError(t, json.Unmarshal(raw, &fields))
+	return string(fields["at"])
+}
+
+// active is whether the target holds userID, and as active.
+func (s *scimTarget) active(userID string) (active, held bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.users {
+		if u.ExternalID == userID {
+			return u.Active != nil && *u.Active, true
+		}
+	}
+	return false, false
 }
 
 func equalPtr(a, b *string) bool {
