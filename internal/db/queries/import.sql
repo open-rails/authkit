@@ -29,15 +29,17 @@ FROM name_claims c LEFT JOIN users u ON u.id = c.owner_id AND u.tenant_id=c.tena
 WHERE c.tenant_id=sqlc.arg(tenant_id)::uuid AND c.name = ANY(sqlc.arg(names)::text[])
   AND (c.canonical OR c.expires_at IS NULL OR c.expires_at > sqlc.arg(now)::timestamptz);
 
--- name: ImportMergeUser :exec
--- LEAST and GREATEST ignore NULL: a known time fills an unknown one.
+-- name: ImportMergeUser :one
+-- LEAST and GREATEST ignore NULL: a known time fills an unknown one. Returns
+-- the creation time it leaves.
 UPDATE users SET
   public_metadata = public_metadata || sqlc.arg(public_metadata)::jsonb,
   created_at = LEAST(created_at, sqlc.narg(created_at)),
   last_login = GREATEST(last_login, sqlc.narg(last_login)),
   preferred_language = COALESCE(preferred_language, sqlc.narg(preferred_language)),
   updated_at = now()
-WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id = sqlc.arg(id)::uuid;
+WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id = sqlc.arg(id)::uuid
+RETURNING created_at;
 
 -- name: ImportSoftDeleteUser :exec
 -- A merged deletion, as of the source's instant.
@@ -53,9 +55,9 @@ ON CONFLICT (user_id) DO NOTHING;
 -- name: ImportInsertUsers :many
 -- users is a JSON array of users rows (column-named keys; a missing key is
 -- NULL). A row losing a uniqueness race to another writer is not returned.
-INSERT INTO users (id,tenant_id,email, phone_number, username, banned_at, banned_until,
+INSERT INTO users (id,tenant_id,email, phone_number, username, banned, banned_at, banned_until,
                    ban_reason, public_metadata, created_at, updated_at, last_login, preferred_language, deleted_at)
-SELECT r.id,sqlc.arg(tenant_id)::uuid,r.email, r.phone_number, r.username, r.banned_at, r.banned_until,
+SELECT r.id,sqlc.arg(tenant_id)::uuid,r.email, r.phone_number, r.username, r.banned, r.banned_at, r.banned_until,
        r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.last_login, r.preferred_language, r.deleted_at
 FROM jsonb_populate_recordset(NULL::users, sqlc.arg(users)::jsonb) AS r
 ON CONFLICT DO NOTHING
@@ -91,5 +93,5 @@ ON CONFLICT DO NOTHING;
 -- banned_by NULL.
 UPDATE users u SET banned_by = k.banned_by
 FROM unnest(sqlc.arg(user_ids)::uuid[], sqlc.arg(banned_by)::uuid[]) AS k(user_id, banned_by)
-WHERE u.tenant_id=sqlc.arg(tenant_id)::uuid AND u.id = k.user_id AND u.banned_at IS NOT NULL AND u.banned_by IS NULL
+WHERE u.tenant_id=sqlc.arg(tenant_id)::uuid AND u.id = k.user_id AND u.banned AND u.banned_by IS NULL
   AND EXISTS(SELECT 1 FROM users b WHERE b.id = k.banned_by);

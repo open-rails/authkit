@@ -722,7 +722,7 @@ func TestCriticalSessions(t *testing.T) {
 		})
 		t.Run("banned_with_sign_in_row_still_live", func(t *testing.T) {
 			id, token, verified := signedIn(t)
-			exec(t, "UPDATE "+table("users")+" SET banned_at = now() WHERE id = $1", id)
+			exec(t, "UPDATE "+table("users")+" SET banned = true, banned_at = now() WHERE id = $1", id)
 			if actor, err := member(t.Context(), token); !errors.Is(err, auth.ErrRevoked) || actor != (iam.TenantActor{}) {
 				t.Fatalf("tenant member gate admitted a banned account: %+v, %v", actor, err)
 			}

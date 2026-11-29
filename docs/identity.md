@@ -80,7 +80,9 @@ A network account, such as a shopper's at openrails.dev, is an ordinary user who
 
 An account deleted by staff or the system, or banned, gets `account_disabled` or `user_banned`, and only `RestoreUsers` brings the first back. Past `purge_at`, sign-in answers `account_recovery_expired` and queues the issuer's batch now, so once it has purged the account its address signs up fresh.
 
-**Imported deletions.** `ImportUsers` deletes an account as the system would have at the row's `DeletedAt`, a new one or, with `ImportMerge`, a live one: the window runs from that instant, so a deletion older than 30 days is purged by the issuer's next batch, after `Deps.OnPurge`.
+**Imported deletions.** `ImportUsers` deletes an account as the system would have at the row's `DeletedAt`, a new one or, with `ImportMerge`, a live one: the window runs from that instant, so a deletion older than 30 days is purged by the issuer's next batch, after `Deps.OnPurge`. A `DeletedAt` in the future or before the account's creation (on a merge, the creation the merge leaves) is `invalid_deleted_at`, and the account stays as it was.
+
+**Imported bans.** A ban another system imposed keeps the start it recorded, or none: an `ImportUsers` row's `Ban` with a nil `At`, or `Ban` with `StartUnknown` for a host's later sync, stores a ban of unknown start (`ban.at: null`), never the import's time. It is in force from when it is recorded until its `Until`, as any ban, and its `user.banned` is dated when it was recorded.
 
 ## Host provider reconciliation
 

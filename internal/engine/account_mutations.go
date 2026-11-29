@@ -555,7 +555,11 @@ func (s *Engine) Ban(ctx context.Context, a auth.Identity, userID string, b iam.
 		if err := s.refuseSubjectOwnerLoss(ctx, at.st, iam.UserSubject(userID)); err != nil {
 			return err
 		}
-		if err := at.q.UserBan(ctx, db.UserBanParams{ID: userID, BannedAt: &now, BannedUntil: until, BanReason: reason, BannedBy: subjectUserID(a)}); err != nil {
+		start := &now
+		if b.StartUnknown {
+			start = nil
+		}
+		if err := at.q.UserBan(ctx, db.UserBanParams{ID: userID, BannedAt: start, BannedUntil: until, BanReason: reason, BannedBy: subjectUserID(a)}); err != nil {
 			return err
 		}
 		var err error

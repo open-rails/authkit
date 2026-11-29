@@ -287,9 +287,9 @@ func (q *Queries) ImportInsertProviders(ctx context.Context, arg ImportInsertPro
 }
 
 const importInsertUsers = `-- name: ImportInsertUsers :many
-INSERT INTO users (id,tenant_id,email, phone_number, username, banned_at, banned_until,
+INSERT INTO users (id,tenant_id,email, phone_number, username, banned, banned_at, banned_until,
                    ban_reason, public_metadata, created_at, updated_at, last_login, preferred_language, deleted_at)
-SELECT r.id,$1::uuid,r.email, r.phone_number, r.username, r.banned_at, r.banned_until,
+SELECT r.id,$1::uuid,r.email, r.phone_number, r.username, r.banned, r.banned_at, r.banned_until,
        r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.last_login, r.preferred_language, r.deleted_at
 FROM jsonb_populate_recordset(NULL::users, $2::jsonb) AS r
 ON CONFLICT DO NOTHING
@@ -347,7 +347,7 @@ func (q *Queries) ImportMergePassword(ctx context.Context, arg ImportMergePasswo
 	return err
 }
 
-const importMergeUser = `-- name: ImportMergeUser :exec
+const importMergeUser = `-- name: ImportMergeUser :one
 UPDATE users SET
   public_metadata = public_metadata || $1::jsonb,
   created_at = LEAST(created_at, $2),
@@ -355,6 +355,7 @@ UPDATE users SET
   preferred_language = COALESCE(preferred_language, $4),
   updated_at = now()
 WHERE tenant_id=$5::uuid AND id = $6::uuid
+RETURNING created_at
 `
 
 type ImportMergeUserParams struct {
@@ -366,9 +367,10 @@ type ImportMergeUserParams struct {
 	ID                string
 }
 
-// LEAST and GREATEST ignore NULL: a known time fills an unknown one.
-func (q *Queries) ImportMergeUser(ctx context.Context, arg ImportMergeUserParams) error {
-	_, err := q.db.Exec(ctx, importMergeUser,
+// LEAST and GREATEST ignore NULL: a known time fills an unknown one. Returns
+// the creation time it leaves.
+func (q *Queries) ImportMergeUser(ctx context.Context, arg ImportMergeUserParams) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, importMergeUser,
 		arg.PublicMetadata,
 		arg.CreatedAt,
 		arg.LastLogin,
@@ -376,7 +378,9 @@ func (q *Queries) ImportMergeUser(ctx context.Context, arg ImportMergeUserParams
 		arg.TenantID,
 		arg.ID,
 	)
-	return err
+	var created_at *time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
 }
 
 const importReleaseAliases = `-- name: ImportReleaseAliases :exec
@@ -402,7 +406,7 @@ func (q *Queries) ImportReleaseAliases(ctx context.Context, arg ImportReleaseAli
 const importSetBannedBy = `-- name: ImportSetBannedBy :exec
 UPDATE users u SET banned_by = k.banned_by
 FROM unnest($2::uuid[], $3::uuid[]) AS k(user_id, banned_by)
-WHERE u.tenant_id=$1::uuid AND u.id = k.user_id AND u.banned_at IS NOT NULL AND u.banned_by IS NULL
+WHERE u.tenant_id=$1::uuid AND u.id = k.user_id AND u.banned AND u.banned_by IS NULL
   AND EXISTS(SELECT 1 FROM users b WHERE b.id = k.banned_by)
 `
 

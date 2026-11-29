@@ -197,7 +197,7 @@ type User struct {
 	PhoneNumber *string
 	// Whether the phone number has been verified via SMS code
 	PhoneVerified bool
-	// When the user was banned
+	// When the ban began. NULL on a stored ban = unknown: one another system imposed and recorded no start of
 	BannedAt *time.Time
 	// When a temporary ban expires (NULL for permanent)
 	BannedUntil *time.Time
@@ -221,6 +221,8 @@ type User struct {
 	TenantID         string
 	// Administrator-required MFA; enrollment may be completed after the policy is set
 	MfaRequired bool
+	// A ban is stored: in force, or a temporary one past banned_until that nobody lifted
+	Banned bool
 }
 
 // Ed25519 public keys for native clients. Revoked rows remain tombstones and cannot be re-enrolled.

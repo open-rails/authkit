@@ -27,8 +27,9 @@ type ImportUser struct {
 	// PasswordHash is validated before it is stored; HashLegacyResetRequired
 	// keeps any value and makes the account reset its password.
 	PasswordHash *PasswordHash
-	// Ban imports a ban as it stood: At, when it began, is required and not
-	// in the future; By (the banning account) is optional.
+	// Ban imports a ban as it stood: At, when it began, is not in the future,
+	// and nil when the source recorded none (unknown, never the import's
+	// time); By (the banning account) is optional.
 	Ban *BanState
 	// PublicMetadata is the account's public metadata (iam.PublicUser):
 	// anyone may read it, so import only public fields.
@@ -41,7 +42,8 @@ type ImportUser struct {
 	LastLogin *time.Time
 	// PreferredLanguage is validated as UpdateUser validates it.
 	PreferredLanguage string
-	// DeletedAt, not in the future, imports the account (a new one, or with
+	// DeletedAt, neither in the future nor before the account's creation
+	// (a merge's, once merged), imports the account (a new one, or with
 	// ImportMerge a live one) as the system's DeleteUsers at that time would
 	// have left it: the 30-day recovery window runs from DeletedAt
 	// (RestoreUsers restores it, signing in does not), and once the window
@@ -70,12 +72,12 @@ const (
 	// when that ban is in force and the account has none in force, and
 	// deletes the account as of DeletedAt, each as the system would have at
 	// that instant: credentials revoked, user.banned or user.deleted dated
-	// then, and the recovery window running from DeletedAt. The last usable
-	// owner of a group is rejected with ImportLastOwner and left as it was.
-	// It never changes identity, contacts or verification, and never lifts or
-	// alters a ban or deletion. A row that finds an account only by email,
-	// phone or username is skipped with ImportUnboundMatch: matching is not
-	// proof.
+	// then (a ban of unknown start: when recorded), and the recovery window
+	// running from DeletedAt. The last usable owner of a group is rejected
+	// with ImportLastOwner and left as it was. It never changes identity,
+	// contacts or verification, and never lifts or alters a ban or deletion.
+	// A row that finds an account only by email, phone or username is
+	// skipped with ImportUnboundMatch: matching is not proof.
 	ImportMerge ImportConflict = "merge"
 )
 

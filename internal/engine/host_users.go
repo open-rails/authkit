@@ -33,9 +33,9 @@ func publicUser(r *db.User, now time.Time) iam.User {
 		CreatedAt:   r.CreatedAt, UpdatedAt: r.UpdatedAt, LastLogin: r.LastLogin, DeletedAt: r.DeletedAt,
 		PublicMetadata: publicMetadata(r.PublicMetadata),
 	}
-	if r.BannedAt != nil {
-		ban := &iam.BanState{At: *r.BannedAt, Until: r.BannedUntil, Reason: nullable(deref(r.BanReason)), By: nullable(deref(r.BannedBy))}
-		if banInForce(r.BannedAt, r.BannedUntil, now) {
+	if r.Banned {
+		ban := &iam.BanState{At: r.BannedAt, Until: r.BannedUntil, Reason: nullable(deref(r.BanReason)), By: nullable(deref(r.BannedBy))}
+		if banInForce(r.Banned, r.BannedUntil, now) {
 			u.Ban = ban
 		} else {
 			u.ExpiredBan = ban
@@ -45,10 +45,10 @@ func publicUser(r *db.User, now time.Time) iam.User {
 }
 
 // banInForce is the schema's ban_in_force on columns already read: a ban
-// exists while banned_at is set (users_ban_chk), and an expired temporary ban
+// exists while banned is set (users_ban_chk), and an expired temporary ban
 // is none.
-func banInForce(bannedAt, bannedUntil *time.Time, now time.Time) bool {
-	return bannedAt != nil && (bannedUntil == nil || bannedUntil.After(now))
+func banInForce(banned bool, bannedUntil *time.Time, now time.Time) bool {
+	return banned && (bannedUntil == nil || bannedUntil.After(now))
 }
 
 // publicMetadata decodes a public_metadata column, an object by constraint.
@@ -104,7 +104,7 @@ func (s *Engine) ensureUserAccess(_ context.Context, u *db.User) error {
 	if u == nil {
 		return jwt.ErrTokenInvalidClaims
 	}
-	if u.DeletedAt != nil || banInForce(u.BannedAt, u.BannedUntil, time.Now()) {
+	if u.DeletedAt != nil || banInForce(u.Banned, u.BannedUntil, time.Now()) {
 		return errmodel.ErrUserBanned
 	}
 	return nil
@@ -212,6 +212,7 @@ func (s *Engine) importUser(ctx context.Context, q *db.Queries, input newAccount
 		AtTime:         s.namingNow(),
 		EmailVerified:  input.EmailVerified,
 		PhoneVerified:  input.PhoneVerified,
+		Banned:         input.Banned,
 		BannedAt:       input.BannedAt,
 		BannedUntil:    input.BannedUntil,
 		BanReason:      input.BanReason,

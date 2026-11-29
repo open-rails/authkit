@@ -35,10 +35,11 @@ type User struct {
 	PublicMetadata map[string]any `json:"public_metadata"`
 }
 
-// BanState is a stored ban: when it began, until when (nil = indefinitely),
+// BanState is a stored ban: when it began (nil = unknown: a ban another
+// system imposed and recorded no start of), until when (nil = indefinitely),
 // why, and the account that banned (By, nil for the system or a machine).
 type BanState struct {
-	At     time.Time  `json:"at" yaml:"at"`
+	At     *time.Time `json:"at" yaml:"at"`
 	Until  *time.Time `json:"until" yaml:"until"`
 	Reason *string    `json:"reason" yaml:"reason"`
 	By     *string    `json:"by" yaml:"by"`
@@ -156,11 +157,14 @@ const (
 )
 
 // Ban bans an account. Until nil bans indefinitely. KeepExisting leaves a ban
-// already in force unchanged, so a repeat call is a no-op.
+// already in force unchanged, so a repeat call is a no-op. The ban begins
+// now, or with StartUnknown at a time nobody recorded (BanState.At nil): a
+// host recording a ban another system imposed, such as an importer's sync.
 type Ban struct {
 	Reason       string
 	Until        *time.Time
 	KeepExisting bool
+	StartUnknown bool
 }
 
 // UserStatus filters a user list.
