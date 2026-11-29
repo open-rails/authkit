@@ -52,7 +52,7 @@ A sign-up waiting on its code answers 202 `{"challenge": "…"}`, and `POST /ver
 
 ## Network accounts
 
-A network account, such as a shopper's at openrails.dev, is an ordinary user who proved an email or phone and accepted the network's agreements. The id merchants see is its `sub`, the user id: public (OIDC Core §8), stable, never reassigned.
+A network account, such as a shopper's at openrails.app, is an ordinary user who proved an email or phone and accepted the network's agreements. The id merchants see is its `sub`, the user id: public (OIDC Core §8), stable, never reassigned.
 
 **Agreements.** `Config.Agreements` declares documents (`key`, `version`, `url`); every sign-up accepts those marked `sign_up`. A sign-up by password (`agreements` on `POST /register`), code (`agreements` on `POST /passwordless/confirm`; the code stays good for the retry) or identity provider (`agreements` on the JSON start) without them is `agreement_required` (409), whose metadata names each one with its version and URL. Each acceptance is kept, append-only, with its channel (`registration`, `account` or `host`), address and user agent. A signed-in user accepts with `POST /me/agreements`; a completed sign-in's `agreements_due` lists what is due now: a `sign_up` document the account has not accepted at its current version. An OAuth client's `Agreements`, and for a group's client those marked `group_clients`, must be accepted before its approval. Hosts read acceptances with `Client.UserAgreements` and gate their own features on a document's current version; `Client.AcceptAgreements` records one accepted in the host's own flow. Each newly accepted version is a `user.agreement_accepted` event (`agreement`, the version as `current`).
 
