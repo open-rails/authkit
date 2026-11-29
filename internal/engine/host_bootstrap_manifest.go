@@ -91,7 +91,7 @@ func (s *Engine) ApplyBootstrapManifest(ctx context.Context, manifest iam.Bootst
 			}
 		}
 		accounts[i] = bootstrapAccount(user)
-		if _, _, _, _, _, _, _, err := s.normalizeImportUserInput(accounts[i]); err != nil {
+		if _, _, _, _, _, err := s.normalizeImportUserInput(accounts[i]); err != nil {
 			return iam.BootstrapResult{}, err
 		}
 		if err := checkRole(user.RootRole); err != nil {

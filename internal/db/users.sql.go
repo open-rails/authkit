@@ -514,15 +514,15 @@ func (q *Queries) UserEmailOrUsernameTaken(ctx context.Context, arg UserEmailOrU
 
 const userImportInsert = `-- name: UserImportInsert :exec
 WITH claim AS MATERIALIZED (
- SELECT claim_canonical_name(NULLIF($2::text,'')::uuid,$5::text,$1::uuid,$15::timestamptz)
+ SELECT claim_canonical_name(NULLIF($2::text,'')::uuid,$5::text,$1::uuid,$13::timestamptz)
 )
 INSERT INTO users (
   id,tenant_id,email,phone_number,username,email_verified,phone_verified,
-  banned_at, banned_until, ban_reason, banned_by, public_metadata, created_at, updated_at
+  banned_at, banned_until, ban_reason, banned_by, public_metadata
 )
 SELECT
   $1::uuid,NULLIF($2::text,'')::uuid,$3,$4,$5,$6,$7,
-  $8, $9, $10, $11::uuid, $12::jsonb, $13, $14
+  $8, $9, $10, $11::uuid, $12::jsonb
 FROM claim
 `
 
@@ -539,8 +539,6 @@ type UserImportInsertParams struct {
 	BanReason      *string
 	BannedBy       *string
 	PublicMetadata []byte
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
 	AtTime         time.Time
 }
 
@@ -558,8 +556,6 @@ func (q *Queries) UserImportInsert(ctx context.Context, arg UserImportInsertPara
 		arg.BanReason,
 		arg.BannedBy,
 		arg.PublicMetadata,
-		arg.CreatedAt,
-		arg.UpdatedAt,
 		arg.AtTime,
 	)
 	return err

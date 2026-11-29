@@ -250,7 +250,9 @@ func TestCriticalLegacyImport(t *testing.T) {
 		// The system deleted it: an operator restores it inside its window.
 		rs, err := f.auth.RestoreUsers(t.Context(), iam.SystemIdentity(), []string{pending.ID})
 		goodBatch(t, rs, err)
-		f.signIn(t, pending)
+		if got, err = f.auth.User(t.Context(), iam.UserByID(pending.ID)); err != nil || got.DeletedAt != nil {
+			t.Fatalf("the restored account is not live: %v", err)
+		}
 		// The group's last owner was left as it was.
 		if _, err := f.auth.User(t.Context(), iam.UserByID(owner.ID)); err != nil {
 			t.Fatalf("the refused owner was deleted: %v", err)

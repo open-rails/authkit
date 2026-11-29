@@ -127,8 +127,7 @@ func (s *Engine) publicUsers(ctx context.Context, queries *db.Queries, ids []str
 				out[r.ID] = iam.PublicUser{ID: r.ID, Deleted: true, PublicMetadata: map[string]any{}}
 				continue
 			}
-			created := r.CreatedAt.UTC()
-			out[r.ID] = iam.PublicUser{ID: r.ID, Username: naming.Canonical(deref(r.Username)), CreatedAt: &created, PublicMetadata: publicMetadata(r.PublicMetadata)}
+			out[r.ID] = iam.PublicUser{ID: r.ID, Username: naming.Canonical(deref(r.Username)), CreatedAt: utcTime(r.CreatedAt), PublicMetadata: publicMetadata(r.PublicMetadata)}
 		}
 		return nil
 	})

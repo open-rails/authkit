@@ -125,7 +125,7 @@ func (s *Engine) SCIMUsers(ctx context.Context, filter string, startIndex, count
 func (s *Engine) servedSCIMUser(u db.User) scim.User {
 	out := scimUser(u, s.nowTime())
 	out.ID, out.ExternalID = u.ID, ""
-	created := u.CreatedAt.UTC()
-	out.Meta.Created = &created
+	// Unknown for an import whose source recorded none: meta.created is absent.
+	out.Meta.Created = utcTime(u.CreatedAt)
 	return out
 }

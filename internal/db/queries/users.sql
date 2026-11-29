@@ -66,11 +66,11 @@ WITH claim AS MATERIALIZED (
 )
 INSERT INTO users (
   id,tenant_id,email,phone_number,username,email_verified,phone_verified,
-  banned_at, banned_until, ban_reason, banned_by, public_metadata, created_at, updated_at
+  banned_at, banned_until, ban_reason, banned_by, public_metadata
 )
 SELECT
   sqlc.arg(id)::uuid,NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,sqlc.narg(email),sqlc.narg(phone_number),sqlc.arg(username),sqlc.arg(email_verified),sqlc.arg(phone_verified),
-  sqlc.narg(banned_at), sqlc.narg(banned_until), sqlc.narg(ban_reason), sqlc.narg(banned_by)::uuid, sqlc.arg(public_metadata)::jsonb, sqlc.arg(created_at), sqlc.arg(updated_at)
+  sqlc.narg(banned_at), sqlc.narg(banned_until), sqlc.narg(ban_reason), sqlc.narg(banned_by)::uuid, sqlc.arg(public_metadata)::jsonb
 FROM claim;
 
 -- name: UserSetEmailVerified :exec
