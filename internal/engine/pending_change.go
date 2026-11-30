@@ -3,19 +3,21 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
+	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/contact"
-	"github.com/open-rails/authkit/internal/naming"
 	"github.com/open-rails/authkit/internal/secret"
 )
 
 // pendingChangeKind is what a verification code proves an address for: a
 // pending sign-up, an account's own address, or a contact change. Codes live
 // in verification challenges; only a pending sign-up keeps a record of its
-// own, the hold its address and username are taken by until it is proven.
+// own, which holds its address until it is proven. Its username is held by a
+// name claim (holdName).
 type pendingChangeKind string
 
 const (
@@ -27,16 +29,14 @@ const (
 	kindChangePhone   pendingChangeKind = "change_phone"
 )
 
-// One pending sign-up per address, keyed by it (the user does not exist yet),
-// with its username indexed.
-const (
-	keyPendingChange     = "pending_change:rec:"  // +<kind>:<target> -> pendingChange JSON
-	keyPendingChangeUser = "pending_change:user:" // +<kind>:<username> -> record key
-)
+// One pending sign-up per address, keyed by it (the user does not exist yet).
+const keyPendingChange = "pending_change:rec:" // +<kind>:<target> -> pendingChange JSON
 
 // pendingChange is a pending sign-up (register kinds), or a contact change a
 // challenge proved (change kinds: UserID, Version, Target) on its way to its
 // finalizer. Target is the email or phone being registered or changed to.
+// UserID is the account: a change's own, or the one a sign-up becomes, which
+// owns the hold on its username.
 type pendingChange struct {
 	Version            int64  `json:"version,omitempty"`
 	ID                 string `json:"id"`
@@ -84,16 +84,12 @@ func pendingChangeKey(kind pendingChangeKind, id string) string {
 	return keyPendingChange + string(kind) + ":" + id
 }
 
-// A pending hold is keyed by the name's key, so it covers every spelling.
-func pendingChangeUserKey(kind pendingChangeKind, username string) string {
-	return keyPendingChangeUser + string(kind) + ":" + naming.Key(username)
-}
-
 func (rec pendingChange) key() string { return pendingChangeKey(rec.Kind, rec.Target) }
 
-// storePendingChange writes a pending sign-up under its address plus the
-// username index, and returns it. Any prior record on the same address or
-// username is cleared first, and with it the codes sent for it.
+// storePendingChange writes a pending sign-up under its address, holding its
+// username for as long, and returns it. A prior record on the address is
+// cleared first, and with it the codes sent for it and its hold. A name held
+// otherwise is ErrUsernameInUse, and nothing is stored.
 func (s *Engine) storePendingChange(ctx context.Context, rec pendingChange, ttl time.Duration) (pendingChange, error) {
 	if !s.useEphemeralStore() {
 		return rec, fmt.Errorf("ephemeral store not configured")
@@ -109,40 +105,60 @@ func (s *Engine) storePendingChange(ctx context.Context, rec pendingChange, ttl 
 		ttl = rec.Kind.defaultTTL()
 	}
 	key := rec.key()
-
-	s.deletePendingChange(ctx, key)
-	if rec.Username != "" {
-		var old pendingChangeIndex
-		if ok, _ := s.ephemGetJSON(ctx, pendingChangeUserKey(rec.Kind, rec.Username), &old); ok && old.Key != "" && old.Key != key {
-			s.deletePendingChange(ctx, old.Key)
-		}
+	if err := s.deletePendingChange(ctx, key); err != nil {
+		return rec, err
 	}
-
-	raw, err := json.Marshal(rec)
+	id, err := newUUIDV7String()
 	if err != nil {
 		return rec, err
 	}
-	if err := s.ephemeral.Set(ctx, key, raw, ttl); err != nil {
+	rec.UserID = id
+	if err := s.holdPendingName(ctx, rec, ttl); err != nil {
+		return rec, err
+	}
+	raw, err := json.Marshal(rec)
+	if err == nil {
+		err = s.ephemeral.Set(ctx, key, raw, ttl)
+	}
+	if err != nil {
+		if rerr := s.releasePendingName(ctx, rec); rerr != nil {
+			err = errors.Join(err, rerr)
+		}
 		return rec, err
 	}
 	rec.expected = raw
-	if rec.Username != "" {
-		_ = s.ephemSetJSON(ctx, pendingChangeUserKey(rec.Kind, rec.Username), pendingChangeIndex{Key: key, ID: rec.ID}, ttl)
-	}
 	return rec, nil
 }
 
-// renewPendingChange gives rec a fresh lifetime, keeping the codes already
-// sent for it good, and reports whether rec is still the record stored.
+// holdPendingName holds rec's username for ttl. A record stored before
+// sign-ups held their names has no UserID and holds none.
+func (s *Engine) holdPendingName(ctx context.Context, rec pendingChange, ttl time.Duration) error {
+	if rec.Username == "" || rec.UserID == "" {
+		return nil
+	}
+	return s.holdName(ctx, rec.Username, rec.UserID, s.namingNow().Add(ttl))
+}
+
+func (s *Engine) releasePendingName(ctx context.Context, rec pendingChange) error {
+	if rec.Username == "" || rec.UserID == "" {
+		return nil
+	}
+	return s.releaseName(ctx, rec.Username, rec.UserID)
+}
+
+// renewPendingChange gives rec and its name's hold a fresh lifetime, keeping
+// the codes already sent for it good, and reports whether rec is still the
+// record stored. One whose name has lapsed to another claim is dropped.
 func (s *Engine) renewPendingChange(ctx context.Context, rec pendingChange) (bool, error) {
 	ttl := rec.Kind.defaultTTL()
 	if ok, err := s.ephemeral.Swap(ctx, rec.key(), rec.expected, rec.expected, ttl); err != nil || !ok {
 		return false, err
 	}
-	if rec.Username != "" {
-		_ = s.ephemSetJSON(ctx, pendingChangeUserKey(rec.Kind, rec.Username), pendingChangeIndex{Key: rec.key(), ID: rec.ID}, ttl)
+	err := s.holdPendingName(ctx, rec, ttl)
+	if errors.Is(err, iam.ErrUsernameInUse) {
+		return false, s.deletePendingChange(ctx, rec.key())
 	}
-	return true, nil
+	return err == nil, err
 }
 
 func (s *Engine) loadPendingChange(ctx context.Context, key string) (pendingChange, bool, error) {
@@ -177,30 +193,6 @@ func (s *Engine) pendingChangeByTarget(ctx context.Context, kind pendingChangeKi
 	return rec, true, nil
 }
 
-// pendingChangeUsernameTaken reports whether a register-kind pending change is
-// holding the given username (used by availability/conflict checks).
-type pendingChangeIndex struct {
-	Key string
-	ID  string
-}
-
-func (s *Engine) pendingChangeUsernameTaken(ctx context.Context, username string) bool {
-	if !s.useEphemeralStore() {
-		return false
-	}
-	for _, kind := range []pendingChangeKind{kindRegisterEmail, kindRegisterPhone} {
-		var index pendingChangeIndex
-		if ok, _ := s.ephemGetJSON(ctx, pendingChangeUserKey(kind, username), &index); !ok {
-			continue
-		}
-		rec, ok, _ := s.loadPendingChange(ctx, index.Key)
-		if ok && rec.ID == index.ID && naming.Key(rec.Username) == naming.Key(username) {
-			return true
-		}
-	}
-	return false
-}
-
 // pendingChangeTargetTaken reports whether a register-kind pending change is
 // holding the given email/phone target.
 func (s *Engine) pendingChangeTargetTaken(ctx context.Context, kind pendingChangeKind, target string) bool {
@@ -208,32 +200,31 @@ func (s *Engine) pendingChangeTargetTaken(ctx context.Context, kind pendingChang
 	return ok
 }
 
-func (s *Engine) clearPendingIndexes(ctx context.Context, rec pendingChange) {
-	if rec.Username != "" {
-		value, _ := json.Marshal(pendingChangeIndex{Key: rec.key(), ID: rec.ID})
-		_, _ = s.ephemeral.CompareAndConsume(ctx, pendingChangeUserKey(rec.Kind, rec.Username), value)
-	}
+// claimPendingChange spends rec. Its name stays held: the account it becomes
+// takes the hold over.
+func (s *Engine) claimPendingChange(ctx context.Context, rec pendingChange) error {
+	return s.claimProof(ctx, rec.key(), rec.expected)
 }
 
-func (s *Engine) claimPendingChange(ctx context.Context, rec pendingChange) error {
-	if err := s.claimProof(ctx, rec.key(), rec.expected); err != nil {
+// deletePendingChange drops the pending sign-up at key and frees its name.
+func (s *Engine) deletePendingChange(ctx context.Context, key string) error {
+	rec, ok, err := s.loadPendingChange(ctx, key)
+	if err != nil || !ok {
 		return err
 	}
-	s.clearPendingIndexes(ctx, rec)
-	return nil
-}
-
-func (s *Engine) deletePendingChange(ctx context.Context, key string) {
-	if rec, ok, _ := s.loadPendingChange(ctx, key); ok {
-		_ = s.claimPendingChange(ctx, rec)
+	if err := s.claimPendingChange(ctx, rec); errors.Is(err, jwt.ErrTokenUnverifiable) {
+		return nil // spent meanwhile; its spender owns the hold
+	} else if err != nil {
+		return err
 	}
+	return s.releasePendingName(ctx, rec)
 }
 
-func (s *Engine) deletePendingChangeByTarget(ctx context.Context, kind pendingChangeKind, target string) {
+func (s *Engine) deletePendingChangeByTarget(ctx context.Context, kind pendingChangeKind, target string) error {
 	if !s.useEphemeralStore() || !kind.isRegister() {
-		return
+		return nil
 	}
-	s.deletePendingChange(ctx, pendingChangeKey(kind, normalizePendingTarget(kind, target)))
+	return s.deletePendingChange(ctx, pendingChangeKey(kind, normalizePendingTarget(kind, target)))
 }
 
 // finalizePendingChange dispatches a proven contact change to its finalizer

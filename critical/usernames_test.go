@@ -5,11 +5,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +23,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/config"
 	internalmigrations "github.com/open-rails/authkit/internal/migrations/postgres"
+	"github.com/open-rails/authkit/naming"
 	"github.com/open-rails/migratekit"
 )
 
@@ -340,4 +344,141 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		noError(t, err)
 		eventually(t, "the target receiving the respelling", func() bool { return pushed(respelled) })
 	})
+	t.Run("AK-J51-C09_an_import_holds_only_its_tenants_names_and_a_claim_only_its_own", func(t *testing.T) {
+		gate := &importGate{held: make(chan struct{}), release: make(chan struct{})}
+		f := newFixture(t, multiTenant, authtest.WithDeps(func(d *authkit.Deps) { d.Postgres = tracedPool(t, gate) }))
+		release := sync.OnceFunc(func() { close(gate.release) })
+		t.Cleanup(release)
+		s := suffix(t)
+		id := iam.NewTenantID()
+		noError(t, f.auth.CreateTenant(t.Context(), iam.Tenant{ID: id, Slug: "names-" + s}))
+		view, err := f.auth.ForTenant(t.Context(), id)
+		noError(t, err)
+		server := httptest.NewServer(view.Handler())
+		t.Cleanup(server.Close)
+		other := &fixture{auth: view, server: server, t: t, dpop: f.dpop, cfg: f.cfg}
+
+		// A full chunk, held once it has locked its tenant's names.
+		rows := make([]iam.ImportUser, 1000)
+		for i := range rows {
+			rows[i] = iam.ImportUser{Username: fmt.Sprintf("bulk%04d_%s", i, s)}
+		}
+		var imported iam.ImportResult
+		importDone := make(chan error, 1)
+		go func() {
+			var err error
+			imported, err = f.auth.ImportUsers(t.Context(), rows, iam.ImportOptions{})
+			importDone <- err
+		}()
+		select {
+		case <-gate.held:
+		case err := <-importDone:
+			t.Fatalf("the import finished without holding its names: %v", err)
+		case <-time.After(30 * time.Second):
+			t.Fatal("the import never locked its names")
+		}
+		// Another tenant's sign-ups go through meanwhile.
+		for i := range 3 {
+			address := fmt.Sprintf("elsewhere-%d-%s@example.com", i, s)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			r, err := other.request(ctx, "POST", "/register", "", map[string]string{"identifier": address, "username": fmt.Sprintf("elsewhere%d_%s", i, s), "password": authtest.Password})
+			if err == nil {
+				proof := codeProof{f.out.Last(t, iam.MessageVerification, address), challengeOf(t, r)}
+				r, err = other.request(ctx, "POST", "/verify/confirm", "", map[string]string{"challenge": proof.Challenge, "code": proof.Code})
+			}
+			cancel()
+			if err != nil {
+				t.Fatalf("a sign-up in another tenant waited for the import: %v", err)
+			}
+			r.want(t, http.StatusOK, "")
+		}
+		// A claim in the importing tenant waits for the chunk, and only for it.
+		claimed := make(chan error, 1)
+		go func() {
+			_, err := f.auth.CreateUser(t.Context(), iam.NewUser{Username: "unrelated_" + s})
+			claimed <- err
+		}()
+		select {
+		case err := <-claimed:
+			t.Fatalf("a claim in the importing tenant ran inside its chunk: %v", err)
+		case <-time.After(500 * time.Millisecond):
+		}
+		release()
+		select {
+		case err := <-importDone:
+			noError(t, err)
+			if imported.Inserted != len(rows) {
+				t.Fatalf("the import inserted %d of %d rows", imported.Inserted, len(rows))
+			}
+		case <-time.After(60 * time.Second):
+			t.Fatal("the import did not finish")
+		}
+		select {
+		case err := <-claimed:
+			noError(t, err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("the claim waited past the import's chunk")
+		}
+
+		// Claims of different names never wait on each other: one held open in
+		// a host transaction leaves another free, even one the striped lock
+		// this replaced would have serialized with it.
+		holder := "holder_" + s
+		mate := stripeMate(t, f, holder, s)
+		tx, err := f.pool.Begin(t.Context())
+		noError(t, err)
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		_, err = f.auth.CreateUser(t.Context(), iam.NewUser{Username: holder}, authkit.InTx(tx))
+		noError(t, err)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		if _, err := f.auth.CreateUser(ctx, iam.NewUser{Username: mate}); err != nil {
+			t.Fatalf("a claim of %q waited for one of %q: %v", mate, holder, err)
+		}
+	})
+}
+
+// importGate holds the first import chunk once it has locked its tenant's
+// names (the next statement drops expired aliases) until released.
+type importGate struct {
+	once    sync.Once
+	held    chan struct{}
+	release chan struct{}
+}
+
+func (g *importGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if !strings.HasPrefix(data.SQL, "-- name: ImportReleaseAliases ") {
+		return ctx
+	}
+	first := false
+	g.once.Do(func() { first = true })
+	if first {
+		close(g.held)
+		select {
+		case <-g.release:
+		case <-ctx.Done():
+		}
+	}
+	return ctx
+}
+
+func (*importGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// stripeMate is a name, suffixed s, whose claim the lock this replaced (one
+// of 256 stripes per tenant and key) serialized with name's.
+func stripeMate(t *testing.T, f *fixture, name, s string) string {
+	t.Helper()
+	byKey := map[string]string{}
+	keys := make([]string, 0, 4096)
+	for i := range 4096 {
+		n := fmt.Sprintf("peer%04d_%s", i, s)
+		byKey[naming.Key(n)] = n
+		keys = append(keys, naming.Key(n))
+	}
+	var key string
+	err := f.pool.QueryRow(t.Context(), `SELECT k FROM unnest($3::text[]) AS k
+WHERE hashtextextended($1::text || ':user::' || k, 631335) & 255 = hashtextextended($1::text || ':user::' || $2::text, 631335) & 255
+LIMIT 1`, f.tenant.String(), naming.Key(name), keys).Scan(&key)
+	noError(t, err)
+	return byKey[key]
 }

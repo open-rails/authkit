@@ -347,6 +347,23 @@ func (q *Queries) ImportInsertUsers(ctx context.Context, arg ImportInsertUsersPa
 	return items, nil
 }
 
+const importLockAccounts = `-- name: ImportLockAccounts :exec
+SELECT id FROM users
+WHERE tenant_id=$1::uuid AND id = ANY($2::uuid[])
+ORDER BY id FOR NO KEY UPDATE
+`
+
+type ImportLockAccountsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+// The accounts a merge may change, locked before the tenant's names.
+func (q *Queries) ImportLockAccounts(ctx context.Context, arg ImportLockAccountsParams) error {
+	_, err := q.db.Exec(ctx, importLockAccounts, arg.TenantID, arg.Ids)
+	return err
+}
+
 const importMergePassword = `-- name: ImportMergePassword :exec
 INSERT INTO user_passwords (user_id, password_hash, hash_algo)
 SELECT id,$1,$2 FROM users

@@ -200,9 +200,11 @@ func (s *Engine) importUser(ctx context.Context, q *db.Queries, input newAccount
 	if err != nil {
 		return nil, err
 	}
-	userID, err := newUUIDV7String()
-	if err != nil {
-		return nil, err
+	userID := input.ID
+	if userID == "" {
+		if userID, err = newUUIDV7String(); err != nil {
+			return nil, err
+		}
 	}
 	err = q.UserImportInsert(ctx, db.UserImportInsertParams{TenantID: s.tenantKey(ctx),
 		ID:             userID,

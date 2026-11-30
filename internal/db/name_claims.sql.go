@@ -71,6 +71,61 @@ func (q *Queries) NameClaimCanonical(ctx context.Context, arg NameClaimCanonical
 	return err
 }
 
+const nameClaimHold = `-- name: NameClaimHold :execrows
+WITH locked AS MATERIALIZED (
+ SELECT lock_name_claims(NULLIF($1::text,'')::uuid, ARRAY[$2::text])
+)
+INSERT INTO name_claims (tenant_id, key, name, owner_id, canonical, expires_at)
+SELECT NULLIF($1::text,'')::uuid, $2::text, $3::text, $4::uuid, false, $5::timestamptz FROM locked
+ON CONFLICT (tenant_id, key) DO UPDATE SET owner_id = EXCLUDED.owner_id, name = EXCLUDED.name, expires_at = EXCLUDED.expires_at
+WHERE NOT name_claims.canonical AND (name_claims.owner_id = EXCLUDED.owner_id OR name_claims.expires_at <= $6::timestamptz)
+`
+
+type NameClaimHoldParams struct {
+	TenantID  string
+	Key       string
+	Name      string
+	OwnerID   string
+	ExpiresAt time.Time
+	AtTime    time.Time
+}
+
+// Holds key for a pending sign-up until expires_at, owned by the account it
+// becomes: a new hold, the owner's own renewed, or one in place of a lapsed
+// reservation. No row: the name is taken.
+func (q *Queries) NameClaimHold(ctx context.Context, arg NameClaimHoldParams) (int64, error) {
+	result, err := q.db.Exec(ctx, nameClaimHold,
+		arg.TenantID,
+		arg.Key,
+		arg.Name,
+		arg.OwnerID,
+		arg.ExpiresAt,
+		arg.AtTime,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const nameClaimRelease = `-- name: NameClaimRelease :exec
+DELETE FROM name_claims c
+WHERE c.tenant_id=NULLIF($1::text,'')::uuid AND c.key=$2::text AND c.owner_id=$3::uuid
+  AND NOT c.canonical AND c.expires_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = c.owner_id)
+`
+
+type NameClaimReleaseParams struct {
+	TenantID string
+	Key      string
+	OwnerID  string
+}
+
+// Frees a pending sign-up's hold. An account's claims are never touched.
+func (q *Queries) NameClaimRelease(ctx context.Context, arg NameClaimReleaseParams) error {
+	_, err := q.db.Exec(ctx, nameClaimRelease, arg.TenantID, arg.Key, arg.OwnerID)
+	return err
+}
+
 const nameClaimRetire = `-- name: NameClaimRetire :exec
 UPDATE name_claims SET canonical = false, expires_at = $1
 WHERE tenant_id=NULLIF($2::text,'')::uuid AND key = $3::text AND owner_id = $4 AND canonical
@@ -140,9 +195,20 @@ type NameClaimsLockParams struct {
 	Keys     []string
 }
 
-// Takes the keys' stripe locks in stripe order, so opposite renames cannot deadlock.
+// Shares the tenant's lock and takes the keys' own in lock order, so opposite
+// renames cannot deadlock.
 func (q *Queries) NameClaimsLock(ctx context.Context, arg NameClaimsLockParams) error {
 	_, err := q.db.Exec(ctx, nameClaimsLock, arg.TenantID, arg.Keys)
+	return err
+}
+
+const nameClaimsLockAll = `-- name: NameClaimsLockAll :exec
+SELECT lock_all_name_claims(NULLIF($1::text,'')::uuid)
+`
+
+// Every name of the tenant, for an import: its other claims wait for it.
+func (q *Queries) NameClaimsLockAll(ctx context.Context, tenantID string) error {
+	_, err := q.db.Exec(ctx, nameClaimsLockAll, tenantID)
 	return err
 }
 
