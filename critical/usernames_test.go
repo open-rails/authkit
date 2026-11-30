@@ -259,7 +259,7 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		// accounts and claims the old build wrote.
 		legacy := func(t *testing.T, users map[string]string, aliases map[string]*time.Time) (string, iam.TenantID) {
 			t.Helper()
-			schema := "critical_legacy_" + strings.ReplaceAll(iam.NewTenantID().String(), "-", "")
+			schema := "critical_" + strings.ReplaceAll(iam.NewTenantID().String(), "-", "")
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
