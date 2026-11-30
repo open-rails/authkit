@@ -11,6 +11,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/open-rails/authkit/internal/redisfallback"
+	"github.com/open-rails/authkit/internal/secret"
 )
 
 const (
@@ -36,7 +37,7 @@ type Store interface {
 // assertions) until they expire: in the host's Store when given, else in
 // Redis, shared by every replica, else in this process's memory (one node).
 // A failing Store or Redis refuses the proof: a spend another replica cannot
-// see is no spend.
+// see is no spend. A Redis claim that fails is tried once more first.
 type Replays struct {
 	store Store
 	rdb   redis.UniversalClient
@@ -67,8 +68,11 @@ func (r *Replays) Claim(ctx context.Context, key string, ttl time.Duration) (boo
 		return r.store.Claim(ctx, key, ttl)
 	}
 	if r.rdb != nil {
-		claimed, ok := redisfallback.Run(ctx, r.gate, func(ctx context.Context) (bool, error) {
-			return r.rdb.SetNX(ctx, replayPrefix+key, 1, ttl).Result()
+		// The claim's own token tells a retry whose first attempt reached
+		// Redis, its reply lost, that the spend is its own.
+		claim := secret.Token(16)
+		claimed, ok := redisfallback.Retry(ctx, r.gate, func(ctx context.Context) (bool, error) {
+			return claimScript.Run(ctx, r.rdb, []string{replayPrefix + key}, claim, max(ttl.Milliseconds(), 1)).Bool()
 		})
 		if !ok {
 			return false, errRedisDown
@@ -77,6 +81,14 @@ func (r *Replays) Claim(ctx context.Context, key string, ttl time.Duration) (boo
 	}
 	return r.claimInMemory(key, ttl)
 }
+
+// claimScript spends KEYS[1] for ARGV[2] ms as claim ARGV[1]: 1 when this
+// claim holds it, 0 when another spent it.
+var claimScript = redis.NewScript(`
+if redis.call("SET", KEYS[1], ARGV[1], "NX", "PX", ARGV[2]) then return 1 end
+if redis.call("GET", KEYS[1]) == ARGV[1] then return 1 end
+return 0
+`)
 
 func (r *Replays) claimInMemory(key string, ttl time.Duration) (bool, error) {
 	now := time.Now()

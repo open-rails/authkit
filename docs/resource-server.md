@@ -80,7 +80,7 @@ This instance binds every session and user grant it issues to a DPoP key. That n
 
 - **Validation, for every token any instance verifies:** a bound token (`cnf.jkt`) is accepted only with a fresh proof of its key (RFC 9449 §7), never as Bearer (§7.2).
 - **Proofs and nonces:**
-  - Spent proofs are kept in `Deps.Replays`, else `Deps.Redis`, else in memory (one node). While that store fails, proofs are refused.
+  - Spent proofs are kept in `Deps.Replays`, else `Deps.Redis`, else in memory (one node). While that store fails, proofs are refused. A Redis claim waits at most 250 ms and one that fails is tried once more first; a retry whose first attempt reached Redis, its reply late, finds that spend its own.
   - A proof must carry a server nonce (RFC 9449 §9). A proof without one gets `401 use_dpop_nonce` with a `DPoP-Nonce` to retry with. Nonces are kept in `Deps.Redis`, else in memory, so there is no key to configure.
   - Elsewhere a proof's `iat` must be within a minute of the server's clock. One further off, at sign-in, refresh, the token endpoint or any resource, gets `use_dpop_nonce` with a `DPoP-Nonce` (400 at the token endpoint, RFC 9449 §8; 401 with `WWW-Authenticate` elsewhere, §9). A proof carrying a current nonce is judged by the nonce on the server's clock, whatever its `iat` (§11.1), so a browser whose clock is wrong signs in and calls its APIs; it is still spent once. A nonce lives five minutes, and an answer to a proof whose nonce is past half of that carries a fresh one. auth-ui keeps each origin's latest nonce and retries a `use_dpop_nonce` once.
   - `Deps.ResourceHosts` lets a proof name a host other than `Resource.ID`'s that the host vouches for, such as a tenant's API host.
