@@ -27,8 +27,9 @@ type Service struct {
 	surface             config.Surface    // from Issuer
 	wrap                func(iam.Route, http.Handler) http.Handler
 	rl                  ratelimit.Limiter
-	replays             *dpop.Replays // spent DPoP proofs: Deps.Redis, else memory
-	closers             []func()      // background work stopped by Close (#305)
+	replays             *dpop.Replays    // spent DPoP proofs: Deps.Redis, else memory
+	nonces              dpop.NonceSource // DPoP server nonces: Deps.Redis, else memory
+	closers             []func()         // background work stopped by Close (#305)
 	clientIP            ClientIPFunc
 	undeclaredProxyOnce sync.Once                    // one-shot tripwire: private peer carrying forwarded headers
 	unknownAddressOnce  sync.Once                    // one-shot tripwire: no client address at all

@@ -9,7 +9,7 @@ import (
 
 // Group OAuth clients. A group of a persona declared with OAuthClients
 // registers OAuth clients (RFC 7591 metadata) that sign its users in here,
-// such as a merchant's "Sign in with openrails.dev". They are third-party:
+// such as a merchant's "Sign in with openrails.app". They are third-party:
 // each user consents to the scopes one asks for, it gets only proven contact
 // claims, and its tokens act only in its group. Changes take CAP
 // <persona>:credentials:manage in the group (rule ACCT does not apply).

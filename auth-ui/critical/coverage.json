@@ -23,7 +23,18 @@
     "AK-UI-21",
     "AK-UI-22",
     "AK-UI-23",
-    "AK-UI-24"
+    "AK-UI-24",
+    "AK-UI-25",
+    "AK-UI-26",
+    "AK-UI-27",
+    "AK-UI-28",
+    "AK-UI-29",
+    "AK-UI-30",
+    "AK-UI-31",
+    "AK-UI-32",
+    "AK-UI-33",
+    "AK-UI-34",
+    "AK-UI-35"
   ],
   "requiredScenarioIDs": [
     "AK-J29-C01",
@@ -114,7 +125,6 @@
     "AuthClient.stepUpWithContactCode",
     "AuthClient.stepUpWithPassword",
     "AuthClient.stepUpWithTwoFactor",
-    "AuthClient.stop",
     "AuthClient.subscribe",
     "AuthClient.verifyTwoFactor",
     "AuthClient.notifications.list",

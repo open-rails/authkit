@@ -19,7 +19,11 @@ export function useCooldown(
   const clock = Math.max(now, refusedAt)
   useEffect(() => {
     if (end <= clock) return
-    const id = setTimeout(() => setNow(Date.now()), 250)
+    // Wake when the shown second changes, not more often.
+    const id = setTimeout(
+      () => setNow(Date.now()),
+      (end - clock) % 1000 || 1000
+    )
     return () => clearTimeout(id)
   }, [end, clock])
   const left = Math.max(0, Math.ceil((end - clock) / 1000))

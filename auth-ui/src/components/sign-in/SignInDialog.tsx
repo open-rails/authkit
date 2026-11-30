@@ -123,8 +123,6 @@ function SessionSignInDialog({
   modal = true,
   ...flow
 }: SignInDialogProps) {
-  const { t } = useMessages()
-  const entry = entryText(t, useRegistration(flow.inviteCode).available)
   const [step, setStep] = useState<SignInStep>(flow.initialTab ?? "login")
   const popup = useRef<HTMLDivElement>(null)
   const blocking = open && step === "backup_codes"
@@ -152,15 +150,13 @@ function SessionSignInDialog({
           className
         )}
       >
-        <DialogHeader className="gap-1.5 pr-8 text-left">
-          {logo && <div className="mb-2 flex">{logo}</div>}
-          <DialogTitle className="text-lg leading-tight font-semibold">
-            {title ?? entry.title}
-          </DialogTitle>
-          <DialogDescription className={cn(!isEntryStep(step) && "sr-only")}>
-            {description ?? entry.description}
-          </DialogDescription>
-        </DialogHeader>
+        <EntryHeader
+          logo={logo}
+          title={title}
+          description={description}
+          step={step}
+          inviteCode={flow.inviteCode}
+        />
         {header}
         <SignInFlow
           {...flow}
@@ -175,5 +171,30 @@ function SessionSignInDialog({
         />
       </DialogContent>
     </Dialog>
+  )
+}
+
+// Mounted with the open dialog only, so a closed one reads nothing.
+function EntryHeader({
+  logo,
+  title,
+  description,
+  step,
+  inviteCode,
+}: Pick<SignInDialogProps, "logo" | "title" | "description" | "inviteCode"> & {
+  step: SignInStep
+}) {
+  const { t } = useMessages()
+  const entry = entryText(t, useRegistration(inviteCode).available)
+  return (
+    <DialogHeader className="gap-1.5 pr-8 text-left">
+      {logo && <div className="mb-2 flex">{logo}</div>}
+      <DialogTitle className="text-lg leading-tight font-semibold">
+        {title ?? entry.title}
+      </DialogTitle>
+      <DialogDescription className={cn(!isEntryStep(step) && "sr-only")}>
+        {description ?? entry.description}
+      </DialogDescription>
+    </DialogHeader>
   )
 }

@@ -1,9 +1,11 @@
-import QRCode from "react-qr-code"
-import { useId, useState, useSyncExternalStore } from "react"
+import { lazy, Suspense, useId, useState, useSyncExternalStore } from "react"
 
 import { useMessages } from "#authui/i18n/context"
 import { Button } from "#authui/ui/button"
 import { CopyButton } from "./parts.tsx"
+
+// Only an enrollment draws a QR code: its encoder loads then.
+const QRCode = lazy(() => import("react-qr-code"))
 
 export type TotpSetupProps = {
   secret: string
@@ -34,13 +36,15 @@ export function TotpSetup({ secret, otpauthUri }: TotpSetupProps) {
           )}
           {/* Fixed black on white in both themes: scanners need it. */}
           <div className="rounded-lg bg-white p-3 ring-1 ring-foreground/10">
-            <QRCode
-              value={otpauthUri}
-              size={152}
-              viewBox="0 0 256 256"
-              style={{ width: 152, height: "auto", maxWidth: "100%" }}
-              aria-hidden="true"
-            />
+            <Suspense fallback={<div className="size-38 max-w-full" />}>
+              <QRCode
+                value={otpauthUri}
+                size={152}
+                viewBox="0 0 256 256"
+                style={{ width: 152, height: "auto", maxWidth: "100%" }}
+                aria-hidden="true"
+              />
+            </Suspense>
           </div>
           <p className="text-center text-sm text-balance text-muted-foreground">
             {t("twoFactor.scanQr")}

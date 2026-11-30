@@ -42,7 +42,7 @@ export default defineConfig({
       ],
       tsconfigPath: path.resolve(root, "tsconfig.json"),
     }),
-    authUiCssPlugin({ entries: ["index", "admin"] }),
+    authUiCssPlugin(),
   ],
   resolve: {
     alias: { "#authui": path.resolve(root, "src") },

@@ -126,6 +126,8 @@ type Claims struct {
 	// token.
 	CertificateThumbprint string
 	JWKThumbprint         string
+	// dpopNonce is a fresher server nonce the response carries (DPoP-Nonce).
+	dpopNonce string
 }
 
 // PermissionScope is a credential's group binding: the group, the issuer

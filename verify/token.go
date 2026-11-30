@@ -212,16 +212,17 @@ func (v *Verifier) senderProof(token string, r *http.Request, cl *Claims) error 
 		if !isDPoPRequest(r) || v.publicURL == "" || v.replays == nil {
 			return errDPoPProofRequired
 		}
-		if _, err := dpop.Verify(r, dpop.Check{URL: v.requestURL(r), AccessToken: token, Thumbprint: thumbprint, Replay: v.replays.Claim, Nonces: v.dpopNonces}); err != nil {
-			switch {
-			case errors.Is(err, dpop.ErrReplayUnavailable):
-				return errmodel.Internal("sender_proof_replay", fmt.Errorf("%w: %w", ErrSenderProofUnavailable, err))
-			case errors.Is(err, dpop.ErrNonceRequired):
-				return errmodel.E(errmodel.CodeUseDPoPNonce, errmodel.WithCause(dpopNonce(v.dpopNonces.Issue(r.Context()))))
-			}
+		proof, err := dpop.Verify(r, dpop.Check{URL: v.requestURL(r), AccessToken: token, Thumbprint: thumbprint, Replay: v.replays.Claim, Nonces: v.dpopNonces, RequireNonce: v.requireNonce})
+		var challenge *dpop.NonceChallenge
+		switch {
+		case errors.Is(err, dpop.ErrReplayUnavailable):
+			return errmodel.Internal("sender_proof_replay", fmt.Errorf("%w: %w", ErrSenderProofUnavailable, err))
+		case errors.As(err, &challenge):
+			return errmodel.E(errmodel.CodeUseDPoPNonce, errmodel.WithCause(dpopNonce(challenge.Nonce)))
+		case err != nil:
 			return errDPoPProofRequired
 		}
-		cl.JWKThumbprint = thumbprint
+		cl.JWKThumbprint, cl.dpopNonce = thumbprint, proof.Nonce
 	}
 	return nil
 }

@@ -74,11 +74,13 @@ export function createResourceTokens(
     fetch: typeof fetch
     // The current AuthKit access token and user, refreshing when needed.
     session: () => Promise<Session>
+    // Server nonces by origin, shared with the session's client.
+    nonces?: DPoPNonces
   }
 ) {
   const tokenEndpoint = options.tokenEndpoint ?? "/oauth2/token"
   const keyName = options.keyName ?? `authkit:resource:${options.clientId}`
-  const nonces: DPoPNonces = new Map()
+  const nonces: DPoPNonces = deps.nonces ?? new Map()
   const cache = new Map<string, Entry>()
   const pending = new Map<string, Promise<Entry>>()
   const key = (): Promise<DPoPKey> => loadDPoPKey(keyName)

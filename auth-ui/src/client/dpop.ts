@@ -2,7 +2,7 @@
 // IndexedDB (memory when unavailable), proofs, and fetch with the server
 // nonce handshake.
 
-import { idbAdd, idbDelete, idbGet } from "./idb.ts"
+import { idbAdd, idbDelete, idbExists, idbGet } from "./idb.ts"
 
 const STORE = "dpop-keys"
 
@@ -38,6 +38,16 @@ export function loadDPoPKey(name: string): Promise<DPoPKey> {
     pair.catch(() => memory.delete(name))
   }
   return pair.then(dpopKey)
+}
+
+// Whether this browser holds the key named name, without making one.
+export async function hasDPoPKey(name: string): Promise<boolean> {
+  if (memory.has(name)) return true
+  if (!(await idbExists())) return false
+  const found = await idbGet<CryptoKeyPair>(STORE, name).catch(() => null)
+  if (!found?.privateKey || !found.publicKey) return false
+  if (!memory.has(name)) memory.set(name, Promise.resolve(found))
+  return true
 }
 
 // Forgets the key named name (sign-out): tokens bound to it become useless.
@@ -104,14 +114,39 @@ async function dpopKey(pair: CryptoKeyPair): Promise<DPoPKey> {
   }
 }
 
-// Server nonces (RFC 9449 §8), per origin, as servers last sent them.
+// Server nonces (RFC 9449 §8, §9), per origin, as servers last sent them.
 export type DPoPNonces = Map<string, string>
 
+const originOf = (url: string | URL) =>
+  new URL(String(url), globalThis.location?.href).origin
+
+// The nonce a proof to url carries: the one its origin last sent.
+export const nonceFor = (nonces: DPoPNonces, url: string | URL) =>
+  nonces.get(originOf(url))
+
+// Sends a request to url with send, which signs a fresh proof carrying
+// nonceFor(nonces, url) each time. Every DPoP-Nonce an answer carries is
+// remembered for url's origin, and a use_dpop_nonce refusal is sent once
+// more with the new nonce.
+export async function withServerNonce(
+  nonces: DPoPNonces,
+  url: string | URL,
+  send: () => Promise<Response>
+): Promise<Response> {
+  const origin = originOf(url)
+  for (let attempt = 0; ; attempt++) {
+    const res = await send()
+    const nonce = res.headers.get("DPoP-Nonce")
+    if (nonce) nonces.set(origin, nonce)
+    if (attempt === 0 && nonce && (await asksForNonce(res))) continue
+    return res
+  }
+}
+
 // fetch with a DPoP proof (and, with accessToken, the DPoP Authorization
-// header). A use_dpop_nonce refusal is retried once with the server's
-// nonce; every DPoP-Nonce a response carries is remembered for its origin.
-// The body must be replayable (not a stream).
-export async function dpopFetch(
+// header), with the server's nonces (withServerNonce). The body must be
+// replayable (not a stream).
+export function dpopFetch(
   doFetch: typeof fetch,
   key: DPoPKey,
   nonces: DPoPNonces,
@@ -121,26 +156,22 @@ export async function dpopFetch(
 ): Promise<Response> {
   const url = new URL(String(input), globalThis.location?.href)
   const method = (init.method ?? "GET").toUpperCase()
-  for (let attempt = 0; ; attempt++) {
+  return withServerNonce(nonces, url, async () => {
     const headers = new Headers(init.headers)
     headers.set(
       "DPoP",
       await key.proof(method, url, {
         accessToken,
-        nonce: nonces.get(url.origin),
+        nonce: nonceFor(nonces, url),
       })
     )
     if (accessToken) headers.set("Authorization", `DPoP ${accessToken}`)
-    const res = await doFetch(url, { ...init, method, headers })
-    const nonce = res.headers.get("DPoP-Nonce")
-    if (nonce) nonces.set(url.origin, nonce)
-    if (attempt === 0 && nonce && (await asksForNonce(res))) continue
-    return res
-  }
+    return doFetch(url, { ...init, method, headers })
+  })
 }
 
-// A resource server answers 401 with WWW-Authenticate; a token endpoint
-// answers 400 {"error": "use_dpop_nonce"}.
+// A resource server (and AuthKit's own API) answers 401 with
+// WWW-Authenticate; a token endpoint answers 400 {"error": "use_dpop_nonce"}.
 async function asksForNonce(res: Response): Promise<boolean> {
   if (/error="use_dpop_nonce"/.test(res.headers.get("WWW-Authenticate") ?? ""))
     return true

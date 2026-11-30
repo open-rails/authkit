@@ -1,6 +1,5 @@
-// Styled AuthKit UI. The entry installs its isolated stylesheet once in the
-// browser; `./styles.css` is the same sheet for SSR or manual loading.
-import "./styles.css"
+// Styled AuthKit UI. The first styling root to mount installs the isolated
+// stylesheet; `./styles.css` is the same sheet for SSR or manual loading.
 
 export { AuthUiProvider, type AuthUiProviderProps } from "./provider.tsx"
 export { AuthUiRoot } from "./scope.tsx"

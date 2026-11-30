@@ -86,6 +86,9 @@ func Required(a Authenticator) func(http.Handler) http.Handler {
 					writeAuthError(w, r, err)
 					return
 				}
+				if cl.dpopNonce != "" {
+					w.Header().Set("DPoP-Nonce", cl.dpopNonce)
+				}
 				r = setVerified(r, a, cl)
 			}
 			next.ServeHTTP(w, r)
