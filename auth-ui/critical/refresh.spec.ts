@@ -60,6 +60,15 @@ async function probeClient(
   )
 }
 
+// Opens the page and waits out its own restore, which goes out unawaited.
+async function openRestored(page: Page) {
+  const restored = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/auth/v1/token"
+  )
+  await open(page)
+  await restored
+}
+
 async function setVisibility(page: Page, state: "hidden" | "visible") {
   await page.evaluate((state) => {
     Object.defineProperty(document, "visibilityState", {
@@ -70,28 +79,40 @@ async function setVisibility(page: Page, state: "hidden" | "visible") {
   }, state)
 }
 
-test("AK-UI-25: a signed-out browser restores nothing: no request and no session key until it signs in", async ({
+test("AK-UI-25: a browser with nothing to restore is signed out at once while its restore is still out", async ({
   page,
   request,
 }) => {
+  let release = () => {}
+  let held: Promise<void> | null = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(
+    (url) => url.pathname === "/auth/v1/token",
+    async (route) => {
+      if (held) await held
+      await route.continue()
+    }
+  )
   const posts = tokenPosts(page)
+  // No session key and no hint: nothing waits for the held restore.
   await open(page)
-  const database = () =>
-    page.evaluate(async () =>
-      (await indexedDB.databases()).some((db) => db.name === "authkit")
-    )
-  expect(posts).toEqual([])
-  expect(await database()).toBe(false)
+  await expect.poll(() => posts.length).toBe(1)
+  expect(
+    await settle(page, async () => {
+      await window.ak.client.ready()
+      return window.ak.client.getSnapshot().status
+    })
+  ).toBe("anonymous")
+  held = null
+  release()
+  // A hint (and the key) means a session may come back: that restore is
+  // awaited.
   const who = await seed(request)
   expect((await login(page, who)).status).toBe("complete")
-  expect(await database()).toBe(true)
   await page.reload()
   await expect(page.getByTestId("session-status")).toHaveText("authenticated")
-  expect(posts).toHaveLength(1)
-  await settle(page, () => window.ak.client.signOut())
-  await page.reload()
-  await expect(page.getByTestId("session-status")).toHaveText("anonymous")
-  expect(posts).toHaveLength(1)
+  expect(posts).toHaveLength(2)
 })
 
 test("AK-UI-26: a fast local clock moves no refresh, and a client runs until its last start stops", async ({
@@ -101,7 +122,7 @@ test("AK-UI-26: a fast local clock moves no refresh, and a client runs until its
   // 45 s fast: inside AuthKit's DPoP proof window, past a refresh planned
   // from the token's exp.
   await page.clock.install({ time: Date.now() + 45_000 })
-  await open(page)
+  await openRestored(page)
   const who = await seed(request)
   const posts = tokenPosts(page)
   const signedIn = await probeClient(page, who, 860)
@@ -136,7 +157,7 @@ test("AK-UI-27: a refresh that falls due while the page is hidden waits until it
   request,
 }) => {
   await page.clock.install()
-  await open(page)
+  await openRestored(page)
   const who = await seed(request)
   const posts = tokenPosts(page)
   expect((await probeClient(page, who, 300)).status).toBe("complete")

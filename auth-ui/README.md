@@ -221,9 +221,10 @@ const load = () => auth.authFetch("/api/things")
   stays in memory.
 - **Signed out:** every session is bound to this browser's DPoP key, so with
   neither that key nor a hint there is nothing to restore: the client settles
-  signed out without a request. Otherwise it asks; a browser with no refresh
-  cookie gets `401 no_session` and settles on `signed_out` quietly: no error,
-  no retry.
+  signed out at once and nothing waits. The restore still goes out, because its
+  answer issues the device cookie AuthKit's sign-in limits know the browser by.
+  A browser with no refresh cookie gets `401 no_session` and settles on
+  `signed_out` quietly: no error, no retry.
 - **No signed-out flash:** a non-secret hint (`userId`, `username`, expiry) is
   kept in `localStorage`. On reload `useAuth()` reports `status: "restoring"`
   (`signedIn: true`) with that hint until the restore settles. The client

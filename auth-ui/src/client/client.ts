@@ -483,16 +483,19 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   const refreshOnce = async (gen: number): Promise<boolean> => {
     const current = session.status === "authenticated" ? session : null
     // Every session is bound to this browser's key: with neither the key nor
-    // a hint, a restore has nothing to ask for.
+    // a hint there is nothing to restore, so the page is signed out at once.
+    // The restore still goes out: its answer issues the device cookie that
+    // AuthKit's sign-in limits know this browser by.
     if (
       !current &&
+      session.status === "loading" &&
       bindSessions &&
       !readHint() &&
-      !(await hasDPoPKey(sessionKeyName))
-    ) {
-      if (gen === generation) endRefresh(null, null)
-      return false
-    }
+      !(await hasDPoPKey(sessionKeyName)) &&
+      gen === generation &&
+      session.status === "loading"
+    )
+      publishAnonymous("initial")
     const body: Rec = { grant_type: "refresh_token" }
     const stored = storage?.get()
     if (stored) body.refresh_token = stored
@@ -675,9 +678,13 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     opts: RequestOptions,
     bearer: string | null
   ) => {
+    // A tokenless proof binds the session a call issues; a GET issues none.
+    const proves = bearer
+      ? needsProof(bearer)
+      : method !== "GET" && bindSessions
     const headers: Record<string, string> = {
       Accept: "application/json",
-      ...(needsProof(bearer)
+      ...(proves
         ? await credentialHeaders(method, target, bearer)
         : plainHeaders(bearer)),
     }
