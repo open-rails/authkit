@@ -359,13 +359,14 @@ WHERE tenant_id=$5::uuid AND id = $6::uuid
 
 type ImportMergeUserParams struct {
 	PublicMetadata    []byte
-	CreatedAt         time.Time
+	CreatedAt         *time.Time
 	LastLogin         *time.Time
 	PreferredLanguage *string
 	TenantID          string
 	ID                string
 }
 
+// LEAST and GREATEST ignore NULL: a known time fills an unknown one.
 func (q *Queries) ImportMergeUser(ctx context.Context, arg ImportMergeUserParams) error {
 	_, err := q.db.Exec(ctx, importMergeUser,
 		arg.PublicMetadata,
@@ -415,5 +416,22 @@ type ImportSetBannedByParams struct {
 // banned_by NULL.
 func (q *Queries) ImportSetBannedBy(ctx context.Context, arg ImportSetBannedByParams) error {
 	_, err := q.db.Exec(ctx, importSetBannedBy, arg.TenantID, arg.UserIds, arg.BannedBy)
+	return err
+}
+
+const importSoftDeleteUser = `-- name: ImportSoftDeleteUser :exec
+UPDATE users SET deleted_at = $1, updated_at = statement_timestamp()
+WHERE tenant_id=$2::uuid AND id = $3::uuid AND deleted_at IS NULL
+`
+
+type ImportSoftDeleteUserParams struct {
+	DeletedAt *time.Time
+	TenantID  string
+	ID        string
+}
+
+// A merged deletion, as of the source's instant.
+func (q *Queries) ImportSoftDeleteUser(ctx context.Context, arg ImportSoftDeleteUserParams) error {
+	_, err := q.db.Exec(ctx, importSoftDeleteUser, arg.DeletedAt, arg.TenantID, arg.ID)
 	return err
 }

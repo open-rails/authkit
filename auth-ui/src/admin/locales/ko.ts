@@ -25,6 +25,7 @@ export const ko: AdminMessageTree = {
     back: "뒤로",
     actions: "작업",
     never: "없음",
+    unknown: "알 수 없음",
     enabled: "사용",
     disabled: "사용 안 함",
     enable: "사용",

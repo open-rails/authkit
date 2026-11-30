@@ -206,7 +206,8 @@ type User struct {
 	// User ID of admin who imposed ban
 	BannedBy  *string
 	DeletedAt *time.Time
-	CreatedAt time.Time
+	// When the account was created. NULL = unknown: an imported account whose source recorded none.
+	CreatedAt *time.Time
 	UpdatedAt time.Time
 	LastLogin *time.Time
 	// User communication/auth language, e.g. en, es, de, ko, zh

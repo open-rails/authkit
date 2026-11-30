@@ -227,10 +227,9 @@ func (s *Engine) prepareUser(ctx context.Context, n iam.NewUser) (preparedUser, 
 
 // insertUser writes a prepared account and its registration event in tx.
 func (s *Engine) insertUser(ctx context.Context, tx pgx.Tx, u preparedUser) (iam.User, error) {
-	now := time.Now().UTC()
 	err := s.qtx(tx).UserImportInsert(ctx, db.UserImportInsertParams{TenantID: s.tenantKey(ctx),
 		ID: u.id, Email: u.email, PhoneNumber: u.phone, Username: &u.username, AtTime: s.namingNow(),
-		EmailVerified: u.emailVerified, PhoneVerified: u.phoneVerified, PublicMetadata: []byte(`{}`), CreatedAt: now, UpdatedAt: now,
+		EmailVerified: u.emailVerified, PhoneVerified: u.phoneVerified, PublicMetadata: []byte(`{}`),
 	})
 	if err != nil {
 		return iam.User{}, mapUserUniqueViolation(err)

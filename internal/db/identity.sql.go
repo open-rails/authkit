@@ -24,7 +24,7 @@ type IdentityPublicUsersByIDsParams struct {
 type IdentityPublicUsersByIDsRow struct {
 	ID             string
 	Username       *string
-	CreatedAt      time.Time
+	CreatedAt      *time.Time
 	DeletedAt      *time.Time
 	PublicMetadata []byte
 }

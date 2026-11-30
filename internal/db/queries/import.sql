@@ -30,13 +30,19 @@ WHERE c.tenant_id=sqlc.arg(tenant_id)::uuid AND c.name = ANY(sqlc.arg(names)::te
   AND (c.canonical OR c.expires_at IS NULL OR c.expires_at > sqlc.arg(now)::timestamptz);
 
 -- name: ImportMergeUser :exec
+-- LEAST and GREATEST ignore NULL: a known time fills an unknown one.
 UPDATE users SET
   public_metadata = public_metadata || sqlc.arg(public_metadata)::jsonb,
-  created_at = LEAST(created_at, sqlc.arg(created_at)),
+  created_at = LEAST(created_at, sqlc.narg(created_at)),
   last_login = GREATEST(last_login, sqlc.narg(last_login)),
   preferred_language = COALESCE(preferred_language, sqlc.narg(preferred_language)),
   updated_at = now()
 WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id = sqlc.arg(id)::uuid;
+
+-- name: ImportSoftDeleteUser :exec
+-- A merged deletion, as of the source's instant.
+UPDATE users SET deleted_at = sqlc.arg(deleted_at), updated_at = statement_timestamp()
+WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id = sqlc.arg(id)::uuid AND deleted_at IS NULL;
 
 -- name: ImportMergePassword :exec
 INSERT INTO user_passwords (user_id, password_hash, hash_algo)

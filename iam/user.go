@@ -18,12 +18,14 @@ type User struct {
 	PhoneVerified bool     `json:"phone_verified"`
 	// MFARequired is an administrator's explicit requirement, independent of
 	// deployment or role policy. An unenrolled account must complete setup.
-	MFARequired       bool       `json:"mfa_required"`
-	PreferredLanguage *string    `json:"preferred_language"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
-	LastLogin         *time.Time `json:"last_login"`
-	DeletedAt         *time.Time `json:"deleted_at"`
+	MFARequired       bool    `json:"mfa_required"`
+	PreferredLanguage *string `json:"preferred_language"`
+	// CreatedAt is nil when unknown: an imported account whose source
+	// recorded none.
+	CreatedAt *time.Time `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	LastLogin *time.Time `json:"last_login"`
+	DeletedAt *time.Time `json:"deleted_at"`
 	// Ban is nil when no ban is in force.
 	Ban *BanState `json:"ban"`
 	// ExpiredBan is the stored ban once its Until has passed and no unban
@@ -48,7 +50,8 @@ type BanState struct {
 type PublicUser struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`
-	// CreatedAt is when the account was created: its "member since".
+	// CreatedAt is when the account was created: its "member since"; nil
+	// for a tombstone, or when unknown (an import whose source recorded none).
 	CreatedAt *time.Time `json:"created_at"`
 	Deleted   bool       `json:"deleted"`
 	// PublicMetadata is the JSON object only the host writes

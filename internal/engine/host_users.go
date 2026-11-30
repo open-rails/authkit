@@ -161,24 +161,24 @@ func (s *Engine) createUser(ctx context.Context, email, username string) (*db.Us
 	return &ins, nil
 }
 
-func (s *Engine) normalizeImportUserInput(input newAccount) (email *string, phone *string, username string, bannedBy *string, publicMetadata string, createdAt time.Time, updatedAt time.Time, err error) {
+func (s *Engine) normalizeImportUserInput(input newAccount) (email *string, phone *string, username string, bannedBy *string, publicMetadata string, err error) {
 	if trimmed := strings.TrimSpace(input.Email); trimmed != "" {
 		if err := contact.ValidateEmail(trimmed); err != nil {
-			return nil, nil, "", nil, "", time.Time{}, time.Time{}, err
+			return nil, nil, "", nil, "", err
 		}
 		v := contact.NormalizeEmail(trimmed)
 		email = &v
 	}
 	if trimmed := strings.TrimSpace(input.PhoneNumber); trimmed != "" {
 		if err := contact.ValidatePhone(trimmed); err != nil {
-			return nil, nil, "", nil, "", time.Time{}, time.Time{}, err
+			return nil, nil, "", nil, "", err
 		}
 		v := contact.NormalizePhone(trimmed)
 		phone = &v
 	}
 	username = naming.Canonical(input.Username)
 	if err := naming.ValidateImport(username); err != nil {
-		return nil, nil, "", nil, "", time.Time{}, time.Time{}, err
+		return nil, nil, "", nil, "", err
 	}
 	if input.BannedBy != nil && strings.TrimSpace(*input.BannedBy) != "" {
 		v := strings.TrimSpace(*input.BannedBy)
@@ -190,22 +190,13 @@ func (s *Engine) normalizeImportUserInput(input newAccount) (email *string, phon
 	}
 	metadataJSON, err := json.Marshal(rawMetadata)
 	if err != nil {
-		return nil, nil, "", nil, "", time.Time{}, time.Time{}, err
+		return nil, nil, "", nil, "", err
 	}
-	now := time.Now().UTC()
-	createdAt = now
-	if input.CreatedAt != nil {
-		createdAt = input.CreatedAt.UTC()
-	}
-	updatedAt = now
-	if input.UpdatedAt != nil {
-		updatedAt = input.UpdatedAt.UTC()
-	}
-	return email, phone, username, bannedBy, string(metadataJSON), createdAt, updatedAt, nil
+	return email, phone, username, bannedBy, string(metadataJSON), nil
 }
 
 func (s *Engine) importUser(ctx context.Context, q *db.Queries, input newAccount) (*db.User, error) {
-	email, phone, username, bannedBy, publicMetadata, createdAt, updatedAt, err := s.normalizeImportUserInput(input)
+	email, phone, username, bannedBy, publicMetadata, err := s.normalizeImportUserInput(input)
 	if err != nil {
 		return nil, err
 	}
@@ -226,8 +217,6 @@ func (s *Engine) importUser(ctx context.Context, q *db.Queries, input newAccount
 		BanReason:      input.BanReason,
 		BannedBy:       bannedBy,
 		PublicMetadata: []byte(publicMetadata),
-		CreatedAt:      createdAt,
-		UpdatedAt:      updatedAt,
 	})
 	if err != nil {
 		return nil, err
