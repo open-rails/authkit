@@ -7,7 +7,6 @@ import (
 	"github.com/open-rails/authkit/userinfo"
 
 	"github.com/open-rails/authkit/internal/db"
-	"github.com/open-rails/authkit/internal/naming"
 )
 
 // accountUserInfo is u as the directory shows it: its verified email (an
@@ -57,8 +56,8 @@ func (s *Engine) userInfo(ctx context.Context, q *db.Queries, ids []string) (map
 	return out, nil
 }
 
-// SearchUserInfo returns up to limit live accounts whose verified email
-// contains query, ignoring case, or whose username's key contains its key.
+// SearchUserInfo returns up to limit live accounts whose verified email or
+// username contains query, ignoring case.
 func (s *Engine) SearchUserInfo(ctx context.Context, query string, limit int) ([]userinfo.User, error) {
 	out := []userinfo.User{}
 	if _, err := s.tenantID(ctx); err != nil {
@@ -70,9 +69,7 @@ func (s *Engine) SearchUserInfo(ctx context.Context, query string, limit int) ([
 	if err := s.requirePG(); err != nil {
 		return out, err
 	}
-	users, err := s.q.UserInfoSearch(ctx, db.UserInfoSearchParams{TenantID: s.tenantKey(ctx),
-		KeyPattern: "%" + likeEscaper.Replace(naming.Key(query)) + "%",
-		Pattern:    "%" + likeEscaper.Replace(strings.ToLower(query)) + "%", MaxRows: int64(min(limit, 1000))})
+	users, err := s.q.UserInfoSearch(ctx, db.UserInfoSearchParams{TenantID: s.tenantKey(ctx), Pattern: "%" + likeEscaper.Replace(strings.ToLower(query)) + "%", MaxRows: int64(min(limit, 1000))})
 	if err != nil {
 		return nil, err
 	}

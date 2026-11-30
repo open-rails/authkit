@@ -9,7 +9,6 @@ SET LOCAL statement_timeout = '300s';
 DROP TRIGGER users_name_claim ON users;
 DROP TRIGGER users_profile_updated ON users;
 DROP TRIGGER users_provisioning_update ON users;
-DROP INDEX users_username_trgm_idx;
 ALTER TABLE users ALTER COLUMN username TYPE text;
 COMMENT ON COLUMN users.username IS 'As spelled; compared by its canonical claim''s key';
 CREATE TRIGGER users_profile_updated
@@ -28,6 +27,23 @@ CREATE TRIGGER users_provisioning_update
 ALTER TABLE name_claims DROP CONSTRAINT name_claims_name_check;
 ALTER TABLE name_claims RENAME COLUMN name TO key;
 ALTER TABLE name_claims ADD COLUMN name text;
+CREATE OR REPLACE FUNCTION enforce_name_claim_tenant() RETURNS trigger
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+DECLARE claim name_claims%ROWTYPE; owner_tenant uuid;
+BEGIN
+ SELECT * INTO claim FROM name_claims WHERE tenant_id=NEW.tenant_id AND key=NEW.key;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT tenant_id INTO owner_tenant FROM users WHERE id=claim.owner_id;
+ IF (FOUND AND owner_tenant<>claim.tenant_id) OR (NOT FOUND AND claim.canonical) THEN
+  RAISE EXCEPTION 'name claim owner must belong to its tenant' USING ERRCODE='23514';
+ END IF;
+ RETURN NULL;
+END;
+$$;
+
+-- The rewrite checks claim owners as it goes, so the table takes its new
+-- constraints with no check pending.
+SET CONSTRAINTS name_claims_tenant_owner IMMEDIATE;
 UPDATE name_claims c SET name = COALESCE((SELECT u.username::text FROM users u WHERE u.id = c.owner_id AND c.canonical), c.key);
 
 -- The existing lowercase keys, folded as naming.Key folds them when this
@@ -52,6 +68,7 @@ DELETE FROM name_claims c USING (
  FROM name_claims) r
 WHERE c.tenant_id = r.tenant_id AND c.key = r.key AND r.rank > 1;
 UPDATE name_claims SET key = replace(translate(key, '01i', 'oll'), 'm', 'rn');
+SET CONSTRAINTS name_claims_tenant_owner DEFERRED;
 
 ALTER TABLE name_claims ALTER COLUMN name SET NOT NULL,
  ADD CONSTRAINT name_claims_name_check CHECK (name <> ''),
@@ -59,22 +76,8 @@ ALTER TABLE name_claims ALTER COLUMN name SET NOT NULL,
 COMMENT ON COLUMN name_claims.key IS 'naming.Key of the name: what names are compared by';
 COMMENT ON COLUMN name_claims.name IS 'The name as spelled; a canonical claim''s is its account''s username';
 
--- The directory searches match within keys.
+-- ListUsers' search matches within keys.
 CREATE INDEX name_claims_key_trgm_idx ON name_claims USING gin (key public.gin_trgm_ops) WHERE canonical;
-
-CREATE OR REPLACE FUNCTION enforce_name_claim_tenant() RETURNS trigger
-LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
-DECLARE claim name_claims%ROWTYPE; owner_tenant uuid;
-BEGIN
- SELECT * INTO claim FROM name_claims WHERE tenant_id=NEW.tenant_id AND key=NEW.key;
- IF NOT FOUND THEN RETURN NULL; END IF;
- SELECT tenant_id INTO owner_tenant FROM users WHERE id=claim.owner_id;
- IF (FOUND AND owner_tenant<>claim.tenant_id) OR (NOT FOUND AND claim.canonical) THEN
-  RAISE EXCEPTION 'name claim owner must belong to its tenant' USING ERRCODE='23514';
- END IF;
- RETURN NULL;
-END;
-$$;
 
 DROP FUNCTION lock_name_claims(uuid, text[]);
 CREATE FUNCTION lock_name_claims(tenant uuid, keys text[]) RETURNS void

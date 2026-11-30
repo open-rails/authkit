@@ -143,29 +143,22 @@ func (q *Queries) SCIMUsersPage(ctx context.Context, arg SCIMUsersPageParams) ([
 const userInfoSearch = `-- name: UserInfoSearch :many
 SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users u
 WHERE u.tenant_id=NULLIF($1::text,'')::uuid AND u.deleted_at IS NULL
-  AND (u.id = ANY(ARRAY(SELECT c.owner_id FROM name_claims c WHERE c.tenant_id=NULLIF($1::text,'')::uuid
-                        AND c.canonical AND c.key LIKE $2::text))
-       OR (u.email_verified AND u.email::text ILIKE $3::text))
+  AND (u.username::text ILIKE $2::text
+       OR (u.email_verified AND u.email::text ILIKE $2::text))
 ORDER BY u.id
-LIMIT $4
+LIMIT $3
 `
 
 type UserInfoSearchParams struct {
-	TenantID   string
-	KeyPattern string
-	Pattern    string
-	MaxRows    int64
+	TenantID string
+	Pattern  string
+	MaxRows  int64
 }
 
-// Live accounts whose username's key contains key_pattern, or whose verified
-// email contains pattern in any case (pg_trgm GIN).
+// Live accounts whose username or verified email contains the pattern, in
+// any case (pg_trgm GIN on the columns as text, migration 0002).
 func (q *Queries) UserInfoSearch(ctx context.Context, arg UserInfoSearchParams) ([]User, error) {
-	rows, err := q.db.Query(ctx, userInfoSearch,
-		arg.TenantID,
-		arg.KeyPattern,
-		arg.Pattern,
-		arg.MaxRows,
-	)
+	rows, err := q.db.Query(ctx, userInfoSearch, arg.TenantID, arg.Pattern, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}

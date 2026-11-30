@@ -16,12 +16,11 @@ SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid O
 SELECT count(*)::bigint FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid;
 
 -- name: UserInfoSearch :many
--- Live accounts whose username's key contains key_pattern, or whose verified
--- email contains pattern in any case (pg_trgm GIN).
+-- Live accounts whose username or verified email contains the pattern, in
+-- any case (pg_trgm GIN on the columns as text, migration 0002).
 SELECT * FROM users u
 WHERE u.tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND u.deleted_at IS NULL
-  AND (u.id = ANY(ARRAY(SELECT c.owner_id FROM name_claims c WHERE c.tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid
-                        AND c.canonical AND c.key LIKE sqlc.arg(key_pattern)::text))
+  AND (u.username::text ILIKE sqlc.arg(pattern)::text
        OR (u.email_verified AND u.email::text ILIKE sqlc.arg(pattern)::text))
 ORDER BY u.id
 LIMIT sqlc.arg(max_rows);

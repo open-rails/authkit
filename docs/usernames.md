@@ -1,6 +1,6 @@
 # Usernames
 
-A local username is stored and shown as typed, trimmed: one field, with no separate display name. Names are compared by their key, `naming.Key` (`github.com/open-rails/authkit/naming`), for uniqueness, sign-in, lookups, availability, the directory searches and former and deleted names. Two names with one key are one name: `DarkAngel`, `darkangel` and `DarkAngeI` (a capital i) cannot belong to two accounts. External providers' separate display names are unchanged.
+A local username is stored and shown as typed, trimmed: one field, with no separate display name. Names are compared by their key, `naming.Key` (`github.com/open-rails/authkit/naming`), for uniqueness, sign-in, lookups, availability, the user directory's search (`ListUsers`) and former and deleted names; `UserInfo().Search` keeps its contract, a match in any case. Two names with one key are one name: `DarkAngel`, `darkangel` and `DarkAngeI` (a capital i) cannot belong to two accounts. External providers' separate display names are unchanged.
 
 The key trims the name, lowers ASCII letters, then folds the lookalikes Unicode TR39 lists for the username alphabet (`0→O`, `1→l`, `I→l`, `m→rn`). `I` is also `i` in another case, so `i` folds to `l` as well:
 

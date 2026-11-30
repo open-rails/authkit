@@ -20,7 +20,6 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/config"
 	internalmigrations "github.com/open-rails/authkit/internal/migrations/postgres"
-	"github.com/open-rails/authkit/userinfo"
 	"github.com/open-rails/migratekit"
 )
 
@@ -146,16 +145,11 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 			taken(t, f, other)
 			resolves(t, f, other, holder.ID, name, false)
 		}
-		// The directory searches compare keys too.
+		// The user directory's search compares keys too.
 		page, err := f.auth.ListUsers(t.Context(), iam.UserQuery{Search: "M00NL1GHT"})
 		noError(t, err)
 		if !slices.ContainsFunc(page.Items, func(e iam.UserEntry) bool { return e.User.ID == holder.ID }) {
 			t.Fatalf("ListUsers search for a lookalike missed %q", name)
-		}
-		found, err := f.auth.UserInfo().Search(t.Context(), "rnoonl", 10)
-		noError(t, err)
-		if !slices.ContainsFunc(found, func(u userinfo.User) bool { return u.ID == holder.ID }) {
-			t.Fatalf("UserInfo search for a lookalike missed %q: %+v", name, found)
 		}
 		// A former name's reservation holds its lookalikes.
 		renamed := "Sunrise_" + s
