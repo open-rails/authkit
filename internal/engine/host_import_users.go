@@ -247,8 +247,9 @@ func (s *Engine) prepareImportRow(idx int, in iam.ImportUser) (*importRow, error
 	now := time.Now()
 	if b := in.Ban; b != nil {
 		by := strings.TrimSpace(deref(b.By))
-		// A ban as it stood began by now, or when nobody recorded.
-		if b.At != nil && (b.At.IsZero() || b.At.After(now)) || by != "" && !isUUID(by) {
+		// A ban as it stood began by now and not before the account (a
+		// merge also checks the creation it leaves), or when nobody recorded.
+		if b.At != nil && (b.At.IsZero() || b.At.After(now) || in.CreatedAt != nil && b.At.Before(*in.CreatedAt)) || by != "" && !isUUID(by) {
 			return nil, errImportInvalidBan
 		}
 		acct.Banned, acct.BannedAt, acct.BannedUntil, acct.BanReason = true, utcTime(b.At), b.Until, nullable(strings.TrimSpace(deref(b.Reason)))
@@ -535,7 +536,8 @@ func (s *Engine) importHits(ctx context.Context, q *db.Queries, rows []*importRo
 // account lacks, the row's providers and a password the account lacks; then
 // the row's ban and deletion, each as of its own instant. Identity, contacts
 // and verification stay as they are, and no ban or deletion is lifted or
-// altered. A deletion before the creation the merge leaves rejects the row.
+// altered. A ban or deletion before the creation the merge leaves rejects the
+// row.
 func (s *Engine) mergeImportRow(ctx context.Context, st *permissionGroupStore, client *river.Client[pgx.Tx], p *importRow, userID string) error {
 	q := db.New(st.q)
 	created, err := q.ImportMergeUser(ctx, db.ImportMergeUserParams{TenantID: s.tenantKey(ctx),
@@ -545,7 +547,10 @@ func (s *Engine) mergeImportRow(ctx context.Context, st *permissionGroupStore, c
 	if err != nil {
 		return err
 	}
-	if p.deletedAt != nil && created != nil && p.deletedAt.Before(*created) {
+	if created != nil && p.in.BannedAt != nil && p.in.BannedAt.Before(*created) {
+		return errImportInvalidBan
+	}
+	if created != nil && p.deletedAt != nil && p.deletedAt.Before(*created) {
 		return errImportInvalidDeletedAt
 	}
 	for _, l := range p.providers {

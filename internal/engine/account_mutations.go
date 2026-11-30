@@ -523,7 +523,8 @@ func decodeJSONValue(raw []byte) (any, error) {
 
 // Ban bans an account under ACCT(root:users:ban) and revokes its sessions,
 // device keys and every credential it issued, in one transaction. Nobody bans
-// themselves, and the last usable owner of a group cannot be banned.
+// themselves, and the last usable owner of a group cannot be banned. Only the
+// system identity states a start other than now (b.At, b.StartUnknown).
 func (s *Engine) Ban(ctx context.Context, a auth.Identity, userID string, b iam.Ban, opts ...ops.Option) error {
 	if err := noOptions("Ban", opts); err != nil {
 		return err
@@ -541,8 +542,33 @@ func (s *Engine) Ban(ctx context.Context, a auth.Identity, userID string, b iam.
 	if r := strings.TrimSpace(b.Reason); r != "" {
 		reason = &r
 	}
+	start := &now
+	switch {
+	case b.At != nil && (b.StartUnknown || b.At.After(now)):
+		return errBanStart("at")
+	case b.At != nil:
+		t := b.At.UTC()
+		start = &t
+	case b.StartUnknown:
+		start = nil
+	}
 	var revoked []revokedSession
 	err := s.withAccountMutation(ctx, a, userID, ident.RootUsersBan, selfRefused, func(at accountTx) error {
+		// Another system's ban is the host's to record.
+		switch {
+		case b.At != nil && !at.system:
+			return errBanStart("at")
+		case b.StartUnknown && !at.system:
+			return errBanStart("start_unknown")
+		case b.At != nil:
+			account, err := at.q.TenantUserByID(ctx, db.TenantUserByIDParams{TenantID: s.tenantKey(ctx), ID: userID})
+			if err != nil {
+				return err
+			}
+			if account.CreatedAt != nil && start.Before(*account.CreatedAt) {
+				return errBanStart("at")
+			}
+		}
 		if b.KeepExisting {
 			inForce, err := at.q.UserBanInForce(ctx, userID)
 			if err != nil {
@@ -555,10 +581,6 @@ func (s *Engine) Ban(ctx context.Context, a auth.Identity, userID string, b iam.
 		if err := s.refuseSubjectOwnerLoss(ctx, at.st, iam.UserSubject(userID)); err != nil {
 			return err
 		}
-		start := &now
-		if b.StartUnknown {
-			start = nil
-		}
 		if err := at.q.UserBan(ctx, db.UserBanParams{ID: userID, BannedAt: start, BannedUntil: until, BanReason: reason, BannedBy: subjectUserID(a)}); err != nil {
 			return err
 		}
@@ -568,6 +590,9 @@ func (s *Engine) Ban(ctx context.Context, a auth.Identity, userID string, b iam.
 		}
 		banned := userEvent(iam.EventUserBanned, at.userID)
 		banned.Reason, banned.Until = deref(reason), until
+		if start != nil {
+			banned.OccurredAt = *start
+		}
 		return at.st.record(ctx, banned)
 	})
 	if err != nil {
@@ -575,6 +600,12 @@ func (s *Engine) Ban(ctx context.Context, a auth.Identity, userID string, b iam.
 	}
 	s.logRevokedSessions(ctx, userID, revoked, string(authflow.SessionRevokeReasonBanned))
 	return nil
+}
+
+// errBanStart refuses a ban's stated start: a future one, one before the
+// account's creation, both At and StartUnknown, or one not the system's.
+func errBanStart(param string) error {
+	return errmodel.E(errmodel.CodeInvalidRequest, errmodel.WithParam(param))
 }
 
 // Unban lifts a ban under ACCT(root:users:ban). Lifting a ban restores the

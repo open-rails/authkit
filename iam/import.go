@@ -27,9 +27,10 @@ type ImportUser struct {
 	// PasswordHash is validated before it is stored; HashLegacyResetRequired
 	// keeps any value and makes the account reset its password.
 	PasswordHash *PasswordHash
-	// Ban imports a ban as it stood: At, when it began, is not in the future,
-	// and nil when the source recorded none (unknown, never the import's
-	// time); By (the banning account) is optional.
+	// Ban imports a ban as it stood: At, when it began, is neither in the
+	// future nor before the account's creation (a merge's, once merged), and
+	// nil when the source recorded none (unknown, never the import's time);
+	// By (the banning account) is optional.
 	Ban *BanState
 	// PublicMetadata is the account's public metadata (iam.PublicUser):
 	// anyone may read it, so import only public fields.
