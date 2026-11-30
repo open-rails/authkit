@@ -36,7 +36,7 @@ cfg.AuthorizationServer = authkit.AuthorizationServerConfig{
 
 ## Group clients
 
-A group of a persona declared with `authkit.OAuthClients` registers OAuth clients at run time, such as a merchant's "Sign in with openrails.dev". There is no open registration endpoint: the group's staff manage them under `<persona>:credentials:manage` (reading under `:credentials:read`), with a recent sign-in for changes.
+A group of a persona declared with `authkit.OAuthClients` registers OAuth clients at run time, such as a merchant's "Sign in with openrails.app". There is no open registration endpoint: the group's staff manage them under `<persona>:credentials:manage` (reading under `:credentials:read`), with a recent sign-in for changes.
 
 ```go
 roles := authkit.NewRoles()
