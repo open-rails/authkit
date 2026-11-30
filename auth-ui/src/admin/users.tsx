@@ -10,6 +10,7 @@ import { useAdminMessages } from "./i18n.ts"
 import { Link } from "./link.tsx"
 import { useLoad } from "./load.ts"
 import { Invitations } from "./members.tsx"
+import { Overview } from "./overview.tsx"
 import { useCursorPages } from "./pages.ts"
 import {
   Body,
@@ -72,7 +73,8 @@ export type Host = Pick<
  * The user directory and each account's page: search and filters in the
  * URL, ban, delete and restore, profile edits, sessions, sign-in history and
  * the selected directory role and invitations. Views: `basePath` (`?q=`, `?status=`,
- * `?role=`, `?entitlement=`, `?sort=`, `?order=`), `basePath/invitations`,
+ * `?role=`, `?entitlement=`, `?sort=`, `?order=`), `basePath/overview`
+ * (registrations and active users per day), `basePath/invitations`,
  * `basePath/<user_id>` (`?kind=`).
  */
 export function UsersAdmin({
@@ -119,7 +121,12 @@ function Users({ host }: { host: Host }) {
   if (!access.any) return <NoAccess />
   const roleNames = (roles.data ?? []).map((r) => r.name)
   const [first] = segments
-  if (first && first !== "invitations" && access.users.read)
+  if (
+    first &&
+    first !== "invitations" &&
+    first !== "overview" &&
+    access.users.read
+  )
     return (
       <UserPage
         key={JSON.stringify([group, first])}
@@ -130,24 +137,40 @@ function Users({ host }: { host: Host }) {
         host={host}
       />
     )
-  const invitations = first === "invitations" || !access.users.read
+  const view =
+    first === "invitations" || !access.users.read
+      ? "invitations"
+      : first === "overview"
+        ? "overview"
+        : "directory"
   return (
     <>
-      {access.users.read && access.users.invite && (
+      {access.users.read && (
         <ViewTabs
           label={t("users.views")}
           items={[
-            { to: "", label: t("users.title"), current: !invitations },
+            { to: "", label: t("users.title"), current: view === "directory" },
             {
-              to: "invitations",
-              label: t("invitations.title"),
-              current: invitations,
+              to: "overview",
+              label: t("overview.title"),
+              current: view === "overview",
             },
+            ...(access.users.invite
+              ? [
+                  {
+                    to: "invitations",
+                    label: t("invitations.title"),
+                    current: view === "invitations",
+                  },
+                ]
+              : []),
           ]}
         />
       )}
-      {invitations ? (
+      {view === "invitations" ? (
         <Invitations group={group} access={root} roles={roleNames} />
+      ) : view === "overview" ? (
+        <Overview />
       ) : (
         <Directory roles={roleNames} host={host} />
       )}

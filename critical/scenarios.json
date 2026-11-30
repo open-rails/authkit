@@ -28,6 +28,7 @@
   "AK-J03-C06": "taken email or phone registers like a fresh one and only its owner is told",
   "AK-J03-C07": "a common password is refused at sign-up and password change whatever its case, punctuation and spaces",
   "AK-J03-C08": "one client address's resends and wrong codes leave a pending sign-up's own code good",
+  "AK-J03-C09": "of two sign-ups for one name that both pass the name check, the second is refused (username_in_use) at once and the first confirms; the pending name refuses another sign-up and CreateUser, and lapses with its sign-up",
   "AK-J04-C01": "valid and invalid identifier/password",
   "AK-J04-C02": "banned/deleted/unverified outcomes",
   "AK-J04-C03": "device limit and confirmation",
@@ -96,6 +97,7 @@
   "AK-J14-C11": "an expired nonce is answered use_dpop_nonce with a fresh one, whatever the proof's clock, and every replica honors it",
   "AK-J14-C12": "a nonce past half its lifetime is replaced in a resource's and a refresh's successful answer",
   "AK-J14-C13": "the token endpoint answers a wrong clock 400 use_dpop_nonce and userinfo 401 use_dpop_nonce; each accepts the retry with its nonce",
+  "AK-J14-C14": "a replay claim whose Redis reply comes after the attempt's wait is retried once and the proof accepted, spent once; its replay is refused and Redis stays in service",
   "AK-J15-C01": "owner/admin/member/application role matrix",
   "AK-J15-C02": "cross-group/tenant/issuer and wrong subject kind",
   "AK-J15-C03": "custom-role create/update/delete and immutable declared roles",
@@ -242,5 +244,10 @@
   "AK-J51-C05": "password sign-in by username in any case or lookalike signs the one account in, and the lookalike spellings share one per-identifier rate-limit budget",
   "AK-J51-C06": "ImportUsers stores the host's spelling; a lookalike row in the same batch is that row's account, and a later lookalike row matches the account by username",
   "AK-J51-C07": "the key migration keeps existing names resolving by any spelling, folds a reservation colliding with an account's name into it, and refuses two accounts whose names now share a key, naming both",
-  "AK-J51-C08": "a system respelling of a username (case only) reaches a SCIM provisioning target as the new userName"
+  "AK-J51-C08": "a system respelling of a username (case only) reaches a SCIM provisioning target as the new userName",
+  "AK-J51-C09": "while an ImportUsers chunk of 1,000 names holds its tenant's names, another tenant's sign-ups complete and a claim in its own tenant waits for the chunk alone; a claim held open in a host transaction never delays a claim of another name",
+  "AK-J52-C01": "an account active on two UTC days counts once on each, through sign-in, requests, a refresh and a second replica; after its first activity of a day its requests write nothing more",
+  "AK-J52-C02": "imported accounts, with no, a legacy or a recent creation time, are counted as imported on the day of the import and add no registrations; a merge onto a registered account leaves it a registration",
+  "AK-J52-C03": "GET /admin/metrics/users answers every date of a range once and in order, as the Go API does, defaults to the 30 days ending today, and refuses a reversed or too long range, a malformed date and a caller without root:users:read",
+  "AK-J52-C04": "the maintenance sweep deletes activity older than 400 days and keeps the 400th day; purging an account removes its activity"
 }

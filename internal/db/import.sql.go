@@ -312,9 +312,9 @@ func (q *Queries) ImportInsertProviders(ctx context.Context, arg ImportInsertPro
 
 const importInsertUsers = `-- name: ImportInsertUsers :many
 INSERT INTO users (id,tenant_id,email, phone_number, username, banned, banned_at, banned_until,
-                   ban_reason, public_metadata, created_at, updated_at, last_login, preferred_language, deleted_at)
+                   ban_reason, public_metadata, created_at, updated_at, last_login, preferred_language, deleted_at, imported_at)
 SELECT r.id,$1::uuid,r.email, r.phone_number, r.username, r.banned, r.banned_at, r.banned_until,
-       r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.last_login, r.preferred_language, r.deleted_at
+       r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.last_login, r.preferred_language, r.deleted_at, now()
 FROM jsonb_populate_recordset(NULL::users, $2::jsonb) AS r
 ON CONFLICT DO NOTHING
 RETURNING id::text
@@ -345,6 +345,23 @@ func (q *Queries) ImportInsertUsers(ctx context.Context, arg ImportInsertUsersPa
 		return nil, err
 	}
 	return items, nil
+}
+
+const importLockAccounts = `-- name: ImportLockAccounts :exec
+SELECT id FROM users
+WHERE tenant_id=$1::uuid AND id = ANY($2::uuid[])
+ORDER BY id FOR NO KEY UPDATE
+`
+
+type ImportLockAccountsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+// The accounts a merge may change, locked before the tenant's names.
+func (q *Queries) ImportLockAccounts(ctx context.Context, arg ImportLockAccountsParams) error {
+	_, err := q.db.Exec(ctx, importLockAccounts, arg.TenantID, arg.Ids)
+	return err
 }
 
 const importMergePassword = `-- name: ImportMergePassword :exec

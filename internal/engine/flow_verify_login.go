@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -157,7 +158,8 @@ func (s *Engine) ConfirmVerification(ctx context.Context, in authflow.Verificati
 		if err := s.claimPendingChange(ctx, pending); err != nil {
 			return authflow.LoginOutcome{}, err
 		}
-		input := newAccount{Username: pending.Username, PasswordHash: pending.PasswordHash, HashAlgo: "argon2id"}
+		// The account takes the id its name is held for, and with it the hold.
+		input := newAccount{ID: pending.UserID, Username: pending.Username, PasswordHash: pending.PasswordHash, HashAlgo: "argon2id"}
 		if ch.Kind.isEmail() {
 			input.Email = pending.Target
 			input.EmailVerified = true // the delivered code/link is the proof
@@ -166,6 +168,12 @@ func (s *Engine) ConfirmVerification(ctx context.Context, in authflow.Verificati
 			input.PhoneVerified = true
 		}
 		account, err = s.registerAccount(ctx, accountRegistration{User: input, Language: pending.PreferredLanguage, InviteToken: pending.AccountInviteToken, Agreements: pending.Agreements, IP: in.IP, UserAgent: in.UserAgent})
+		if err != nil {
+			// The proof is spent: nothing can take the hold over now.
+			if rerr := s.releasePendingName(ctx, pending); rerr != nil {
+				err = errors.Join(err, rerr)
+			}
+		}
 	case ch.Kind.isChange():
 		if _, err := s.finalizePendingChange(ctx, pendingChange{Kind: ch.Kind, Target: ch.Target, UserID: ch.UserID, Version: ch.Version}, keep); err != nil {
 			return authflow.LoginOutcome{}, err

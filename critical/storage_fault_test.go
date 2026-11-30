@@ -1,9 +1,11 @@
 package critical_test
 
 import (
+	"bytes"
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -78,5 +80,79 @@ func (p *databaseLink) cut() {
 	_ = p.listener.Close()
 	for c := range p.connections {
 		_ = c.Close()
+	}
+}
+
+// lateLink relays Redis and, once armed, holds the reply to the first
+// command naming match for late: a reply lost past the client's wait while
+// Redis has run the command. It invents no reply.
+type lateLink struct {
+	listener net.Listener
+	target   string
+	match    []byte
+	late     time.Duration
+	armed    atomic.Bool
+	held     atomic.Int32
+}
+
+func newLateLink(t *testing.T, target string, match []byte, late time.Duration) *lateLink {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	noError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	l := &lateLink{listener: listener, target: target, match: match, late: late}
+	go func() {
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go l.relay(client)
+		}
+	}()
+	return l
+}
+
+func (l *lateLink) relay(client net.Conn) {
+	server, err := net.DialTimeout("tcp", l.target, time.Second)
+	if err != nil {
+		_ = client.Close()
+		return
+	}
+	defer func() { _ = client.Close(); _ = server.Close() }()
+	var hold atomic.Bool
+	go func() {
+		defer func() { _ = server.Close() }()
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := client.Read(buf)
+			if n > 0 {
+				if bytes.Contains(buf[:n], l.match) && l.armed.CompareAndSwap(true, false) {
+					hold.Store(true)
+				}
+				if _, err := server.Write(buf[:n]); err != nil {
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := server.Read(buf)
+		if n > 0 {
+			if hold.CompareAndSwap(true, false) {
+				l.held.Add(1)
+				time.Sleep(l.late)
+			}
+			if _, err := client.Write(buf[:n]); err != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
 	}
 }

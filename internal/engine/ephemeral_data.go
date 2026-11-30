@@ -70,8 +70,7 @@ func (s *Engine) DeletePendingRegistrationByEmail(ctx context.Context, email str
 	if !s.useEphemeralStore() {
 		return nil
 	}
-	s.deletePendingChangeByTarget(ctx, kindRegisterEmail, email)
-	return nil
+	return s.deletePendingChangeByTarget(ctx, kindRegisterEmail, email)
 }
 
 // DeletePendingPhoneRegistrationByPhone removes a pending phone registration for
@@ -80,8 +79,7 @@ func (s *Engine) DeletePendingPhoneRegistrationByPhone(ctx context.Context, phon
 	if !s.useEphemeralStore() {
 		return nil
 	}
-	s.deletePendingChangeByTarget(ctx, kindRegisterPhone, phone)
-	return nil
+	return s.deletePendingChangeByTarget(ctx, kindRegisterPhone, phone)
 }
 
 func normalizePhoneVerificationPurpose(purpose string) string {

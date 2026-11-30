@@ -44,6 +44,15 @@ func (a *Client) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 	return a.ops.ListUsers(a.operationContext(ctx), q)
 }
 
+// UserMetrics reports the tenant's accounts by UTC day: registrations,
+// imports, and the accounts active and signed in, with the weekly and
+// monthly active accounts and stickiness as of the last day. An account is
+// active on a day it makes an authenticated request, signs in or refreshes
+// a session; AuthKit records that once per account per day, at the first.
+func (a *Client) UserMetrics(ctx context.Context, q iam.UserMetricsQuery) (iam.UserMetrics, error) {
+	return a.ops.UserMetrics(a.operationContext(ctx), q)
+}
+
 // ResolveUsername resolves a username, current or a live alias of a renamed
 // account, to its account. An expired alias, a deleted account and a name
 // kept for a purged account are iam.ErrUserNotFound.

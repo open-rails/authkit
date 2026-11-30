@@ -1280,6 +1280,14 @@ export type UserAgreements = {
   due: Agreement[]
 }
 
+export type UserDay = {
+  date: string
+  registered: number
+  imported: number
+  active: number
+  signed_in: number
+}
+
 export type UserEntry = {
   id: string
   tenant_id: string
@@ -1300,6 +1308,13 @@ export type UserEntry = {
   root_role: string | null
   tenant_role: string | null
   entitlements: string[]
+}
+
+export type UserMetrics = {
+  days: UserDay[]
+  weekly_active: number
+  monthly_active: number
+  stickiness: number
 }
 
 export type UserProfile = {

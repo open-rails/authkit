@@ -318,6 +318,43 @@ func TestCriticalSenderProofs(t *testing.T) {
 			t.Fatal("arbitrary Host became a trusted proof target")
 		}
 	})
+	t.Run("AK-J14-C14_a_replay_claim_whose_redis_reply_is_late_is_retried_and_the_proof_spent_once", func(t *testing.T) {
+		value := os.Getenv("AUTHKIT_TEST_REDIS_URL")
+		if value == "" {
+			t.Fatal("Redis fixture required")
+		}
+		u, err := url.Parse(value)
+		noError(t, err)
+		// Past the 250 ms an attempt waits; Redis has run the claim by then.
+		link := newLateLink(t, u.Host, []byte("authkit:spent:"), 600*time.Millisecond)
+		u.Host = link.listener.Addr().String()
+		opts, err := redis.ParseURL(u.String())
+		noError(t, err)
+		opts.MaxRetries = -1
+		opts.DialTimeout = time.Second
+		opts.ReadTimeout = 2 * time.Second
+		opts.WriteTimeout = time.Second
+		rdb := redis.NewClient(opts)
+		t.Cleanup(func() { _ = rdb.Close() })
+		noError(t, rdb.Ping(t.Context()).Err())
+		f, key, _, tokens := proofFixture(t, rdb)
+		_, s := proofServer(t, f, nil, nil)
+		link.armed.Store(true)
+		proof := key.Proof(t, "GET", proofOrigin+"/protected", tokens.AccessToken, "")
+		r := proofCall(t, s, "GET", "/protected", tokens.AccessToken, proof, "")
+		if link.held.Load() != 1 {
+			t.Fatal("no claim's reply was held")
+		}
+		// The retry finds the first attempt's own spend: accepted once, never
+		// refused as unavailable or as its own replay.
+		r.want(t, http.StatusNoContent, "")
+		if again := proofCall(t, s, "GET", "/protected", tokens.AccessToken, proof, ""); again.status != http.StatusUnauthorized {
+			t.Fatalf("a spent proof answered %d", again.status)
+		}
+		// One late reply takes no replica's Redis out of service.
+		fresh := key.Proof(t, "GET", proofOrigin+"/protected", tokens.AccessToken, "")
+		proofCall(t, s, "GET", "/protected", tokens.AccessToken, fresh, "").want(t, http.StatusNoContent, "")
+	})
 	t.Run("AK-J14-C06_redis_outage_refuses_proofs_on_every_replica", func(t *testing.T) {
 		value := os.Getenv("AUTHKIT_TEST_REDIS_URL")
 		if value == "" {

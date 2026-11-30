@@ -161,13 +161,22 @@ func (l *queryLog) during(ctx context.Context, call func(context.Context)) []str
 func newTracedFixture(t *testing.T, options ...authtest.Option) (*fixture, *queryLog) {
 	t.Helper()
 	log := &queryLog{}
+	pool := tracedPool(t, log)
+	return newFixture(t, append([]authtest.Option{authtest.WithDeps(func(d *authkit.Deps) { d.Postgres = pool })}, options...)...), log
+}
+
+// tracedPool is a pool on the test database whose queries report to tracer,
+// with connections to spare for the ones a tracer holds.
+func tracedPool(t *testing.T, tracer pgx.QueryTracer) *pgxpool.Pool {
+	t.Helper()
 	cfg, err := pgxpool.ParseConfig(os.Getenv("AUTHKIT_TEST_DATABASE_URL"))
 	noError(t, err)
-	cfg.ConnConfig.Tracer = log
+	cfg.ConnConfig.Tracer = tracer
+	cfg.MaxConns = max(cfg.MaxConns, 8)
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	noError(t, err)
 	t.Cleanup(pool.Close)
-	return newFixture(t, append([]authtest.Option{authtest.WithDeps(func(d *authkit.Deps) { d.Postgres = pool })}, options...)...), log
+	return pool
 }
 
 type response struct {

@@ -152,6 +152,7 @@ pkg authkit, method (*Client) UpsertRemoteApplication(context.Context, auth.Iden
 pkg authkit, method (*Client) User(context.Context, iam.UserRef, ...Option) (iam.User, error)
 pkg authkit, method (*Client) UserAgreements(context.Context, string) ([]iam.AgreementAcceptance, error)
 pkg authkit, method (*Client) UserInfo() userinfo.Lookup
+pkg authkit, method (*Client) UserMetrics(context.Context, iam.UserMetricsQuery) (iam.UserMetrics, error)
 pkg authkit, method (*Client) Users(context.Context, []string) (map[string]iam.User, error)
 pkg authkit, method (*Client) Verify(context.Context, string) (verify.Claims, error)
 pkg authkit, method (*Client) VerifyIDToken(context.Context, string) (iam.IDToken, error)
@@ -966,6 +967,7 @@ pkg authkit/iam, const UserKeyEmail UserKey = "email"
 pkg authkit/iam, const UserKeyID UserKey = "id"
 pkg authkit/iam, const UserKeyPhone UserKey = "phone"
 pkg authkit/iam, const UserKeyUsername UserKey = "username"
+pkg authkit/iam, const UserMetricsMaxDays untyped int = 400
 pkg authkit/iam, const UserRecoveryPeriod time.Duration = 2592000000000000
 pkg authkit/iam, const UserSortCreatedAt UserSort = "created_at"
 pkg authkit/iam, const UserSortEmail UserSort = "email"
@@ -1725,6 +1727,12 @@ pkg authkit/iam, type User struct, PublicMetadata map[string]any `json:"public_m
 pkg authkit/iam, type User struct, TenantID TenantID `json:"tenant_id"`
 pkg authkit/iam, type User struct, UpdatedAt time.Time `json:"updated_at"`
 pkg authkit/iam, type User struct, Username string `json:"username"`
+pkg authkit/iam, type UserDay struct
+pkg authkit/iam, type UserDay struct, Active int64 `json:"active"`
+pkg authkit/iam, type UserDay struct, Date string `json:"date"`
+pkg authkit/iam, type UserDay struct, Imported int64 `json:"imported"`
+pkg authkit/iam, type UserDay struct, Registered int64 `json:"registered"`
+pkg authkit/iam, type UserDay struct, SignedIn int64 `json:"signed_in"`
 pkg authkit/iam, type UserDeletion struct
 pkg authkit/iam, type UserDeletion struct, DeletedAt time.Time
 pkg authkit/iam, type UserDeletion struct, ID string
@@ -1737,6 +1745,14 @@ pkg authkit/iam, type UserEntry struct, RootRole *Role `json:"root_role"`
 pkg authkit/iam, type UserEntry struct, TenantRole *Role `json:"tenant_role"`
 pkg authkit/iam, type UserEntry struct, embedded User
 pkg authkit/iam, type UserKey string
+pkg authkit/iam, type UserMetrics struct
+pkg authkit/iam, type UserMetrics struct, Days []UserDay `json:"days"`
+pkg authkit/iam, type UserMetrics struct, MonthlyActive int64 `json:"monthly_active"`
+pkg authkit/iam, type UserMetrics struct, Stickiness float64 `json:"stickiness"`
+pkg authkit/iam, type UserMetrics struct, WeeklyActive int64 `json:"weekly_active"`
+pkg authkit/iam, type UserMetricsQuery struct
+pkg authkit/iam, type UserMetricsQuery struct, From time.Time
+pkg authkit/iam, type UserMetricsQuery struct, To time.Time
 pkg authkit/iam, type UserQuery struct
 pkg authkit/iam, type UserQuery struct, Desc bool
 pkg authkit/iam, type UserQuery struct, Entitlement string

@@ -19,6 +19,7 @@ import type {
   Session,
   SessionEvent,
   UserEntry,
+  UserMetrics,
 } from "../client/generated/wire.ts"
 
 // Anything that sends the signed-in person's AuthKit credentials: auth-ui's
@@ -122,6 +123,7 @@ export const ADMIN_ROUTES = {
   listUserSessions: ["GET", "/admin/users/{user_id}/sessions"],
   revokeUserSessions: ["DELETE", "/admin/users/{user_id}/sessions"],
   listUserSessionEvents: ["GET", "/admin/users/{user_id}/session-events"],
+  userMetrics: ["GET", "/admin/metrics/users"],
 } as const satisfies Record<string, readonly [Method, string]>
 
 export type AdminRoute = keyof typeof ADMIN_ROUTES
@@ -477,6 +479,16 @@ export function createAdminClient(options: AdminClientOptions) {
       call<ListPage<SessionEvent>>("listUserSessionEvents", {
         params: u(id),
         query: { ...page(p), kind: p.kind },
+        signal,
+      }),
+    // Accounts by UTC day, from through to (YYYY-MM-DD); to defaults to
+    // today and from to 29 days before it.
+    userMetrics: (
+      range: { from?: string; to?: string } = {},
+      signal?: AbortSignal
+    ) =>
+      call<UserMetrics>("userMetrics", {
+        query: { from: range.from, to: range.to },
         signal,
       }),
     // A root role is a membership of the root group.

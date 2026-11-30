@@ -420,6 +420,42 @@ export const de: AdminMessageTree = {
     },
     deviceOn: "{browser} unter {os}",
   },
+  overview: {
+    title: "Übersicht",
+    today: "Heute",
+    about: "Über {figure}",
+    utc: "Tage sind UTC-Daten.",
+    registeredToday: "Registrierungen heute",
+    importedToday: "{count} importiert",
+    activeToday: "Heute aktiv",
+    monthlyActive: "Monatlich aktiv",
+    weeklyActive: "{count} in den letzten 7 Tagen",
+    stickiness: "Stickiness",
+    active: "Aktive Konten",
+    signedIn: "Angemeldet",
+    registered: "Registrierungen",
+    imported: "Importiert",
+    activeInfo:
+      "Konten, die an dem Tag eine angemeldete Anfrage gestellt, sich angemeldet oder ihre Sitzung erneuert haben, jedes einmal gezählt.",
+    signedInInfo:
+      "Konten, die sich an dem Tag angemeldet haben, jedes einmal gezählt: ein Teil der aktiven Konten.",
+    registeredInfo:
+      "An dem Tag erstellte Konten. Durch einen Import übernommene Konten sind keine Registrierungen; sie zählen als importiert.",
+    importedInfo:
+      "An dem Tag durch einen Import übernommene Konten, gleich wann sie an ihrer Quelle erstellt wurden.",
+    monthlyActiveInfo:
+      "Konten, die an mindestens einem der letzten 30 Tage aktiv waren, jedes einmal gezählt.",
+    stickinessInfo:
+      "Die durchschnittlich täglich aktiven Konten der letzten 30 Tage geteilt durch die monatlich aktiven Konten: der Anteil, der an einem typischen Tag wiederkommt.",
+    perDay: "Pro Tag",
+    range: "Zeitraum",
+    lastDays: "Letzte {count} Tage",
+    figure: "Kennzahl",
+    showTable: "Als Tabelle zeigen",
+    hideTable: "Tabelle ausblenden",
+    date: "Datum",
+    chartLabel: "{figure} pro Tag, {from} bis {to}",
+  },
   summary: {
     title: "Konto",
     open: "Konto öffnen",

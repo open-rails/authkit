@@ -22,7 +22,7 @@ func (q *Queries) SCIMUsersCount(ctx context.Context, tenantID string) (int64, e
 
 const sCIMUsersMatching = `-- name: SCIMUsersMatching :many
 
-SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users
+SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned, imported_at FROM users
 WHERE tenant_id=NULLIF($1::text,'')::uuid AND (id = ANY($2::uuid[])
    OR id = ANY(ARRAY(SELECT owner_id FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid
                       AND canonical AND key = ANY($3::text[])))
@@ -76,6 +76,7 @@ func (q *Queries) SCIMUsersMatching(ctx context.Context, arg SCIMUsersMatchingPa
 			&i.TenantID,
 			&i.MfaRequired,
 			&i.Banned,
+			&i.ImportedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -88,7 +89,7 @@ func (q *Queries) SCIMUsersMatching(ctx context.Context, arg SCIMUsersMatchingPa
 }
 
 const sCIMUsersPage = `-- name: SCIMUsersPage :many
-SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid ORDER BY id LIMIT $3 OFFSET $2
+SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned, imported_at FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid ORDER BY id LIMIT $3 OFFSET $2
 `
 
 type SCIMUsersPageParams struct {
@@ -129,6 +130,7 @@ func (q *Queries) SCIMUsersPage(ctx context.Context, arg SCIMUsersPageParams) ([
 			&i.TenantID,
 			&i.MfaRequired,
 			&i.Banned,
+			&i.ImportedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -141,7 +143,7 @@ func (q *Queries) SCIMUsersPage(ctx context.Context, arg SCIMUsersPageParams) ([
 }
 
 const userInfoSearch = `-- name: UserInfoSearch :many
-SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users u
+SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned, imported_at FROM users u
 WHERE u.tenant_id=NULLIF($1::text,'')::uuid AND u.deleted_at IS NULL
   AND (u.username::text ILIKE $2::text
        OR (u.email_verified AND u.email::text ILIKE $2::text))
@@ -189,6 +191,7 @@ func (q *Queries) UserInfoSearch(ctx context.Context, arg UserInfoSearchParams) 
 			&i.TenantID,
 			&i.MfaRequired,
 			&i.Banned,
+			&i.ImportedAt,
 		); err != nil {
 			return nil, err
 		}

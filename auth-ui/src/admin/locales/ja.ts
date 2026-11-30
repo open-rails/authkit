@@ -407,6 +407,42 @@ export const ja: AdminMessageTree = {
     },
     deviceOn: "{os} の {browser}",
   },
+  overview: {
+    title: "概要",
+    today: "今日",
+    about: "{figure}について",
+    utc: "日付はUTCです。",
+    registeredToday: "今日の登録",
+    importedToday: "{count}件をインポート",
+    activeToday: "今日のアクティブ",
+    monthlyActive: "月間アクティブ",
+    weeklyActive: "過去7日間で{count}",
+    stickiness: "定着率",
+    active: "アクティブなアカウント",
+    signedIn: "サインイン",
+    registered: "登録",
+    imported: "インポート",
+    activeInfo:
+      "その日にサインイン済みのリクエストを送った、サインインした、またはセッションを更新したアカウント。各アカウントは1回だけ数えます。",
+    signedInInfo:
+      "その日にサインインしたアカウント。各アカウントは1回だけ数えます。アクティブなアカウントの一部です。",
+    registeredInfo:
+      "その日に作成されたアカウント。インポートで取り込まれたアカウントは登録に含めず、インポートとして数えます。",
+    importedInfo:
+      "その日にインポートで取り込まれたアカウント。元のシステムでの作成日は問いません。",
+    monthlyActiveInfo:
+      "過去30日のうち少なくとも1日アクティブだったアカウント。各アカウントは1回だけ数えます。",
+    stickinessInfo:
+      "過去30日の1日あたりの平均アクティブアカウント数を月間アクティブで割った値。典型的な1日に戻ってくる割合です。",
+    perDay: "1日ごと",
+    range: "期間",
+    lastDays: "過去{count}日間",
+    figure: "指標",
+    showTable: "表で表示",
+    hideTable: "表を隠す",
+    date: "日付",
+    chartLabel: "{figure}(1日ごと、{from}〜{to})",
+  },
   summary: {
     title: "アカウント",
     open: "アカウントを開く",

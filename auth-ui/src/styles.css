@@ -57,6 +57,7 @@
   --color-border: var(--authui-border);
   --color-input: var(--authui-input);
   --color-ring: var(--authui-ring);
+  --color-chart: var(--authui-chart);
   --radius-sm: calc(var(--authui-radius) - 4px);
   --radius-md: calc(var(--authui-radius) - 2px);
   --radius-lg: var(--authui-radius);
@@ -99,6 +100,7 @@
   --authui-border: oklch(0.9015 0.007 258.36);
   --authui-input: oklch(0.87 0.008 258.36);
   --authui-ring: oklch(0.5585 0.2005 26.79);
+  --authui-chart: var(--authui-primary);
   --authui-radius: 0.5rem;
 
   color-scheme: light;
@@ -202,6 +204,7 @@
   --authui-border: var(--border, oklch(0.9015 0.007 258.36));
   --authui-input: var(--input, var(--authui-border));
   --authui-ring: var(--ring, var(--authui-primary));
+  --authui-chart: var(--chart-1, var(--authui-primary));
   --authui-radius: var(--radius, 0.5rem);
   color-scheme: inherit;
 }

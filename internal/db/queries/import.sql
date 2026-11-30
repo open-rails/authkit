@@ -6,6 +6,12 @@ DELETE FROM name_claims
 WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND key = ANY(sqlc.arg(keys)::text[])
   AND NOT canonical AND expires_at <= sqlc.arg(now)::timestamptz;
 
+-- name: ImportLockAccounts :exec
+-- The accounts a merge may change, locked before the tenant's names.
+SELECT id FROM users
+WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id = ANY(sqlc.arg(ids)::uuid[])
+ORDER BY id FOR NO KEY UPDATE;
+
 -- The ImportHits* reads share one row shape: the matched key, the account,
 -- and whether it is deleted or a name reserved for a purged account.
 
@@ -56,9 +62,9 @@ ON CONFLICT (user_id) DO NOTHING;
 -- users is a JSON array of users rows (column-named keys; a missing key is
 -- NULL). A row losing a uniqueness race to another writer is not returned.
 INSERT INTO users (id,tenant_id,email, phone_number, username, banned, banned_at, banned_until,
-                   ban_reason, public_metadata, created_at, updated_at, last_login, preferred_language, deleted_at)
+                   ban_reason, public_metadata, created_at, updated_at, last_login, preferred_language, deleted_at, imported_at)
 SELECT r.id,sqlc.arg(tenant_id)::uuid,r.email, r.phone_number, r.username, r.banned, r.banned_at, r.banned_until,
-       r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.last_login, r.preferred_language, r.deleted_at
+       r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.last_login, r.preferred_language, r.deleted_at, now()
 FROM jsonb_populate_recordset(NULL::users, sqlc.arg(users)::jsonb) AS r
 ON CONFLICT DO NOTHING
 RETURNING id::text;
