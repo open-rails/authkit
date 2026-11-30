@@ -206,10 +206,12 @@ func TestCriticalLegacyImport(t *testing.T) {
 		const window = 30 * 24 * time.Hour
 		requested := time.Now().UTC().Add(-10 * 24 * time.Hour).Truncate(time.Microsecond)
 		expired := time.Now().UTC().Add(-45 * 24 * time.Hour).Truncate(time.Microsecond)
+		// The source's accounts began before their deletions (AK-J50-C05).
+		joined := time.Now().UTC().Add(-400 * 24 * time.Hour).Truncate(time.Microsecond)
 		rows := f.importRows(t, true,
-			iam.ImportUser{ID: pending.ID, Username: pending.Username, DeletedAt: &requested},
-			iam.ImportUser{ID: due.ID, Username: due.Username, DeletedAt: &expired},
-			iam.ImportUser{ID: owner.ID, Username: owner.Username, DeletedAt: &requested})
+			iam.ImportUser{ID: pending.ID, Username: pending.Username, CreatedAt: &joined, DeletedAt: &requested},
+			iam.ImportUser{ID: due.ID, Username: due.Username, CreatedAt: &joined, DeletedAt: &expired},
+			iam.ImportUser{ID: owner.ID, Username: owner.Username, CreatedAt: &joined, DeletedAt: &requested})
 		wantRow(t, rows[0], iam.ImportMerged, "")
 		wantRow(t, rows[1], iam.ImportMerged, "")
 		wantRow(t, rows[2], iam.ImportRejected, iam.ImportLastOwner)
