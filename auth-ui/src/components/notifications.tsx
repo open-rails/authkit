@@ -285,7 +285,6 @@ export function NotificationBell({
 }: NotificationBellProps) {
   const { t } = useMessages()
   const unread = useNotificationUnread()
-  const scope = useScopeProps()
   const session = useSession()
   const identity =
     session.status === "authenticated" ? session.userId : session.status
@@ -322,21 +321,31 @@ export function NotificationBell({
         </Popover.Trigger>
       </AuthUiRoot>
       <Popover.Portal>
-        <Popover.Positioner
-          {...scope}
-          className={cn(scope.className, "z-50")}
-          sideOffset={8}
-          align="end"
-        >
+        <BellPositioner>
           <Popover.Popup
             className="max-h-[min(80vh,40rem)] w-[min(26rem,calc(100vw-2rem))] overflow-auto rounded-xl border border-border bg-background p-4 text-foreground shadow-lg outline-none"
             aria-label={t("notifications.title")}
           >
             <NotificationInbox {...inbox} onError={onError} />
           </Popover.Popup>
-        </Popover.Positioner>
+        </BellPositioner>
       </Popover.Portal>
     </Popover.Root>
+  )
+}
+
+// A styling root of its own: the popup renders in a portal.
+function BellPositioner({ children }: { children: ReactNode }) {
+  const scope = useScopeProps()
+  return (
+    <Popover.Positioner
+      {...scope}
+      className={cn(scope.className, "z-50")}
+      sideOffset={8}
+      align="end"
+    >
+      {children}
+    </Popover.Positioner>
   )
 }
 

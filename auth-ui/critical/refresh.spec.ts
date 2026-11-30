@@ -24,7 +24,8 @@ function tokenPosts(page: Page) {
   return posts
 }
 
-// A second client signed in with its own key and hint, started once.
+// A second client with its own key and hint, signed in and then started once
+// (started first, it would send a restore of its own).
 async function probeClient(
   page: Page,
   who: { email: string; password: string },
@@ -39,14 +40,14 @@ async function probeClient(
         sessionKeyName: "critical:probe-key",
         sessionHint: { key: "critical:probe-hint" },
       })
-      window.probe = { client, stops: [client.start()], seen: [] }
-      client.subscribe(() =>
-        window.probe.seen.push(client.getSnapshot().status)
-      )
       const result = await client.signInWithPassword({
         identifier: who.email,
         password: who.password,
       })
+      window.probe = { client, stops: [client.start()], seen: [] }
+      client.subscribe(() =>
+        window.probe.seen.push(client.getSnapshot().status)
+      )
       const session = client.getSnapshot()
       return {
         status: result.status,
@@ -169,4 +170,29 @@ test("AK-UI-27: a refresh that falls due while the page is hidden waits until it
   await setVisibility(page, "visible")
   await expect.poll(() => posts.length).toBeGreaterThan(0)
   await page.evaluate(() => window.probe.stops.splice(0).forEach((s) => s()))
+})
+
+test("AK-UI-31: the stylesheet installs when the first surface shows, not on import", async ({
+  page,
+}) => {
+  const installed = () =>
+    page.evaluate(() => !!document.getElementById("openrails-auth-ui-styles"))
+  // The page imports every styled entry and holds a closed sign-in dialog.
+  await openRestored(page)
+  expect(await installed()).toBe(false)
+  await page.getByRole("button", { name: "Open sign in", exact: true }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toBeVisible()
+  expect(await installed()).toBe(true)
+  // Styled as before: the popup is a fixed, rounded card above its backdrop.
+  expect(
+    await dialog.evaluate((el) => {
+      const style = getComputedStyle(el)
+      return {
+        position: style.position,
+        radius: style.borderTopLeftRadius !== "0px",
+        zIndex: style.zIndex,
+      }
+    })
+  ).toEqual({ position: "fixed", radius: true, zIndex: "50" })
 })

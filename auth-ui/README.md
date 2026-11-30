@@ -309,10 +309,11 @@ import { de } from "@openrails/auth-ui/locales/de"
 </AuthUiProvider>
 ```
 
-- Styles install from the entry and are scoped under `.authui`; `./styles.css`
-  is the same sheet for SSR.
+- Styles install when the first auth-ui surface mounts (a closed dialog
+  counts once it opens), never on import, and are scoped under `.authui`;
+  `./styles.css` is the same sheet for SSR.
 - A page whose CSP refuses inline styles (`style-src 'self'`) imports
-  `./styles.css` into its own CSS and names the elements the entry and
+  `./styles.css` into its own CSS and names the elements auth-ui and
   `input-otp` would otherwise add: `<meta id="openrails-auth-ui-styles" />` and
   `<meta id="input-otp-style" />`. `AuthUiRoot`'s themed variables are set from
   script, which that CSP allows.
