@@ -236,5 +236,6 @@
   "AK-J51-C04": "a self rename that only changes case or a lookalike is a respelling: shown at once, no former-name reservation, no cooldown; a real rename after it keeps the last spelling as the alias and starts the cooldown",
   "AK-J51-C05": "password sign-in by username in any case or lookalike signs the one account in, and the lookalike spellings share one per-identifier rate-limit budget",
   "AK-J51-C06": "ImportUsers stores the host's spelling; a lookalike row in the same batch is that row's account, and a later lookalike row matches the account by username",
-  "AK-J51-C07": "the key migration keeps existing names resolving by any spelling, folds a reservation colliding with an account's name into it, and refuses two accounts whose names now share a key, naming both"
+  "AK-J51-C07": "the key migration keeps existing names resolving by any spelling, folds a reservation colliding with an account's name into it, and refuses two accounts whose names now share a key, naming both",
+  "AK-J51-C08": "a system respelling of a username (case only) reaches a SCIM provisioning target as the new userName"
 }

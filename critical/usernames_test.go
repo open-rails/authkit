@@ -317,4 +317,27 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 			t.Fatalf("Migrate of two accounts sharing a key = %v, want a refusal naming both", err)
 		}
 	})
+	t.Run("AK-J51-C08_a_respelling_reaches_a_provisioning_target", func(t *testing.T) {
+		target := newSCIMTarget()
+		f := newFixture(t, withTarget(target)...)
+		f.startFleet(t)
+		f.synced(t)
+		s := suffix(t)
+		u := create(t, f, "milo_"+s)
+		pushed := func(want string) bool {
+			target.mu.Lock()
+			defer target.mu.Unlock()
+			for _, have := range target.users {
+				if have.ExternalID == u.ID {
+					return have.UserName == want
+				}
+			}
+			return false
+		}
+		eventually(t, "the target receiving the account", func() bool { return pushed("milo_" + s) })
+		respelled := "Milo_" + strings.ToUpper(s)
+		_, err := f.auth.UpdateUser(t.Context(), iam.SystemIdentity(), u.ID, iam.UserUpdate{Username: &respelled})
+		noError(t, err)
+		eventually(t, "the target receiving the respelling", func() bool { return pushed(respelled) })
+	})
 }
