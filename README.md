@@ -376,6 +376,7 @@ adding a verified replacement first permits removing the old factor.
 | `GET /auth/v1/admin/users/{user_id}/sessions` | their signed-in devices |
 | `DELETE /auth/v1/admin/users/{user_id}/sessions` | sign them out everywhere |
 | `GET /auth/v1/admin/users/{user_id}/session-events` | their sign-in history |
+| `GET /auth/v1/admin/metrics/users` | registrations and active users per day, with weekly and monthly active users ([users overview](docs/users-overview.md)) |
 | `GET /auth/v1/admin/provisioning/targets` | how each [SCIM](docs/scim.md) target's sync is doing |
 | `POST /auth/v1/admin/tenants` | create a tenant: its UUID and name (`root:tenants:manage`) |
 | `GET /auth/v1/admin/tenants/{tenant_id}` | one tenant (`root:tenants:read`) |
@@ -435,7 +436,7 @@ Account deletion uses one `authkit_account_delete_due` batch job per issuer, sch
 
 A service whose callers sign in elsewhere sets `Config.Resource`: `auth.Authenticator()` then also admits the access tokens its trusted issuers mint for it, bound to their group ([resource server](docs/resource-server.md)). Every session this instance issues its own users is DPoP-bound. That never changes how tokens are validated: a bound token needs its proof, an unbound token is a bearer token, whoever issued it.
 
-More: [resource server](docs/resource-server.md), [keys](docs/keys.md), [PostgreSQL and PgBouncer](docs/postgres.md), [tokens](docs/tokens.md), [SCIM provisioning and user info](docs/scim.md), [subject, invoker, credential](docs/identity.md), [HTTP](docs/http.md), [RBAC](docs/rbac.md), [security](SECURITY.md), [v1 stability](docs/stability.md)
+More: [resource server](docs/resource-server.md), [keys](docs/keys.md), [PostgreSQL and PgBouncer](docs/postgres.md), [tokens](docs/tokens.md), [SCIM provisioning and user info](docs/scim.md), [subject, invoker, credential](docs/identity.md), [HTTP](docs/http.md), [RBAC](docs/rbac.md), [users overview](docs/users-overview.md), [security](SECURITY.md), [v1 stability](docs/stability.md)
 
 Contributing: changes go to the open release candidate named in [OPEN.md](OPEN.md), not to master ([branches and CI](docs/ci.md)).
 

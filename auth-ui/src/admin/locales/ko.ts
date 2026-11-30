@@ -404,6 +404,42 @@ export const ko: AdminMessageTree = {
     },
     deviceOn: "{os}의 {browser}",
   },
+  overview: {
+    title: "개요",
+    today: "오늘",
+    about: "{figure} 정보",
+    utc: "날짜는 UTC 기준입니다.",
+    registeredToday: "오늘 가입",
+    importedToday: "{count}개 가져옴",
+    activeToday: "오늘 활성",
+    monthlyActive: "월간 활성",
+    weeklyActive: "최근 7일 {count}",
+    stickiness: "고착도",
+    active: "활성 계정",
+    signedIn: "로그인",
+    registered: "가입",
+    imported: "가져옴",
+    activeInfo:
+      "그날 로그인된 요청을 보냈거나, 로그인했거나, 세션을 갱신한 계정. 계정마다 한 번만 셉니다.",
+    signedInInfo:
+      "그날 로그인한 계정. 계정마다 한 번만 세며, 활성 계정의 일부입니다.",
+    registeredInfo:
+      "그날 만들어진 계정. 가져오기로 들여온 계정은 가입이 아니라 가져옴으로 셉니다.",
+    importedInfo:
+      "그날 가져오기로 들여온 계정. 원래 시스템에서 언제 만들어졌는지는 상관없습니다.",
+    monthlyActiveInfo:
+      "최근 30일 중 하루 이상 활성이었던 계정. 계정마다 한 번만 셉니다.",
+    stickinessInfo:
+      "최근 30일의 일평균 활성 계정을 월간 활성 계정으로 나눈 값. 평소 하루에 돌아오는 비율입니다.",
+    perDay: "일별",
+    range: "기간",
+    lastDays: "최근 {count}일",
+    figure: "지표",
+    showTable: "표로 보기",
+    hideTable: "표 숨기기",
+    date: "날짜",
+    chartLabel: "일별 {figure}, {from}~{to}",
+  },
   summary: {
     title: "계정",
     open: "계정 열기",

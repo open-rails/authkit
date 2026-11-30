@@ -21,6 +21,7 @@
 "AdminClient.setRootRole"	"auth-ui/critical/authority.spec.ts"	"TS contract administrator lifecycle"	"MFA-proven administrator; membership, session history, native login blocked/unblocked and admin-deletion restoration outcomes."
 "AdminClient.unbanUser"	"auth-ui/critical/authority.spec.ts"	"TS contract administrator lifecycle"	"MFA-proven administrator; membership, session history, native login blocked/unblocked and admin-deletion restoration outcomes."
 "AdminClient.updateRole"	"auth-ui/critical/authority.spec.ts"	"TS contract group roles/API-key/PAT"	"Known authority and foreign-group refusal; role/member readbacks, API-key redaction/use/revocation; no internal auth/store mocks."
+"AdminClient.userMetrics"	"auth-ui/critical/overview.spec.ts"	"AK-UI-36"	"MFA-proven operator; the real API's figures for today are the ones the console's and a host page's tiles, chart tooltip and table show."
 "AuthClient.abandonRegistration"	"auth-ui/critical/credentials.spec.ts"	"TS contract pending registration"	"Available→pending→wrong-password retained→authenticated abandonment released, through actual public state."
 "AuthClient.addTwoFactorFactor"	"auth-ui/critical/mfa.spec.ts"	"TS contract strong-factor lifecycle"	"Real SMS/TOTP enrollment and default changes, obsolete/used backup rejection, fresh delivered proofs, factor removal and zero remaining backups."
 "AuthClient.authFetch"	"auth-ui/critical/mfa.spec.ts"	"TS contract browser-bound access"	"Real signed token binding, credentialed HTTP readback, bare-token refusal and captured-proof replay refusal."

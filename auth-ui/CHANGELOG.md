@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A users overview: `UsersAdmin` shows registrations today, daily and monthly active users and stickiness, with a daily chart over 7, 30, 90 or 365 days and a table view, at `basePath/overview`; each figure's info icon defines it. `UsersOverviewTiles`, `UsersOverviewChart` and `UsersOverview` place the same pieces on a host's own page, outside the console's router, and `AdminClient.userMetrics` reads `GET /admin/metrics/users`. Chart columns take the host's `--chart-1` under the inherited theme.
 - A browser whose clock is wrong signs in and stays signed in. Every DPoP proof carries the server nonce its origin last sent, and a `use_dpop_nonce` refusal is sent once more with the new one (`AuthClient` and its resource tokens, which share its nonces, and `IssuerClient`), so AuthKit judges the proofs by its own clock. `authFetch` no longer takes a host API's `use_dpop_nonce` for an expired token.
 - `IssuerClient` counts an ID token's lifetime (`exp - iat`) from its receipt, as it does an access token's: a clock ten minutes fast no longer refuses a fresh ID token at sign-in, nor makes `getIDToken()` answer null.
 - `IssuerClient` without `persist` refreshes a DPoP-bound session bound at once: it lost the binding between refreshes, so each refresh first went out unbound and was refused.

@@ -11,6 +11,8 @@ import {
 import {
   AuthAdmin,
   UsersAdmin,
+  UsersOverviewChart,
+  UsersOverviewTiles,
   createAdminClient,
 } from "@openrails/auth-ui/admin"
 import {
@@ -227,6 +229,13 @@ export function App() {
           basePath="/directory"
           language={params.get("admin-language") ?? undefined}
         />
+      )}
+      {session.status === "authenticated" && params.has("users-overview") && (
+        // A host's own page: the overview's pieces, no console or router.
+        <section key={session.userId}>
+          <UsersOverviewTiles auth={client} baseUrl={baseUrl} />
+          <UsersOverviewChart auth={client} baseUrl={baseUrl} days={7} />
+        </section>
       )}
       <button onClick={() => setOpen(true)}>Open sign in</button>
       <button onClick={() => void client.signOut()}>Sign out</button>

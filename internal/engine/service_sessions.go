@@ -155,6 +155,7 @@ func (s *Engine) ExchangeRefreshToken(ctx context.Context, refreshToken string, 
 	if rotated == 0 {
 		return s.exchangeDemotedRefreshToken(ctx, refreshToken, h, ua, ip)
 	}
+	s.markActive(ctx, uid)
 
 	return uid, authflow.IssuedSession{SessionID: sid, AccessToken: accessToken, AccessExpiresAt: exp, RefreshToken: newTok}, nil
 }
@@ -454,6 +455,7 @@ func (s *Engine) CheckSession(ctx context.Context, cl verify.Claims) error {
 	if !usable || !signedIn {
 		return iam.ErrSessionRevoked
 	}
+	s.markActive(ctx, userID)
 	return nil
 }
 

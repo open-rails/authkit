@@ -3852,6 +3852,59 @@
         "x-authkit-rate-limit": "admin_read"
       }
     },
+    "/auth/v1/admin/metrics/users": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserMetrics"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-authkit-auth": "permission",
+        "x-authkit-permission": "root:users:read",
+        "x-authkit-rate-limit": "admin_read"
+      }
+    },
     "/auth/v1/events": {
       "get": {
         "tags": [
@@ -13553,6 +13606,33 @@
           "due"
         ]
       },
+      "UserDay": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "registered": {
+            "type": "integer"
+          },
+          "imported": {
+            "type": "integer"
+          },
+          "active": {
+            "type": "integer"
+          },
+          "signed_in": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "registered",
+          "imported",
+          "active",
+          "signed_in"
+        ]
+      },
       "UserEntry": {
         "type": "object",
         "properties": {
@@ -13716,6 +13796,32 @@
           "root_role",
           "tenant_role",
           "entitlements"
+        ]
+      },
+      "UserMetrics": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserDay"
+            }
+          },
+          "weekly_active": {
+            "type": "integer"
+          },
+          "monthly_active": {
+            "type": "integer"
+          },
+          "stickiness": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "days",
+          "weekly_active",
+          "monthly_active",
+          "stickiness"
         ]
       },
       "UserProfile": {
