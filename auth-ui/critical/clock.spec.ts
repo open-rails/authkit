@@ -14,51 +14,52 @@ type Proven = {
   status: number
   iat: number
   nonce?: string
-  // The answer's DPoP-Nonce and whether it refused for want of one.
+  // The answer's DPoP-Nonce, and whether it refused for want of one: a 400
+  // (token endpoint) or 401 carrying one.
   issued?: string
   challenge: boolean
   sentAt: number
 }
 
-// Every request the context sends with a DPoP proof, and its answer.
+// Every request the context sends with a DPoP proof, and its answer, as its
+// headers arrive: a client never reads a refusal's body, so the request
+// would only finish when the page goes.
 function proofs(context: BrowserContext) {
   const seen: Proven[] = []
-  context.on("requestfinished", async (request) => {
-    const proof = await request.headerValue("dpop")
-    const response = await request.response()
-    if (!proof || !response) return
-    const claims = JSON.parse(
-      Buffer.from(proof.split(".")[1], "base64url").toString()
-    ) as { iat: number; nonce?: string }
-    const issued = (await response.headerValue("dpop-nonce")) ?? undefined
-    const challenge =
-      /error="use_dpop_nonce"/.test(
-        (await response.headerValue("www-authenticate")) ?? ""
-      ) ||
-      (response.status() === 400 &&
-        (await response.text().catch(() => "")).includes('"use_dpop_nonce"'))
-    seen.push({
-      path: new URL(request.url()).pathname,
-      status: response.status(),
-      iat: claims.iat,
-      nonce: claims.nonce,
-      issued,
-      challenge,
-      sentAt: request.timing().startTime,
-    })
+  context.on("response", async (response) => {
+    try {
+      const request = response.request()
+      const proof = await request.headerValue("dpop")
+      if (!proof) return
+      const claims = JSON.parse(
+        Buffer.from(proof.split(".")[1], "base64url").toString()
+      ) as { iat: number; nonce?: string }
+      const issued = (await response.headerValue("dpop-nonce")) ?? undefined
+      seen.push({
+        path: new URL(request.url()).pathname,
+        status: response.status(),
+        iat: claims.iat,
+        nonce: claims.nonce,
+        issued,
+        challenge: [400, 401].includes(response.status()) && !!issued,
+        sentAt: request.timing().startTime,
+      })
+    } catch {
+      // the popup closed while its last answer was read
+    }
   })
   return seen
 }
 
 // Each proof was signed by the wrong clock; the first is refused for want
-// of a nonce, and the rest carry the one it gave.
+// of a nonce, and every later one carries a nonce.
 function signedByWrongClock(seen: Proven[], skewMs: number) {
-  for (const p of seen)
+  const sent = [...seen].sort((a, b) => a.sentAt - b.sentAt)
+  for (const p of sent)
     expect(Math.abs(p.iat * 1000 - (p.sentAt + skewMs))).toBeLessThan(60_000)
-  const first = seen.findIndex((p) => p.challenge)
+  const first = sent.findIndex((p) => p.challenge)
   expect(first).toBeGreaterThanOrEqual(0)
-  expect(seen[first].issued).toBeTruthy()
-  expect(seen.slice(first + 1).every((p) => !!p.nonce)).toBe(true)
+  expect(sent.slice(first + 1).every((p) => !!p.nonce)).toBe(true)
 }
 
 for (const skew of skews) {
