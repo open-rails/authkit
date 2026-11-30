@@ -28,7 +28,10 @@ export function createResource<T>(
     for (const l of listeners) l()
   }
 
-  const fetchFor = (key: string): Promise<void> => {
+  const run = (
+    key: string,
+    job: (signal: AbortSignal) => Promise<T | null>
+  ): Promise<void> => {
     controller?.abort()
     const ctl = new AbortController()
     controller = ctl
@@ -38,7 +41,7 @@ export function createResource<T>(
       loading: true,
       ...(snap.key === key ? {} : { data: null, error: null }),
     })
-    return load(ctl.signal).then(
+    return job(ctl.signal).then(
       (data) => {
         if (controller !== ctl) return
         controller = null
@@ -52,6 +55,8 @@ export function createResource<T>(
       }
     )
   }
+
+  const fetchFor = (key: string) => run(key, load)
 
   return {
     subscribe(listener: () => void) {
@@ -74,6 +79,13 @@ export function createResource<T>(
     },
     reload(): Promise<void> {
       return snap.key === null ? Promise.resolve() : fetchFor(snap.key)
+    },
+    // Derives new data from the loaded data (e.g. appends a page), keeping
+    // it shown meanwhile; a reload or a new key supersedes it.
+    extend(job: (current: T, signal: AbortSignal) => Promise<T | null>) {
+      const { key, data } = snap
+      if (key === null || data === null) return Promise.resolve()
+      return run(key, (signal) => job(data, signal))
     },
   }
 }

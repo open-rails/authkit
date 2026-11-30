@@ -16,7 +16,6 @@ import (
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/httpapi"
-	"github.com/open-rails/authkit/internal/naming"
 	"github.com/open-rails/authkit/internal/password"
 	"github.com/open-rails/authkit/internal/secret"
 )
@@ -51,7 +50,7 @@ func (s *Engine) Register(ctx context.Context, in authflow.RegisterInput) (authf
 	}
 	in.PreferredLanguage = language
 	identifier := strings.TrimSpace(in.Identifier)
-	username := naming.Canonical(in.Username)
+	username := strings.TrimSpace(in.Username)
 	if identifier == "" || username == "" {
 		return authflow.RegisterOutcome{}, errmodel.ErrInvalidIdentifier
 	}

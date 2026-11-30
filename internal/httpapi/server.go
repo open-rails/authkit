@@ -45,6 +45,7 @@ func New(client Backend, cfg config.Config, deps config.Deps) (*Service, error) 
 		clientIP:  DefaultClientIP(), // DirectPeerIP
 		wrap:      deps.Wrap,
 		replays:   dpop.NewReplays(deps.Redis, deps.Replays, deps.Logger),
+		nonces:    dpop.NewStoredNonces(deps.Redis, deps.Logger),
 		smsSender: deps.SMS != nil,
 		captcha:   deps.Captcha,
 

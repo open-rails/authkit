@@ -25,6 +25,7 @@ export const ja: AdminMessageTree = {
     back: "戻る",
     actions: "操作",
     never: "なし",
+    unknown: "不明",
     enabled: "有効",
     disabled: "無効",
     enable: "有効にする",

@@ -17,6 +17,7 @@ import (
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/jose"
+	"github.com/open-rails/authkit/internal/naming"
 	"github.com/open-rails/authkit/internal/scim"
 )
 
@@ -106,7 +107,11 @@ func (s *Engine) SCIMUsers(ctx context.Context, filter string, startIndex, count
 				ids = append(ids, id)
 			}
 		}
-		matched, err := s.q.SCIMUsersMatching(ctx, db.SCIMUsersMatchingParams{TenantID: s.tenantKey(ctx), Ids: ids, Usernames: nonNil(f.UserNames), Emails: nonNil(f.Emails)})
+		keys := []string{}
+		for _, name := range f.UserNames {
+			keys = append(keys, naming.Key(name))
+		}
+		matched, err := s.q.SCIMUsersMatching(ctx, db.SCIMUsersMatchingParams{TenantID: s.tenantKey(ctx), Ids: ids, UsernameKeys: keys, Emails: nonNil(f.Emails)})
 		if err != nil {
 			return out, err
 		}
@@ -125,7 +130,7 @@ func (s *Engine) SCIMUsers(ctx context.Context, filter string, startIndex, count
 func (s *Engine) servedSCIMUser(u db.User) scim.User {
 	out := scimUser(u, s.nowTime())
 	out.ID, out.ExternalID = u.ID, ""
-	created := u.CreatedAt.UTC()
-	out.Meta.Created = &created
+	// Unknown for an import whose source recorded none: meta.created is absent.
+	out.Meta.Created = utcTime(u.CreatedAt)
 	return out
 }

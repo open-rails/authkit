@@ -122,6 +122,7 @@ func New(ctx context.Context, origin, schema string, pool *pgxpool.Pool, profile
 		cfg.DefaultTenantID = tenant
 		cfg.AuthorizationServer = authkit.AuthorizationServerConfig{Clients: []authkit.OAuthClientConfig{{
 			ID: "critical-issuer", Name: "Critical issuer proof", RedirectURIs: []string{origin + "/issuer-return"},
+			GrantTypes: []authkit.OAuthGrantType{authkit.GrantAuthorizationCode, authkit.GrantRefreshToken},
 		}}}
 	}
 	if profile == "unproved" {

@@ -25,6 +25,7 @@ export const en = {
     back: "Back",
     actions: "Actions",
     never: "Never",
+    unknown: "Unknown",
     enabled: "Enabled",
     disabled: "Disabled",
     enable: "Enable",

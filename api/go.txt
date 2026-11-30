@@ -650,6 +650,7 @@ pkg authkit/authtest, method (*DPoPKey) Assertion(testing.TB, Assertion) string
 pkg authkit/authtest, method (*DPoPKey) Authorize(testing.TB, *http.Request, string, string)
 pkg authkit/authtest, method (*DPoPKey) Holds(...string)
 pkg authkit/authtest, method (*DPoPKey) Proof(testing.TB, string, string, string, string) string
+pkg authkit/authtest, method (*DPoPKey) ProofAt(testing.TB, time.Time, string, string, string, string) string
 pkg authkit/authtest, method (*DPoPKey) Thumbprint() string
 pkg authkit/authtest, method (*DPoPKey) Transport(testing.TB, *authkit.Client, http.RoundTripper) http.RoundTripper
 pkg authkit/authtest, method (*GrantAuthorizer) Authorize(context.Context, iam.OAuthGrantRequest) (iam.OAuthGrantDecision, error)
@@ -860,6 +861,7 @@ pkg authkit/iam, const ImportInvalidPasswordHash ImportReason = "invalid_passwor
 pkg authkit/iam, const ImportInvalidProvider ImportReason = "invalid_provider"
 pkg authkit/iam, const ImportInvalidText ImportReason = "invalid_text"
 pkg authkit/iam, const ImportInvalidUserID ImportReason = "invalid_user_id"
+pkg authkit/iam, const ImportLastOwner ImportReason = "last_owner"
 pkg authkit/iam, const ImportMatchEmail ImportMatch = "email"
 pkg authkit/iam, const ImportMatchID ImportMatch = "id"
 pkg authkit/iam, const ImportMatchPhone ImportMatch = "phone"
@@ -1114,11 +1116,13 @@ pkg authkit/iam, type AgreementRef struct, Version string `json:"version"`
 pkg authkit/iam, type AppRef struct
 pkg authkit/iam, type ApplicationTrustRoot string
 pkg authkit/iam, type Ban struct
+pkg authkit/iam, type Ban struct, At *time.Time
 pkg authkit/iam, type Ban struct, KeepExisting bool
 pkg authkit/iam, type Ban struct, Reason string
+pkg authkit/iam, type Ban struct, StartUnknown bool
 pkg authkit/iam, type Ban struct, Until *time.Time
 pkg authkit/iam, type BanState struct
-pkg authkit/iam, type BanState struct, At time.Time `json:"at" yaml:"at"`
+pkg authkit/iam, type BanState struct, At *time.Time `json:"at" yaml:"at"`
 pkg authkit/iam, type BanState struct, By *string `json:"by" yaml:"by"`
 pkg authkit/iam, type BanState struct, Reason *string `json:"reason" yaml:"reason"`
 pkg authkit/iam, type BanState struct, Until *time.Time `json:"until" yaml:"until"`
@@ -1706,7 +1710,7 @@ pkg authkit/iam, type TwoFactorMethod string
 pkg authkit/iam, type TwoFactorMode string
 pkg authkit/iam, type User struct
 pkg authkit/iam, type User struct, Ban *BanState `json:"ban"`
-pkg authkit/iam, type User struct, CreatedAt time.Time `json:"created_at"`
+pkg authkit/iam, type User struct, CreatedAt *time.Time `json:"created_at"`
 pkg authkit/iam, type User struct, DeletedAt *time.Time `json:"deleted_at"`
 pkg authkit/iam, type User struct, Email *string `json:"email"`
 pkg authkit/iam, type User struct, EmailVerified bool `json:"email_verified"`
@@ -1869,6 +1873,7 @@ pkg authkit/keys, type TOTPSource interface, TOTPKey() []byte
 pkg authkit/naming, const FormerNameReservation time.Duration = 7776000000000000
 pkg authkit/naming, const RenameCooldown time.Duration = 259200000000000
 pkg authkit/naming, func FormerNameExpiry(time.Time) time.Time
+pkg authkit/naming, func Key(string) string
 pkg authkit/naming, func NextRename(time.Time) time.Time
 pkg authkit/notify, const AudienceOperator Audience = "operator"
 pkg authkit/notify, const AudienceUser Audience = "user"

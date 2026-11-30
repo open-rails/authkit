@@ -3,7 +3,7 @@
 -- name: ImportReleaseAliases :exec
 -- Expired aliases of the chunk's names neither match nor block.
 DELETE FROM name_claims
-WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND name = ANY(sqlc.arg(names)::text[])
+WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND key = ANY(sqlc.arg(keys)::text[])
   AND NOT canonical AND expires_at <= sqlc.arg(now)::timestamptz;
 
 -- The ImportHits* reads share one row shape: the matched key, the account,
@@ -23,20 +23,28 @@ FROM users WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND phone_number = ANY(sqlc
 
 -- name: ImportHitsByName :many
 -- A canonical name or a live alias.
-SELECT c.name AS key, c.owner_id::text AS user_id, COALESCE(u.deleted_at IS NOT NULL, false)::boolean AS deleted,
+SELECT c.key, c.owner_id::text AS user_id, COALESCE(u.deleted_at IS NOT NULL, false)::boolean AS deleted,
        (u.id IS NULL)::boolean AS missing
 FROM name_claims c LEFT JOIN users u ON u.id = c.owner_id AND u.tenant_id=c.tenant_id
-WHERE c.tenant_id=sqlc.arg(tenant_id)::uuid AND c.name = ANY(sqlc.arg(names)::text[])
+WHERE c.tenant_id=sqlc.arg(tenant_id)::uuid AND c.key = ANY(sqlc.arg(keys)::text[])
   AND (c.canonical OR c.expires_at IS NULL OR c.expires_at > sqlc.arg(now)::timestamptz);
 
--- name: ImportMergeUser :exec
+-- name: ImportMergeUser :one
+-- LEAST and GREATEST ignore NULL: a known time fills an unknown one. Returns
+-- the creation time it leaves.
 UPDATE users SET
   public_metadata = public_metadata || sqlc.arg(public_metadata)::jsonb,
-  created_at = LEAST(created_at, sqlc.arg(created_at)),
+  created_at = LEAST(created_at, sqlc.narg(created_at)),
   last_login = GREATEST(last_login, sqlc.narg(last_login)),
   preferred_language = COALESCE(preferred_language, sqlc.narg(preferred_language)),
   updated_at = now()
-WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id = sqlc.arg(id)::uuid;
+WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id = sqlc.arg(id)::uuid
+RETURNING created_at;
+
+-- name: ImportSoftDeleteUser :exec
+-- A merged deletion, as of the source's instant.
+UPDATE users SET deleted_at = sqlc.arg(deleted_at), updated_at = statement_timestamp()
+WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id = sqlc.arg(id)::uuid AND deleted_at IS NULL;
 
 -- name: ImportMergePassword :exec
 INSERT INTO user_passwords (user_id, password_hash, hash_algo)
@@ -47,13 +55,19 @@ ON CONFLICT (user_id) DO NOTHING;
 -- name: ImportInsertUsers :many
 -- users is a JSON array of users rows (column-named keys; a missing key is
 -- NULL). A row losing a uniqueness race to another writer is not returned.
-INSERT INTO users (id,tenant_id,email, phone_number, username, banned_at, banned_until,
+INSERT INTO users (id,tenant_id,email, phone_number, username, banned, banned_at, banned_until,
                    ban_reason, public_metadata, created_at, updated_at, last_login, preferred_language, deleted_at)
-SELECT r.id,sqlc.arg(tenant_id)::uuid,r.email, r.phone_number, r.username, r.banned_at, r.banned_until,
+SELECT r.id,sqlc.arg(tenant_id)::uuid,r.email, r.phone_number, r.username, r.banned, r.banned_at, r.banned_until,
        r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.last_login, r.preferred_language, r.deleted_at
 FROM jsonb_populate_recordset(NULL::users, sqlc.arg(users)::jsonb) AS r
 ON CONFLICT DO NOTHING
 RETURNING id::text;
+
+-- name: ImportClaimNames :exec
+-- The inserted rows' names, free: the chunk holds their locks and matched them.
+INSERT INTO name_claims (tenant_id, key, name, owner_id, canonical)
+SELECT sqlc.arg(tenant_id)::uuid, k.key, k.name, k.owner_id, true
+FROM unnest(sqlc.arg(keys)::text[], sqlc.arg(names)::text[], sqlc.arg(owner_ids)::uuid[]) AS k(key, name, owner_id);
 
 -- name: ImportInsertPasswords :exec
 INSERT INTO user_passwords (user_id, password_hash, hash_algo)
@@ -85,5 +99,5 @@ ON CONFLICT DO NOTHING;
 -- banned_by NULL.
 UPDATE users u SET banned_by = k.banned_by
 FROM unnest(sqlc.arg(user_ids)::uuid[], sqlc.arg(banned_by)::uuid[]) AS k(user_id, banned_by)
-WHERE u.tenant_id=sqlc.arg(tenant_id)::uuid AND u.id = k.user_id AND u.banned_at IS NOT NULL AND u.banned_by IS NULL
+WHERE u.tenant_id=sqlc.arg(tenant_id)::uuid AND u.id = k.user_id AND u.banned AND u.banned_by IS NULL
   AND EXISTS(SELECT 1 FROM users b WHERE b.id = k.banned_by);

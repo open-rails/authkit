@@ -40,6 +40,18 @@ async function run<T>(
   }
 }
 
+// False when the database was never created, learned without creating it
+// (where the browser can list databases).
+export async function idbExists(): Promise<boolean> {
+  if (typeof indexedDB === "undefined") return false
+  if (typeof indexedDB.databases !== "function") return true
+  try {
+    return (await indexedDB.databases()).some((d) => d.name === DB)
+  } catch {
+    return true
+  }
+}
+
 export const idbGet = <T>(store: StoreName, key: string) =>
   run<T | undefined>(store, "readonly", (s) => s.get(key))
 

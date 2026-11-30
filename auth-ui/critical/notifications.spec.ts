@@ -176,5 +176,83 @@ test("AK-UI-18: AK-J29-C09: native inbox widgets paginate, share unread state an
   await page.evaluate(() => window.ak.client.signOut())
   await open(page, "?notification-widgets&notification-default")
   await login(page, alice)
-  await expect(inbox.getByText("You have a new notification", { exact: true })).toHaveCount(1)
+  await expect(
+    inbox.getByText("You have a new notification", { exact: true })
+  ).toHaveCount(1)
+})
+
+test("AK-UI-28: notification views read on open, return and change, never on a timer, each only its own", async ({
+  page,
+  request,
+}) => {
+  const alice = await seed(request)
+  for (const id of ["reads:first", "reads:second", "reads:third"]) {
+    const response = await request.post("/__fixture/notification", {
+      data: { UserID: alice.id, ID: id, Revision: 1 },
+    })
+    expect(response.status(), await response.text()).toBe(204)
+  }
+  await page.clock.install()
+  await open(page, "?notification-widgets&unread-probe")
+  // Each inbox read, named by its view: the unread indicators ask for one
+  // unread item; the page's inbox pages by one, the bell's by twenty.
+  const reads: string[] = []
+  page.on("request", (r) => {
+    const url = new URL(r.url())
+    if (r.method() !== "GET" || url.pathname !== "/auth/v1/me/notifications")
+      return
+    reads.push(
+      url.searchParams.get("unread") === "true"
+        ? "unread"
+        : `inbox:${url.searchParams.get("limit")}${url.searchParams.has("cursor") ? ":next" : ""}`
+    )
+  })
+  const settled = async (expected: string[]) => {
+    await expect.poll(() => [...reads].sort()).toEqual([...expected].sort())
+    await page.waitForTimeout(500)
+    expect([...reads].sort()).toEqual([...expected].sort())
+    reads.length = 0
+  }
+  await login(page, alice)
+  const inbox = page.getByTestId("notification-inbox")
+  const rows = inbox.locator('[data-authui="notification-item"]')
+  await expect(rows).toHaveCount(1)
+  await expect(page.getByTestId("unread-probe")).toHaveText("true")
+  await settled(["unread", "unread", "inbox:1"])
+  // Another page reads that page alone.
+  await inbox.getByRole("button", { name: "Show more", exact: true }).click()
+  await expect(rows).toHaveCount(2)
+  await inbox.getByRole("button", { name: "Show more", exact: true }).click()
+  await expect(rows).toHaveCount(3)
+  await settled(["inbox:1:next", "inbox:1:next"])
+  // Idle: nothing reads, however long.
+  await page.clock.runFor("10:00")
+  await page.clock.setSystemTime(Date.now())
+  await settled([])
+  // Back on the page: the unread indicators read; the inbox stays as read.
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"))
+    window.dispatchEvent(new Event("focus"))
+  })
+  await settled(["unread", "unread"])
+  // Opening the bell reads its dot and its own inbox, nothing else.
+  const bell = page.getByRole("button", {
+    name: "Notifications, unread items",
+    exact: true,
+  })
+  await bell.click()
+  const popup = page.getByRole("dialog", { name: "Notifications", exact: true })
+  await expect(popup.locator('[data-authui="notification-item"]')).toHaveCount(
+    3
+  )
+  await settled(["unread", "inbox:20"])
+  await page.keyboard.press("Escape")
+  await expect(popup).toHaveCount(0)
+  // A change reads every view again, the three shown items in one read.
+  await rows
+    .filter({ hasText: "reads:first" })
+    .getByRole("button", { name: "Mark read", exact: true })
+    .click()
+  await settled(["unread", "unread", "inbox:3"])
+  await expect(rows).toHaveCount(3)
 })

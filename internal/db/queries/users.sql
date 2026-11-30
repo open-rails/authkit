@@ -11,7 +11,9 @@ SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid A
 SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND phone_number = sqlc.narg(phone)::text;
 
 -- name: UserByUsername :one
-SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND username = sqlc.arg(username)::text::public.citext;
+-- The account whose name has key, deleted or not.
+SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND id = (
+  SELECT owner_id FROM name_claims WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND key = sqlc.arg(key)::text AND canonical);
 
 -- name: TenantUserByID :one
 SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND id=sqlc.arg(id)::uuid;
@@ -27,12 +29,12 @@ WHERE id = $1 AND phone_number = $2;
 -- name: UserEmailOrUsernameTaken :one
 SELECT
   EXISTS(SELECT 1 FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND email = lower(sqlc.arg(email)::text)::public.citext)::boolean AS email_taken,
-  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND name=lower(sqlc.arg(username)::text) AND (canonical OR expires_at IS NULL OR expires_at>sqlc.arg(at_time)::timestamptz))::boolean AS username_taken;
+  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND key=sqlc.arg(username_key)::text AND (canonical OR expires_at IS NULL OR expires_at>sqlc.arg(at_time)::timestamptz))::boolean AS username_taken;
 
 -- name: UserPhoneOrUsernameTaken :one
 SELECT
   EXISTS(SELECT 1 FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND phone_number = sqlc.arg(phone)::text)::boolean AS phone_taken,
-  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND name=lower(sqlc.arg(username)::text) AND (canonical OR expires_at IS NULL OR expires_at>sqlc.arg(at_time)::timestamptz))::boolean AS username_taken;
+  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND key=sqlc.arg(username_key)::text AND (canonical OR expires_at IS NULL OR expires_at>sqlc.arg(at_time)::timestamptz))::boolean AS username_taken;
 
 -- name: UserSetPreferredLanguage :exec
 UPDATE users
@@ -54,7 +56,7 @@ WHERE id = sqlc.arg(id)::uuid;
 
 -- name: UserInsert :one
 WITH claim AS MATERIALIZED (
- SELECT claim_canonical_name(NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,sqlc.arg(username)::text,sqlc.arg(id)::uuid,sqlc.arg(at_time)::timestamptz)
+ SELECT claim_canonical_name(NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,sqlc.arg(username_key)::text,sqlc.arg(username)::text,sqlc.arg(id)::uuid,sqlc.arg(at_time)::timestamptz)
 )
 INSERT INTO users (id,tenant_id,email,username)
 SELECT sqlc.arg(id)::uuid,NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,NULLIF(lower(sqlc.arg(email)::text), ''),sqlc.arg(username) FROM claim
@@ -62,15 +64,15 @@ RETURNING *;
 
 -- name: UserImportInsert :exec
 WITH claim AS MATERIALIZED (
- SELECT claim_canonical_name(NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,sqlc.arg(username)::text,sqlc.arg(id)::uuid,sqlc.arg(at_time)::timestamptz)
+ SELECT claim_canonical_name(NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,sqlc.arg(username_key)::text,sqlc.arg(username)::text,sqlc.arg(id)::uuid,sqlc.arg(at_time)::timestamptz)
 )
 INSERT INTO users (
   id,tenant_id,email,phone_number,username,email_verified,phone_verified,
-  banned_at, banned_until, ban_reason, banned_by, public_metadata, created_at, updated_at
+  banned, banned_at, banned_until, ban_reason, banned_by, public_metadata
 )
 SELECT
   sqlc.arg(id)::uuid,NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,sqlc.narg(email),sqlc.narg(phone_number),sqlc.arg(username),sqlc.arg(email_verified),sqlc.arg(phone_verified),
-  sqlc.narg(banned_at), sqlc.narg(banned_until), sqlc.narg(ban_reason), sqlc.narg(banned_by)::uuid, sqlc.arg(public_metadata)::jsonb, sqlc.arg(created_at), sqlc.arg(updated_at)
+  sqlc.arg(banned), sqlc.narg(banned_at), sqlc.narg(banned_until), sqlc.narg(ban_reason), sqlc.narg(banned_by)::uuid, sqlc.arg(public_metadata)::jsonb
 FROM claim;
 
 -- name: UserSetEmailVerified :exec
@@ -84,11 +86,12 @@ VALUES ($1, $2, 'argon2id');
 UPDATE users SET last_login = $2, updated_at = NOW() WHERE id = $1;
 
 -- name: UserClearBan :exec
-UPDATE users SET banned_at = NULL, banned_until = NULL, ban_reason = NULL, banned_by = NULL, updated_at = NOW() WHERE id = $1;
+UPDATE users SET banned = false, banned_at = NULL, banned_until = NULL, ban_reason = NULL, banned_by = NULL, updated_at = NOW() WHERE id = $1;
 
 -- name: UserBan :exec
+-- A NULL banned_at is a ban of unknown start.
 UPDATE users
-SET banned_at = sqlc.arg(banned_at), banned_until = sqlc.narg(banned_until), ban_reason = sqlc.narg(ban_reason), banned_by = sqlc.narg(banned_by), updated_at = NOW()
+SET banned = true, banned_at = sqlc.narg(banned_at), banned_until = sqlc.narg(banned_until), ban_reason = sqlc.narg(ban_reason), banned_by = sqlc.narg(banned_by), updated_at = NOW()
 WHERE id = sqlc.arg(id);
 
 -- name: UserSoftDelete :exec
@@ -118,7 +121,7 @@ FROM users WHERE id = $1;
 
 -- name: UserCredentialVersionForUpdate :one
 -- All credential changes acquire this account lock before credential/session rows.
-SELECT credential_version, email, phone_number, username, deleted_at, banned_at, banned_until
+SELECT credential_version, email, phone_number, username, deleted_at, banned, banned_until
 FROM users WHERE id = $1 FOR UPDATE;
 
 -- name: UserAdvanceCredentialVersion :exec
@@ -136,7 +139,7 @@ DELETE FROM user_passwords WHERE user_id = $1;
 SELECT username, last_renamed_at FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
 
 -- name: UserSetUsernameSpelling :exec
--- Same name, new display spelling: no name claim, alias or cooldown.
+-- The same key respelled, its claim first: no alias or cooldown.
 UPDATE users SET username = sqlc.arg(username), updated_at = sqlc.arg(at_time)::timestamptz WHERE id = sqlc.arg(id);
 
 -- name: UserRename :exec
@@ -185,7 +188,7 @@ WHERE id = sqlc.arg(id);
 SELECT public_metadata FROM users WHERE id = sqlc.arg(id)::uuid;
 
 -- name: UserBanInForce :one
-SELECT ban_in_force(banned_at, banned_until)::boolean AS in_force
+SELECT ban_in_force(banned, banned_until)::boolean AS in_force
 FROM users WHERE id = $1;
 
 -- name: MFASettingsDelete :exec

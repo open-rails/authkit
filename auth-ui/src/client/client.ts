@@ -8,10 +8,19 @@ import {
   errorMetadata,
   readAuthKitError,
 } from "./errors.ts"
-import { deleteDPoPKey, loadDPoPKey, type DPoPKey } from "./dpop.ts"
+import {
+  deleteDPoPKey,
+  hasDPoPKey,
+  loadDPoPKey,
+  nonceFor,
+  withServerNonce,
+  type DPoPKey,
+  type DPoPNonces,
+} from "./dpop.ts"
 import { decodeAccessClaims } from "./jwt.ts"
 import type { AccessClaims } from "./jwt.ts"
 import { randomNonce, waitForPopup } from "./popup.ts"
+import { createRefresher, localExpiry } from "./refresher.ts"
 import {
   createResourceTokens,
   type ResourceRequest,
@@ -144,7 +153,7 @@ export type AuthSession =
       accessToken: string
       userId: string
       claims: AccessClaims
-      // Epoch ms, from the JWT exp or expires_in.
+      // Local-clock epoch ms: receipt plus the token's lifetime (expires_in).
       expiresAt: number | null
     }
 
@@ -209,7 +218,6 @@ const TERMINAL_REFRESH = new Set<AuthErrorCode>([
   "account_disabled",
   "user_banned",
 ])
-const MAX_TIMER = 2_147_483_647
 
 export type NotificationListOptions = {
   signal?: AbortSignal
@@ -285,6 +293,9 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     options.sessionKeyName ?? `authkit:session-key:${baseUrl}`
   let bindSessions = options.dpop ?? true
   const sessionKey = (): Promise<DPoPKey> => loadDPoPKey(sessionKeyName)
+  // Server nonces by origin (RFC 9449 §8, §9): a proof carries its origin's,
+  // so a browser whose clock is wrong is judged by the server's.
+  const nonces: DPoPNonces = new Map()
   // A token is bound when it names a key (cnf.jkt, RFC 9449 §6.1).
   const boundToken = (token: string | null): boolean => {
     const cnf = token ? (decodeAccessClaims(token) as Rec | null)?.cnf : null
@@ -296,7 +307,8 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   // The credential headers of a call to target: a bound token goes as DPoP
   // with a proof, a bearer one as Bearer; a call with no token proves the
   // session key when sessions are bound. Callers await it only when
-  // needsProof, so an unbound call goes out synchronously.
+  // needsProof, so an unbound call goes out synchronously; a proving call
+  // goes through withServerNonce.
   const plainHeaders = (token: string | null): Record<string, string> =>
     token ? { Authorization: `Bearer ${token}` } : {}
   const credentialHeaders = async (
@@ -306,11 +318,10 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   ): Promise<Record<string, string>> => {
     if (!needsProof(token)) return plainHeaders(token)
     const key = await sessionKey()
-    const proof = await key.proof(
-      method,
-      target,
-      token ? { accessToken: token } : {}
-    )
+    const proof = await key.proof(method, target, {
+      accessToken: token ?? undefined,
+      nonce: nonceFor(nonces, target),
+    })
     return token
       ? { Authorization: `DPoP ${token}`, DPoP: proof }
       : { DPoP: proof }
@@ -335,9 +346,6 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   let refreshing: { generation: number; promise: Promise<boolean> } | null =
     null
   let notBefore = { generation: -1, at: 0 }
-  let timer: ReturnType<typeof setTimeout> | null = null
-  let retries = 0
-  let started = false
 
   const emit = (next: AuthSession, registration?: RegistrationEvent) => {
     session = next
@@ -394,18 +402,13 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     }
     if (mode === "login") generation++
     if (tokens.refresh_token) storage?.set(tokens.refresh_token)
-    const expiresAt =
-      typeof claims.exp === "number"
-        ? claims.exp * 1000
-        : typeof tokens.expires_in === "number"
-          ? Date.now() + tokens.expires_in * 1000
-          : null
-    retries = 0
+    const receivedAt = Date.now()
+    const expiresAt = localExpiry(tokens.expires_in, claims, receivedAt)
     const prior = readHint()
     writeHint({
       userId,
       username:
-        str(claims.username)?.toLowerCase() ??
+        str(claims.username) ??
         (prior?.userId === userId ? prior.username : undefined),
       expiresAt: Date.now() + hintTtlMs,
     })
@@ -419,7 +422,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       },
       mode === "login" && created === true && userId ? { userId } : undefined
     )
-    schedule()
+    refresher.plan(receivedAt, expiresAt)
   }
 
   // Records the signed-in user's display name in the hint (access tokens need
@@ -427,7 +430,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   const rememberUsername = (userId: string, username: string) => {
     const hint = readHint()
     if (hint?.userId !== userId || hint.username === username) return
-    writeHint({ ...hint, username: username.toLowerCase() })
+    writeHint({ ...hint, username })
   }
 
   let resources: ReturnType<typeof createResourceTokens> | null = null
@@ -440,7 +443,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   ) => {
     storage?.set(null)
     if (!keepHint) writeHint(null)
-    clearTimer()
+    refresher.cancel()
     resources?.clear()
     emit({ status: "anonymous", reason, continuation })
   }
@@ -490,23 +493,39 @@ export function createAuthClient(options: AuthClientOptions = {}) {
 
   const refreshOnce = async (gen: number): Promise<boolean> => {
     const current = session.status === "authenticated" ? session : null
+    // Every session is bound to this browser's key: with neither the key nor
+    // a hint there is nothing to restore, so the page is signed out at once.
+    // The restore still goes out: its answer issues the device cookie that
+    // AuthKit's sign-in limits know this browser by.
+    if (
+      !current &&
+      session.status === "loading" &&
+      bindSessions &&
+      !readHint() &&
+      !(await hasDPoPKey(sessionKeyName)) &&
+      gen === generation &&
+      session.status === "loading"
+    )
+      publishAnonymous("initial")
     const body: Rec = { grant_type: "refresh_token" }
     const stored = storage?.get()
     if (stored) body.refresh_token = stored
     const target = url(baseUrl, "/token")
-    const post = async () =>
-      cookieFetch(target, {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          ...(needsProof(null)
-            ? await credentialHeaders("POST", target, null)
-            : {}),
-        },
-        body: JSON.stringify(body),
-      })
+    const post = () =>
+      withServerNonce(nonces, target, async () =>
+        cookieFetch(target, {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            ...(needsProof(null)
+              ? await credentialHeaders("POST", target, null)
+              : {}),
+          },
+          body: JSON.stringify(body),
+        })
+      )
     let res: Response
     try {
       res = await post()
@@ -561,55 +580,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     return promise
   }
 
-  // --- scheduler + visibility -----------------------------------------------
-
-  function clearTimer() {
-    if (timer) clearTimeout(timer)
-    timer = null
-  }
-
-  const waitFor = (ms: number) => {
-    clearTimer()
-    timer = setTimeout(() => void tick(), Math.min(Math.max(0, ms), MAX_TIMER))
-  }
-
-  function schedule() {
-    clearTimer()
-    if (
-      !started ||
-      session.status !== "authenticated" ||
-      session.expiresAt === null
-    )
-      return
-    waitFor(session.expiresAt - leadMs - Date.now())
-  }
-
-  async function tick() {
-    clearTimer()
-    const gen = generation
-    if (await refresh()) return
-    if (!started || gen !== generation || session.status === "anonymous") return
-    const retryAfter =
-      notBefore.generation === gen ? notBefore.at - Date.now() : 0
-    waitFor(Math.max(retryAfter, Math.min(5000 * 2 ** retries++, 300_000)))
-  }
-
-  const onWake = () => {
-    if (
-      typeof document !== "undefined" &&
-      document.visibilityState === "hidden"
-    )
-      return
-    if (session.status === "loading") {
-      void tick()
-      return
-    }
-    if (session.status !== "authenticated") return
-    // Background tabs throttle timers; catch up if we are inside the lead window.
-    if (session.expiresAt !== null && session.expiresAt - Date.now() < leadMs)
-      void tick()
-    else schedule()
-  }
+  // --- scheduler ----------------------------------------------------------------
 
   // Another tab signed in, out, or as someone else: follow it. The refresh
   // cookie is shared, so adopting is a refresh; signing out needs no request
@@ -628,41 +599,35 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     clear("signed_out", null, true)
     if (hint) {
       emit({ status: "loading", hint })
-      void tick()
+      refresher.now()
     }
   }
 
-  const stop = () => {
-    started = false
-    clearTimer()
-    if (typeof document !== "undefined")
-      document.removeEventListener("visibilitychange", onWake)
-    if (typeof window !== "undefined") {
-      window.removeEventListener("online", onWake)
-      window.removeEventListener("storage", onStorage)
-    }
-  }
-
-  // Restores the session from the refresh credential, then keeps it fresh.
-  const start = (): (() => void) => {
-    if (!started) {
-      started = true
-      if (typeof document !== "undefined")
-        document.addEventListener("visibilitychange", onWake)
-      if (typeof window !== "undefined") {
-        window.addEventListener("online", onWake)
+  const refresher = createRefresher({
+    leadMs,
+    refresh: () => refresh(),
+    pending: () => session.status !== "anonymous",
+    notBefore: () => (notBefore.generation === generation ? notBefore.at : 0),
+    onStart: () => {
+      if (typeof window !== "undefined")
         window.addEventListener("storage", onStorage)
-      }
-      if (session.status === "loading") void tick()
-      else schedule()
-    }
-    return stop
-  }
+      if (session.status === "loading") refresher.now()
+    },
+    onStop: () => {
+      if (typeof window !== "undefined")
+        window.removeEventListener("storage", onStorage)
+    },
+  })
+
+  // Restores the session from the refresh credential, then keeps it fresh
+  // until the returned stop. Counted: every provider may start and stop it.
+  const start = (): (() => void) => refresher.start()
 
   // Resolves once a started client's restore has settled, so a request made
   // while the page loads carries the restored session instead of none.
   const ready = (): Promise<void> => {
-    if (!started || session.status !== "loading") return Promise.resolve()
+    if (!refresher.running() || session.status !== "loading")
+      return Promise.resolve()
     return new Promise((resolve) => {
       const settled = () => {
         if (session.status === "loading") return
@@ -726,20 +691,27 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     opts: RequestOptions,
     bearer: string | null
   ) => {
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-      ...(needsProof(bearer)
-        ? await credentialHeaders(method, target, bearer)
-        : plainHeaders(bearer)),
+    // A tokenless proof binds the session a call issues; a GET issues none.
+    const proves = bearer
+      ? needsProof(bearer)
+      : method !== "GET" && bindSessions
+    const go = async () => {
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+        ...(proves
+          ? await credentialHeaders(method, target, bearer)
+          : plainHeaders(bearer)),
+      }
+      if (opts.body !== undefined) headers["Content-Type"] = "application/json"
+      return cookieFetch(target, {
+        method,
+        headers,
+        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+        signal: opts.signal,
+        credentials: "same-origin",
+      })
     }
-    if (opts.body !== undefined) headers["Content-Type"] = "application/json"
-    return cookieFetch(target, {
-      method,
-      headers,
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-      signal: opts.signal,
-      credentials: "same-origin",
-    })
+    return proves ? withServerNonce(nonces, target, go) : go()
   }
 
   // One AuthKit call. Throws AuthKitError; an empty body resolves undefined.
@@ -812,21 +784,28 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     const owner = requestOwner()
     const original = input instanceof Request ? input.clone() : input
     const attempt = async (token: string | null, source: RequestInfo | URL) => {
-      const headers = new Headers(
-        init.headers ?? (source instanceof Request ? source.headers : undefined)
-      )
-      if (token) {
-        const target = source instanceof Request ? source.url : String(source)
-        const method =
-          init.method ?? (source instanceof Request ? source.method : "GET")
-        for (const [name, value] of Object.entries(
-          needsProof(token)
-            ? await credentialHeaders(method.toUpperCase(), target, token)
-            : plainHeaders(token)
-        ))
-          headers.set(name, value)
+      const target = source instanceof Request ? source.url : String(source)
+      const go = async (req: RequestInfo | URL) => {
+        const headers = new Headers(
+          init.headers ?? (req instanceof Request ? req.headers : undefined)
+        )
+        if (token) {
+          const method =
+            init.method ?? (req instanceof Request ? req.method : "GET")
+          for (const [name, value] of Object.entries(
+            needsProof(token)
+              ? await credentialHeaders(method.toUpperCase(), target, token)
+              : plainHeaders(token)
+          ))
+            headers.set(name, value)
+        }
+        return doFetch(req, { ...init, headers })
       }
-      return doFetch(source, { ...init, headers })
+      if (!token || !needsProof(token)) return go(source)
+      // A Request's body is read once: each send takes a copy.
+      return withServerNonce(nonces, target, () =>
+        go(source instanceof Request ? source.clone() : source)
+      )
     }
     await ready()
     checkRequestOwner(owner)
@@ -867,6 +846,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   resources = options.resourceTokens
     ? createResourceTokens(options.resourceTokens, {
         fetch: doFetch,
+        nonces,
         session: async () => {
           await ready()
           let snap = session
@@ -951,7 +931,9 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       doFetch(target, { method: "DELETE", credentials: "include", headers })
     const done = (
       needsProof(bearer)
-        ? credentialHeaders("DELETE", target, bearer).then(logout)
+        ? withServerNonce(nonces, target, async () =>
+            logout(await credentialHeaders("DELETE", target, bearer))
+          )
         : logout(plainHeaders(bearer))
     ).then(
       () => undefined,
@@ -990,24 +972,26 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     } = {}
   ): Promise<string> {
     const target = url(baseUrl, `/oidc/${segment(provider)}/login/start`)
-    const res = await cookieFetch(target, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        ...(needsProof(null)
-          ? await credentialHeaders("POST", target, null)
-          : {}),
-      },
-      body: JSON.stringify({
-        return_to: safeReturnTo(opts.returnTo) ?? undefined,
-        invite_code: opts.inviteCode,
-        ui: opts.popupNonce ? "popup" : undefined,
-        popup_nonce: opts.popupNonce,
-        agreements: opts.agreements?.length ? opts.agreements : undefined,
-      }),
-    })
+    const res = await withServerNonce(nonces, target, async () =>
+      cookieFetch(target, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          ...(needsProof(null)
+            ? await credentialHeaders("POST", target, null)
+            : {}),
+        },
+        body: JSON.stringify({
+          return_to: safeReturnTo(opts.returnTo) ?? undefined,
+          invite_code: opts.inviteCode,
+          ui: opts.popupNonce ? "popup" : undefined,
+          popup_nonce: opts.popupNonce,
+          agreements: opts.agreements?.length ? opts.agreements : undefined,
+        }),
+      })
+    )
     if (!res.ok) throw await readAuthKitError(res)
     const start = (await res.json()) as Partial<OIDCStart>
     if (!start.auth_url) throw new Error("AuthKit returned no auth_url")
@@ -1269,7 +1253,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
           body: {
             token: input.token,
             email: input.email.trim(),
-            username: input.username.trim().toLowerCase(),
+            username: input.username.trim(),
             password: input.password,
           },
         })
@@ -1289,7 +1273,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         bearer: null,
         body: {
           identifier: input.identifier,
-          username: input.username?.trim().toLowerCase(),
+          username: input.username?.trim(),
           password: input.password,
           invite_code: input.inviteCode,
           agreements: input.agreements?.length ? input.agreements : undefined,
@@ -1309,7 +1293,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         signal,
         bearer: null,
         query: {
-          username: input.username?.trim().toLowerCase(),
+          username: input.username?.trim(),
           email: input.email,
           phone_number: input.phoneNumber,
         },
@@ -1320,7 +1304,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       request<{ username: string }>("GET", "/usernames/generate", {
         signal,
         bearer: null,
-      }).then((value) => value.username.toLowerCase()),
+      }).then((value) => value.username),
 
     checkUsername: (username: string, signal?: AbortSignal) =>
       request<import("./types.ts").AvailabilityField>(
@@ -1329,7 +1313,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         {
           signal,
           bearer: null,
-          query: { username: username.trim().toLowerCase() },
+          query: { username: username.trim() },
         }
       ),
 
@@ -1812,11 +1796,10 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       const profile = await request<UserProfile>("PATCH", "/me", {
         expectedUserId: input.expectedUserId,
         body: {
-          username: input.username?.trim().toLowerCase(),
+          username: input.username?.trim(),
           preferred_language: input.preferredLanguage,
         },
       })
-      profile.username = profile.username.toLowerCase()
       rememberUsername(profile.id, profile.username)
       return profile
     },
@@ -1857,7 +1840,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         await request<ListPage<PublicUser>>("GET", "/users", {
           signal,
           bearer: null,
-          query: { username: username.trim().toLowerCase() },
+          query: { username: username.trim() },
         })
       ).data[0] ?? null,
 
@@ -2021,7 +2004,6 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     getSnapshot: (): AuthSession => session,
     getAccessToken: accessToken,
     start,
-    stop,
     refresh,
     signOut,
     request,

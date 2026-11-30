@@ -25,6 +25,7 @@ export const de: AdminMessageTree = {
     back: "Zurück",
     actions: "Aktionen",
     never: "Nie",
+    unknown: "Unbekannt",
     enabled: "Aktiviert",
     disabled: "Deaktiviert",
     enable: "Aktivieren",

@@ -26,6 +26,7 @@ import {
   AuthProvider,
   useSession,
   useUser,
+  useNotificationUnread,
   useNotifications,
 } from "@openrails/auth-ui/react"
 
@@ -134,6 +135,12 @@ Object.assign(window, {
   },
 })
 
+// The unread hook alone, with its defaults.
+function UnreadProbe() {
+  const { unread } = useNotificationUnread()
+  return <output data-testid="unread-probe">{String(unread)}</output>
+}
+
 function NotificationProbe() {
   const inbox = useNotifications()
   return (
@@ -167,6 +174,7 @@ export function App() {
         {session.status === "authenticated" ? session.userId : ""}
       </output>
       {params.has("notifications") && <NotificationProbe />}
+      {params.has("unread-probe") && <UnreadProbe />}
       {params.has("notification-widgets") && (
         <>
           <NotificationBell renderItem={(item) => <p>{item.origin.id}</p>} />
@@ -217,6 +225,7 @@ export function App() {
           auth={client}
           baseUrl={baseUrl}
           basePath="/directory"
+          language={params.get("admin-language") ?? undefined}
         />
       )}
       <button onClick={() => setOpen(true)}>Open sign in</button>

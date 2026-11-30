@@ -158,7 +158,7 @@ export type BanRequest = {
 }
 
 export type BanState = {
-  at: string
+  at: string | null
   until: string | null
   reason: string | null
   by: string | null
@@ -1266,7 +1266,7 @@ export type User = {
   phone_verified: boolean
   mfa_required: boolean
   preferred_language: string | null
-  created_at: string
+  created_at: string | null
   updated_at: string
   last_login: string | null
   deleted_at: string | null
@@ -1290,7 +1290,7 @@ export type UserEntry = {
   phone_verified: boolean
   mfa_required: boolean
   preferred_language: string | null
-  created_at: string
+  created_at: string | null
   updated_at: string
   last_login: string | null
   deleted_at: string | null
@@ -1312,7 +1312,7 @@ export type UserProfile = {
   phone_verified: boolean
   mfa_required: boolean
   preferred_language: string | null
-  created_at: string
+  created_at: string | null
   updated_at: string
   last_login: string | null
   deleted_at: string | null

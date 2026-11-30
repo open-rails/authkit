@@ -68,14 +68,14 @@ func (s *Engine) passwordIdentifiers(ctx context.Context, userID string) ([]stri
 
 // validateUsernameForUser validates a desired username and confirms no OTHER
 // live user already holds it, so username uniqueness is the only constraint.
-// The returned slug is the lowercased username; excludeGroupID is retained in
+// The returned slug is the username as spelled, trimmed; excludeGroupID is retained in
 // the signature for dependent adapters but is always empty under the
 // permission-group model.
 func (s *Engine) validateUsernameForUser(ctx context.Context, username, userID string) (slug, excludeGroupID string, err error) {
 	if err := s.ValidateUsername(username); err != nil {
 		return "", "", err
 	}
-	slug = strings.ToLower(strings.TrimSpace(username))
+	slug = strings.TrimSpace(username)
 	if s.pg == nil {
 		return slug, "", nil
 	}

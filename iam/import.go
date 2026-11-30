@@ -27,22 +27,29 @@ type ImportUser struct {
 	// PasswordHash is validated before it is stored; HashLegacyResetRequired
 	// keeps any value and makes the account reset its password.
 	PasswordHash *PasswordHash
-	// Ban imports a ban as it stood: At is required, By (the banning
-	// account) is optional.
+	// Ban imports a ban as it stood: At, when it began, is neither in the
+	// future nor before the account's creation (a merge's, once merged), and
+	// nil when the source recorded none (unknown, never the import's time);
+	// By (the banning account) is optional.
 	Ban *BanState
 	// PublicMetadata is the account's public metadata (iam.PublicUser):
 	// anyone may read it, so import only public fields.
 	PublicMetadata map[string]any
-	CreatedAt      *time.Time
-	UpdatedAt      *time.Time
-	LastLogin      *time.Time
+	// CreatedAt nil is unknown, and stays unknown (User.CreatedAt nil): an
+	// import never dates an account at its own time.
+	CreatedAt *time.Time
+	// UpdatedAt nil is the import's time: it writes the row.
+	UpdatedAt *time.Time
+	LastLogin *time.Time
 	// PreferredLanguage is validated as UpdateUser validates it.
 	PreferredLanguage string
-	// DeletedAt, not in the future, imports the account as the system's
-	// DeleteUsers at that time would have left it: the 30-day recovery window
-	// runs from DeletedAt (RestoreUsers restores it, signing in does not), and
-	// once the window has passed the account is purged after Deps.OnPurge.
-	// Such rows need River, as DeleteUsers does.
+	// DeletedAt, neither in the future nor before the account's creation
+	// (a merge's, once merged), imports the account (a new one, or with
+	// ImportMerge a live one) as the system's DeleteUsers at that time would
+	// have left it: the 30-day recovery window runs from DeletedAt
+	// (RestoreUsers restores it, signing in does not), and once the window
+	// has passed the account is purged after Deps.OnPurge. Such rows need
+	// River, as DeleteUsers does.
 	DeletedAt *time.Time
 	// Providers are external identities the account signs in with, linked as
 	// LinkProvider links them, at most one per issuer; Solana wallets import
@@ -58,13 +65,20 @@ type ImportConflict string
 const (
 	// ImportSkip leaves the account unchanged. It is the default.
 	ImportSkip ImportConflict = "skip"
-	// ImportMerge updates the account the row's ID names. It merges
+	// ImportMerge updates the live account the row's ID names. It merges
 	// PublicMetadata's top-level keys over the account's, keeps the earlier
-	// CreatedAt and the later LastLogin, fills a PreferredLanguage the account
-	// lacks, links Providers, and stores PasswordHash when the account has no
-	// password. It never changes identity, contacts, verification, bans or
-	// deletion. A row that finds an account only by email, phone or username
-	// is skipped with ImportUnboundMatch: matching is not proof.
+	// CreatedAt (a known one fills an unknown one) and the later LastLogin,
+	// fills a PreferredLanguage the account lacks, links Providers, and stores
+	// PasswordHash when the account has no password. It imposes the row's Ban
+	// when that ban is in force and the account has none in force, and
+	// deletes the account as of DeletedAt, each as the system would have at
+	// that instant: credentials revoked, user.banned or user.deleted dated
+	// then (a ban of unknown start: when recorded), and the recovery window
+	// running from DeletedAt. The last usable owner of a group is rejected
+	// with ImportLastOwner and left as it was. It never changes identity,
+	// contacts or verification, and never lifts or alters a ban or deletion.
+	// A row that finds an account only by email, phone or username is
+	// skipped with ImportUnboundMatch: matching is not proof.
 	ImportMerge ImportConflict = "merge"
 )
 
@@ -114,6 +128,9 @@ const (
 	ImportInvalidBan                   ImportReason = "invalid_ban"
 	ImportInvalidProvider              ImportReason = "invalid_provider"
 	ImportInvalidDeletedAt             ImportReason = "invalid_deleted_at"
+	// ImportLastOwner: a merged ban or deletion would leave a group without
+	// a usable owner.
+	ImportLastOwner ImportReason = "last_owner"
 	// Solana link rows.
 	ImportInvalidUserID           ImportReason = "invalid_user_id"
 	ImportInvalidAddress          ImportReason = "invalid_address"

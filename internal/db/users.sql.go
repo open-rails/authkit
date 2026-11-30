@@ -103,7 +103,7 @@ func (q *Queries) MFASettingsDelete(ctx context.Context, userID string) error {
 }
 
 const tenantUserByID = `-- name: TenantUserByID :one
-SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND id=$2::uuid
+SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND id=$2::uuid
 `
 
 type TenantUserByIDParams struct {
@@ -136,12 +136,13 @@ func (q *Queries) TenantUserByID(ctx context.Context, arg TenantUserByIDParams) 
 		&i.ProfileUpdatedAt,
 		&i.TenantID,
 		&i.MfaRequired,
+		&i.Banned,
 	)
 	return i, err
 }
 
 const tenantUsersByIDs = `-- name: TenantUsersByIDs :many
-SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND id=ANY($2::uuid[])
+SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND id=ANY($2::uuid[])
 `
 
 type TenantUsersByIDsParams struct {
@@ -180,6 +181,7 @@ func (q *Queries) TenantUsersByIDs(ctx context.Context, arg TenantUsersByIDsPara
 			&i.ProfileUpdatedAt,
 			&i.TenantID,
 			&i.MfaRequired,
+			&i.Banned,
 		); err != nil {
 			return nil, err
 		}
@@ -230,7 +232,7 @@ func (q *Queries) UserApplyPhoneChange(ctx context.Context, arg UserApplyPhoneCh
 
 const userBan = `-- name: UserBan :exec
 UPDATE users
-SET banned_at = $1, banned_until = $2, ban_reason = $3, banned_by = $4, updated_at = NOW()
+SET banned = true, banned_at = $1, banned_until = $2, ban_reason = $3, banned_by = $4, updated_at = NOW()
 WHERE id = $5
 `
 
@@ -242,6 +244,7 @@ type UserBanParams struct {
 	ID          string
 }
 
+// A NULL banned_at is a ban of unknown start.
 func (q *Queries) UserBan(ctx context.Context, arg UserBanParams) error {
 	_, err := q.db.Exec(ctx, userBan,
 		arg.BannedAt,
@@ -254,7 +257,7 @@ func (q *Queries) UserBan(ctx context.Context, arg UserBanParams) error {
 }
 
 const userBanInForce = `-- name: UserBanInForce :one
-SELECT ban_in_force(banned_at, banned_until)::boolean AS in_force
+SELECT ban_in_force(banned, banned_until)::boolean AS in_force
 FROM users WHERE id = $1
 `
 
@@ -266,7 +269,7 @@ func (q *Queries) UserBanInForce(ctx context.Context, id string) (bool, error) {
 }
 
 const userByEmail = `-- name: UserByEmail :one
-SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND email = lower($2::text)::public.citext
+SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND email = lower($2::text)::public.citext
 `
 
 type UserByEmailParams struct {
@@ -299,13 +302,14 @@ func (q *Queries) UserByEmail(ctx context.Context, arg UserByEmailParams) (User,
 		&i.ProfileUpdatedAt,
 		&i.TenantID,
 		&i.MfaRequired,
+		&i.Banned,
 	)
 	return i, err
 }
 
 const userByID = `-- name: UserByID :one
 
-SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required FROM users WHERE id = $1
+SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users WHERE id = $1
 `
 
 // User-row queries. A user read selects the whole row, so every read returns
@@ -335,12 +339,13 @@ func (q *Queries) UserByID(ctx context.Context, id string) (User, error) {
 		&i.ProfileUpdatedAt,
 		&i.TenantID,
 		&i.MfaRequired,
+		&i.Banned,
 	)
 	return i, err
 }
 
 const userByPhone = `-- name: UserByPhone :one
-SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND phone_number = $2::text
+SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND phone_number = $2::text
 `
 
 type UserByPhoneParams struct {
@@ -373,21 +378,24 @@ func (q *Queries) UserByPhone(ctx context.Context, arg UserByPhoneParams) (User,
 		&i.ProfileUpdatedAt,
 		&i.TenantID,
 		&i.MfaRequired,
+		&i.Banned,
 	)
 	return i, err
 }
 
 const userByUsername = `-- name: UserByUsername :one
-SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND username = $2::text::public.citext
+SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND id = (
+  SELECT owner_id FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid AND key = $2::text AND canonical)
 `
 
 type UserByUsernameParams struct {
 	TenantID string
-	Username string
+	Key      string
 }
 
+// The account whose name has key, deleted or not.
 func (q *Queries) UserByUsername(ctx context.Context, arg UserByUsernameParams) (User, error) {
-	row := q.db.QueryRow(ctx, userByUsername, arg.TenantID, arg.Username)
+	row := q.db.QueryRow(ctx, userByUsername, arg.TenantID, arg.Key)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -411,12 +419,13 @@ func (q *Queries) UserByUsername(ctx context.Context, arg UserByUsernameParams) 
 		&i.ProfileUpdatedAt,
 		&i.TenantID,
 		&i.MfaRequired,
+		&i.Banned,
 	)
 	return i, err
 }
 
 const userClearBan = `-- name: UserClearBan :exec
-UPDATE users SET banned_at = NULL, banned_until = NULL, ban_reason = NULL, banned_by = NULL, updated_at = NOW() WHERE id = $1
+UPDATE users SET banned = false, banned_at = NULL, banned_until = NULL, ban_reason = NULL, banned_by = NULL, updated_at = NOW() WHERE id = $1
 `
 
 func (q *Queries) UserClearBan(ctx context.Context, id string) error {
@@ -443,7 +452,7 @@ func (q *Queries) UserCredentialVersion(ctx context.Context, id string) (UserCre
 }
 
 const userCredentialVersionForUpdate = `-- name: UserCredentialVersionForUpdate :one
-SELECT credential_version, email, phone_number, username, deleted_at, banned_at, banned_until
+SELECT credential_version, email, phone_number, username, deleted_at, banned, banned_until
 FROM users WHERE id = $1 FOR UPDATE
 `
 
@@ -453,7 +462,7 @@ type UserCredentialVersionForUpdateRow struct {
 	PhoneNumber       *string
 	Username          *string
 	DeletedAt         *time.Time
-	BannedAt          *time.Time
+	Banned            bool
 	BannedUntil       *time.Time
 }
 
@@ -467,7 +476,7 @@ func (q *Queries) UserCredentialVersionForUpdate(ctx context.Context, id string)
 		&i.PhoneNumber,
 		&i.Username,
 		&i.DeletedAt,
-		&i.BannedAt,
+		&i.Banned,
 		&i.BannedUntil,
 	)
 	return i, err
@@ -485,14 +494,14 @@ func (q *Queries) UserDeleteHard(ctx context.Context, id string) error {
 const userEmailOrUsernameTaken = `-- name: UserEmailOrUsernameTaken :one
 SELECT
   EXISTS(SELECT 1 FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND email = lower($2::text)::public.citext)::boolean AS email_taken,
-  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid AND name=lower($3::text) AND (canonical OR expires_at IS NULL OR expires_at>$4::timestamptz))::boolean AS username_taken
+  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid AND key=$3::text AND (canonical OR expires_at IS NULL OR expires_at>$4::timestamptz))::boolean AS username_taken
 `
 
 type UserEmailOrUsernameTakenParams struct {
-	TenantID string
-	Email    string
-	Username string
-	AtTime   time.Time
+	TenantID    string
+	Email       string
+	UsernameKey string
+	AtTime      time.Time
 }
 
 type UserEmailOrUsernameTakenRow struct {
@@ -504,7 +513,7 @@ func (q *Queries) UserEmailOrUsernameTaken(ctx context.Context, arg UserEmailOrU
 	row := q.db.QueryRow(ctx, userEmailOrUsernameTaken,
 		arg.TenantID,
 		arg.Email,
-		arg.Username,
+		arg.UsernameKey,
 		arg.AtTime,
 	)
 	var i UserEmailOrUsernameTakenRow
@@ -514,15 +523,15 @@ func (q *Queries) UserEmailOrUsernameTaken(ctx context.Context, arg UserEmailOrU
 
 const userImportInsert = `-- name: UserImportInsert :exec
 WITH claim AS MATERIALIZED (
- SELECT claim_canonical_name(NULLIF($2::text,'')::uuid,$5::text,$1::uuid,$15::timestamptz)
+ SELECT claim_canonical_name(NULLIF($2::text,'')::uuid,$14::text,$5::text,$1::uuid,$15::timestamptz)
 )
 INSERT INTO users (
   id,tenant_id,email,phone_number,username,email_verified,phone_verified,
-  banned_at, banned_until, ban_reason, banned_by, public_metadata, created_at, updated_at
+  banned, banned_at, banned_until, ban_reason, banned_by, public_metadata
 )
 SELECT
   $1::uuid,NULLIF($2::text,'')::uuid,$3,$4,$5,$6,$7,
-  $8, $9, $10, $11::uuid, $12::jsonb, $13, $14
+  $8, $9, $10, $11, $12::uuid, $13::jsonb
 FROM claim
 `
 
@@ -534,13 +543,13 @@ type UserImportInsertParams struct {
 	Username       *string
 	EmailVerified  bool
 	PhoneVerified  bool
+	Banned         bool
 	BannedAt       *time.Time
 	BannedUntil    *time.Time
 	BanReason      *string
 	BannedBy       *string
 	PublicMetadata []byte
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	UsernameKey    string
 	AtTime         time.Time
 }
 
@@ -553,13 +562,13 @@ func (q *Queries) UserImportInsert(ctx context.Context, arg UserImportInsertPara
 		arg.Username,
 		arg.EmailVerified,
 		arg.PhoneVerified,
+		arg.Banned,
 		arg.BannedAt,
 		arg.BannedUntil,
 		arg.BanReason,
 		arg.BannedBy,
 		arg.PublicMetadata,
-		arg.CreatedAt,
-		arg.UpdatedAt,
+		arg.UsernameKey,
 		arg.AtTime,
 	)
 	return err
@@ -567,19 +576,20 @@ func (q *Queries) UserImportInsert(ctx context.Context, arg UserImportInsertPara
 
 const userInsert = `-- name: UserInsert :one
 WITH claim AS MATERIALIZED (
- SELECT claim_canonical_name(NULLIF($2::text,'')::uuid,$4::text,$1::uuid,$5::timestamptz)
+ SELECT claim_canonical_name(NULLIF($2::text,'')::uuid,$5::text,$4::text,$1::uuid,$6::timestamptz)
 )
 INSERT INTO users (id,tenant_id,email,username)
 SELECT $1::uuid,NULLIF($2::text,'')::uuid,NULLIF(lower($3::text), ''),$4 FROM claim
-RETURNING id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required
+RETURNING id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned
 `
 
 type UserInsertParams struct {
-	ID       string
-	TenantID string
-	Email    string
-	Username *string
-	AtTime   time.Time
+	ID          string
+	TenantID    string
+	Email       string
+	Username    *string
+	UsernameKey string
+	AtTime      time.Time
 }
 
 func (q *Queries) UserInsert(ctx context.Context, arg UserInsertParams) (User, error) {
@@ -588,6 +598,7 @@ func (q *Queries) UserInsert(ctx context.Context, arg UserInsertParams) (User, e
 		arg.TenantID,
 		arg.Email,
 		arg.Username,
+		arg.UsernameKey,
 		arg.AtTime,
 	)
 	var i User
@@ -613,6 +624,7 @@ func (q *Queries) UserInsert(ctx context.Context, arg UserInsertParams) (User, e
 		&i.ProfileUpdatedAt,
 		&i.TenantID,
 		&i.MfaRequired,
+		&i.Banned,
 	)
 	return i, err
 }
@@ -722,14 +734,14 @@ func (q *Queries) UserPasswordUpsert(ctx context.Context, arg UserPasswordUpsert
 const userPhoneOrUsernameTaken = `-- name: UserPhoneOrUsernameTaken :one
 SELECT
   EXISTS(SELECT 1 FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND phone_number = $2::text)::boolean AS phone_taken,
-  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid AND name=lower($3::text) AND (canonical OR expires_at IS NULL OR expires_at>$4::timestamptz))::boolean AS username_taken
+  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid AND key=$3::text AND (canonical OR expires_at IS NULL OR expires_at>$4::timestamptz))::boolean AS username_taken
 `
 
 type UserPhoneOrUsernameTakenParams struct {
-	TenantID string
-	Phone    string
-	Username string
-	AtTime   time.Time
+	TenantID    string
+	Phone       string
+	UsernameKey string
+	AtTime      time.Time
 }
 
 type UserPhoneOrUsernameTakenRow struct {
@@ -741,7 +753,7 @@ func (q *Queries) UserPhoneOrUsernameTaken(ctx context.Context, arg UserPhoneOrU
 	row := q.db.QueryRow(ctx, userPhoneOrUsernameTaken,
 		arg.TenantID,
 		arg.Phone,
-		arg.Username,
+		arg.UsernameKey,
 		arg.AtTime,
 	)
 	var i UserPhoneOrUsernameTakenRow
@@ -959,7 +971,7 @@ type UserSetUsernameSpellingParams struct {
 	ID       string
 }
 
-// Same name, new display spelling: no name claim, alias or cooldown.
+// The same key respelled, its claim first: no alias or cooldown.
 func (q *Queries) UserSetUsernameSpelling(ctx context.Context, arg UserSetUsernameSpellingParams) error {
 	_, err := q.db.Exec(ctx, userSetUsernameSpelling, arg.Username, arg.AtTime, arg.ID)
 	return err
@@ -975,7 +987,7 @@ func (q *Queries) UserSoftDelete(ctx context.Context, id string) error {
 }
 
 const usersByIDs = `-- name: UsersByIDs :many
-SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required FROM users WHERE id = ANY($1::uuid[])
+SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users WHERE id = ANY($1::uuid[])
 `
 
 func (q *Queries) UsersByIDs(ctx context.Context, ids []string) ([]User, error) {
@@ -1009,6 +1021,7 @@ func (q *Queries) UsersByIDs(ctx context.Context, ids []string) ([]User, error) 
 			&i.ProfileUpdatedAt,
 			&i.TenantID,
 			&i.MfaRequired,
+			&i.Banned,
 		); err != nil {
 			return nil, err
 		}
