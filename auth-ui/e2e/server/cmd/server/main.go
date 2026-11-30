@@ -20,6 +20,7 @@ import (
 	"github.com/open-rails/authkit/auth-ui/e2e/server/harness"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/notify"
+	"github.com/open-rails/authkit/verify"
 )
 
 func main() {
@@ -123,6 +124,11 @@ func run(addr, origin, dist, app string) error {
 		return err
 	}
 	fixture(mux, rt, unproved, noemail, isolated)
+	// A host API behind AuthKit's gate, as a host mounts one.
+	mux.Handle("GET /api/whoami", verify.Required(rt.Client)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		claims, _ := verify.ClaimsFromContext(r.Context())
+		reply(w, 200, map[string]string{"user_id": claims.UserID})
+	})))
 	mux.HandleFunc("GET /__fixture/setup-link", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]string{"url": firstrun.SetupLink()})
 	})

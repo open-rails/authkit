@@ -46,9 +46,16 @@ func (k *DPoPKey) Thumbprint() string {
 // the server's DPoP-Nonce ("" for none).
 func (k *DPoPKey) Proof(t testing.TB, method, target, accessToken, nonce string) string {
 	t.Helper()
+	return k.ProofAt(t, time.Now(), method, target, accessToken, nonce)
+}
+
+// ProofAt is Proof made at at (its iat), as a client whose clock is wrong
+// makes it.
+func (k *DPoPKey) ProofAt(t testing.TB, at time.Time, method, target, accessToken, nonce string) string {
+	t.Helper()
 	jti := make([]byte, 16)
 	_, _ = rand.Read(jti)
-	claims := jwt.MapClaims{"htm": method, "htu": target, "iat": time.Now().Unix(), "jti": base64.RawURLEncoding.EncodeToString(jti)}
+	claims := jwt.MapClaims{"htm": method, "htu": target, "iat": at.Unix(), "jti": base64.RawURLEncoding.EncodeToString(jti)}
 	if accessToken != "" {
 		sum := sha256.Sum256([]byte(accessToken))
 		claims["ath"] = base64.RawURLEncoding.EncodeToString(sum[:])
