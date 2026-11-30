@@ -66,10 +66,13 @@ func scimRead(f func(*Service, http.ResponseWriter, *http.Request)) func(*Servic
 		jkt := ""
 		if isDPoP {
 			var err error
-			jkt, err = dpop.Verify(r, dpop.Check{URL: s.oauthURL(strings.TrimPrefix(r.URL.Path, s.surface.Base)), AccessToken: token, Replay: s.replays.Claim})
+			jkt, err = s.verifyDPoP(w, r, dpop.Check{URL: s.oauthURL(strings.TrimPrefix(r.URL.Path, s.surface.Base)), AccessToken: token})
 			switch {
 			case errors.Is(err, dpop.ErrReplayUnavailable):
 				scimFail(w, http.StatusServiceUnavailable, "", "the DPoP proof cannot be checked now")
+				return
+			case errors.Is(err, dpop.ErrNonceRequired):
+				refuse(authflow.OAuthUseDPoPNonce, "Resource server requires nonce in DPoP proof", http.StatusUnauthorized)
 				return
 			case err != nil:
 				refuse(authflow.OAuthInvalidDPoPProof, "the DPoP proof is invalid or already used", http.StatusUnauthorized)

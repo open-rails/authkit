@@ -99,6 +99,8 @@ type Pending = {
 type Stored = {
   refreshToken: string
   idToken?: string
+  // When idToken expires on this browser's clock (idExpiry).
+  idTokenExpiresAt?: number
   user?: IssuerUser
   bound?: boolean
 }
@@ -119,6 +121,14 @@ const random = (bytes: number) => {
   crypto.getRandomValues(arr)
   return b64url(arr)
 }
+
+// When an ID token received at receivedAt expires on this browser's clock:
+// its lifetime on the issuer's clock (exp - iat) counted from receipt, as an
+// access token's is, so a wrong local clock neither expires nor extends it.
+const idExpiry = (
+  claims: Record<string, unknown>,
+  receivedAt: number
+): number | undefined => localExpiry(undefined, claims, receivedAt) ?? undefined
 
 const decode = (jwt: string): Record<string, unknown> | null =>
   decodeAccessClaims(jwt)
@@ -161,6 +171,7 @@ export function createIssuerClient(options: IssuerClientOptions) {
   let session: AuthSession = { status: "loading" }
   let user: IssuerUser | null = null
   let idToken: string | undefined
+  let idTokenExpiresAt: number | undefined
   let refreshToken: string | undefined
   // Whether the session's tokens are DPoP-bound.
   let bound = prefer
@@ -209,7 +220,7 @@ export function createIssuerClient(options: IssuerClientOptions) {
     persist
       ? idbGet<Stored>("issuer-sessions", id).catch(() => undefined)
       : refreshToken
-        ? { refreshToken, idToken, user: user ?? undefined }
+        ? { refreshToken, idToken, idTokenExpiresAt, user: user ?? undefined }
         : undefined
 
   const save = async (s: Stored | null) => {
@@ -265,17 +276,25 @@ export function createIssuerClient(options: IssuerClientOptions) {
     const receivedAt = Date.now()
     const claims = (decodeAccessClaims(t.access_token) ?? {}) as AccessClaims
     if (t.id_token) {
+      const id = decode(t.id_token) ?? {}
       idToken = t.id_token
-      user = userOf(decode(t.id_token) ?? {})
+      idTokenExpiresAt = idExpiry(id, receivedAt)
+      user = userOf(id)
     } else if (claims.sub !== user?.sub) {
-      idToken = undefined
+      idToken = idTokenExpiresAt = undefined
       user = null
     }
     if (t.refresh_token) refreshToken = t.refresh_token
     const expiresAt =
       localExpiry(t.expires_in, claims, receivedAt) ?? receivedAt + 300_000
     if (refreshToken)
-      await save({ refreshToken, idToken, user: user ?? undefined, bound })
+      await save({
+        refreshToken,
+        idToken,
+        idTokenExpiresAt,
+        user: user ?? undefined,
+        bound,
+      })
     if (gen !== generation) return
     emit({
       status: "authenticated",
@@ -291,7 +310,7 @@ export function createIssuerClient(options: IssuerClientOptions) {
     generation++
     refresher.cancel()
     refreshToken = undefined
-    idToken = undefined
+    idToken = idTokenExpiresAt = undefined
     user = null
     emit({ status: "anonymous", reason, continuation: null })
   }
@@ -307,7 +326,8 @@ export function createIssuerClient(options: IssuerClientOptions) {
       if (!stored?.refreshToken) return false
       refreshToken = stored.refreshToken
       bound = stored.bound ?? false
-      idToken = stored.idToken ?? idToken
+      if (stored.idToken)
+        [idToken, idTokenExpiresAt] = [stored.idToken, stored.idTokenExpiresAt]
       user = stored.user ?? user
       try {
         await commit(
@@ -517,7 +537,8 @@ export function createIssuerClient(options: IssuerClientOptions) {
     if (!code) throw new OAuthError(400, "invalid_request", "no code")
     exchanging = true
     const gen = ++generation
-    idToken = undefined // A previous sign-in is not proof of this exchange.
+    // A previous sign-in is not proof of this exchange.
+    idToken = idTokenExpiresAt = undefined
     try {
       const t = await token({
         grant_type: "authorization_code",
@@ -536,8 +557,7 @@ export function createIssuerClient(options: IssuerClientOptions) {
             (Array.isArray(aud) && aud.includes(options.clientId))
           ) ||
           id.nonce !== pending.nonce ||
-          typeof id.exp !== "number" ||
-          id.exp * 1000 < Date.now()
+          (idExpiry(id, Date.now()) ?? 0) <= Date.now()
         )
           throw new OAuthError(
             400,
@@ -659,8 +679,8 @@ export function createIssuerClient(options: IssuerClientOptions) {
         return null
       const claims = decode(idToken)
       return claims?.sub === session.userId &&
-        typeof claims.exp === "number" &&
-        claims.exp * 1000 > Date.now()
+        idTokenExpiresAt !== undefined &&
+        idTokenExpiresAt > Date.now()
         ? idToken
         : null
     },

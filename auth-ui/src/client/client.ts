@@ -8,7 +8,15 @@ import {
   errorMetadata,
   readAuthKitError,
 } from "./errors.ts"
-import { deleteDPoPKey, hasDPoPKey, loadDPoPKey, type DPoPKey } from "./dpop.ts"
+import {
+  deleteDPoPKey,
+  hasDPoPKey,
+  loadDPoPKey,
+  nonceFor,
+  withServerNonce,
+  type DPoPKey,
+  type DPoPNonces,
+} from "./dpop.ts"
 import { decodeAccessClaims } from "./jwt.ts"
 import type { AccessClaims } from "./jwt.ts"
 import { randomNonce, waitForPopup } from "./popup.ts"
@@ -285,6 +293,9 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     options.sessionKeyName ?? `authkit:session-key:${baseUrl}`
   let bindSessions = options.dpop ?? true
   const sessionKey = (): Promise<DPoPKey> => loadDPoPKey(sessionKeyName)
+  // Server nonces by origin (RFC 9449 §8, §9): a proof carries its origin's,
+  // so a browser whose clock is wrong is judged by the server's.
+  const nonces: DPoPNonces = new Map()
   // A token is bound when it names a key (cnf.jkt, RFC 9449 §6.1).
   const boundToken = (token: string | null): boolean => {
     const cnf = token ? (decodeAccessClaims(token) as Rec | null)?.cnf : null
@@ -296,7 +307,8 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   // The credential headers of a call to target: a bound token goes as DPoP
   // with a proof, a bearer one as Bearer; a call with no token proves the
   // session key when sessions are bound. Callers await it only when
-  // needsProof, so an unbound call goes out synchronously.
+  // needsProof, so an unbound call goes out synchronously; a proving call
+  // goes through withServerNonce.
   const plainHeaders = (token: string | null): Record<string, string> =>
     token ? { Authorization: `Bearer ${token}` } : {}
   const credentialHeaders = async (
@@ -306,11 +318,10 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   ): Promise<Record<string, string>> => {
     if (!needsProof(token)) return plainHeaders(token)
     const key = await sessionKey()
-    const proof = await key.proof(
-      method,
-      target,
-      token ? { accessToken: token } : {}
-    )
+    const proof = await key.proof(method, target, {
+      accessToken: token ?? undefined,
+      nonce: nonceFor(nonces, target),
+    })
     return token
       ? { Authorization: `DPoP ${token}`, DPoP: proof }
       : { DPoP: proof }
@@ -500,19 +511,21 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     const stored = storage?.get()
     if (stored) body.refresh_token = stored
     const target = url(baseUrl, "/token")
-    const post = async () =>
-      cookieFetch(target, {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          ...(needsProof(null)
-            ? await credentialHeaders("POST", target, null)
-            : {}),
-        },
-        body: JSON.stringify(body),
-      })
+    const post = () =>
+      withServerNonce(nonces, target, async () =>
+        cookieFetch(target, {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            ...(needsProof(null)
+              ? await credentialHeaders("POST", target, null)
+              : {}),
+          },
+          body: JSON.stringify(body),
+        })
+      )
     let res: Response
     try {
       res = await post()
@@ -682,20 +695,23 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     const proves = bearer
       ? needsProof(bearer)
       : method !== "GET" && bindSessions
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-      ...(proves
-        ? await credentialHeaders(method, target, bearer)
-        : plainHeaders(bearer)),
+    const go = async () => {
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+        ...(proves
+          ? await credentialHeaders(method, target, bearer)
+          : plainHeaders(bearer)),
+      }
+      if (opts.body !== undefined) headers["Content-Type"] = "application/json"
+      return cookieFetch(target, {
+        method,
+        headers,
+        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+        signal: opts.signal,
+        credentials: "same-origin",
+      })
     }
-    if (opts.body !== undefined) headers["Content-Type"] = "application/json"
-    return cookieFetch(target, {
-      method,
-      headers,
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-      signal: opts.signal,
-      credentials: "same-origin",
-    })
+    return proves ? withServerNonce(nonces, target, go) : go()
   }
 
   // One AuthKit call. Throws AuthKitError; an empty body resolves undefined.
@@ -768,21 +784,28 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     const owner = requestOwner()
     const original = input instanceof Request ? input.clone() : input
     const attempt = async (token: string | null, source: RequestInfo | URL) => {
-      const headers = new Headers(
-        init.headers ?? (source instanceof Request ? source.headers : undefined)
-      )
-      if (token) {
-        const target = source instanceof Request ? source.url : String(source)
-        const method =
-          init.method ?? (source instanceof Request ? source.method : "GET")
-        for (const [name, value] of Object.entries(
-          needsProof(token)
-            ? await credentialHeaders(method.toUpperCase(), target, token)
-            : plainHeaders(token)
-        ))
-          headers.set(name, value)
+      const target = source instanceof Request ? source.url : String(source)
+      const go = async (req: RequestInfo | URL) => {
+        const headers = new Headers(
+          init.headers ?? (req instanceof Request ? req.headers : undefined)
+        )
+        if (token) {
+          const method =
+            init.method ?? (req instanceof Request ? req.method : "GET")
+          for (const [name, value] of Object.entries(
+            needsProof(token)
+              ? await credentialHeaders(method.toUpperCase(), target, token)
+              : plainHeaders(token)
+          ))
+            headers.set(name, value)
+        }
+        return doFetch(req, { ...init, headers })
       }
-      return doFetch(source, { ...init, headers })
+      if (!token || !needsProof(token)) return go(source)
+      // A Request's body is read once: each send takes a copy.
+      return withServerNonce(nonces, target, () =>
+        go(source instanceof Request ? source.clone() : source)
+      )
     }
     await ready()
     checkRequestOwner(owner)
@@ -823,6 +846,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   resources = options.resourceTokens
     ? createResourceTokens(options.resourceTokens, {
         fetch: doFetch,
+        nonces,
         session: async () => {
           await ready()
           let snap = session
@@ -907,7 +931,9 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       doFetch(target, { method: "DELETE", credentials: "include", headers })
     const done = (
       needsProof(bearer)
-        ? credentialHeaders("DELETE", target, bearer).then(logout)
+        ? withServerNonce(nonces, target, async () =>
+            logout(await credentialHeaders("DELETE", target, bearer))
+          )
         : logout(plainHeaders(bearer))
     ).then(
       () => undefined,
@@ -946,24 +972,26 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     } = {}
   ): Promise<string> {
     const target = url(baseUrl, `/oidc/${segment(provider)}/login/start`)
-    const res = await cookieFetch(target, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        ...(needsProof(null)
-          ? await credentialHeaders("POST", target, null)
-          : {}),
-      },
-      body: JSON.stringify({
-        return_to: safeReturnTo(opts.returnTo) ?? undefined,
-        invite_code: opts.inviteCode,
-        ui: opts.popupNonce ? "popup" : undefined,
-        popup_nonce: opts.popupNonce,
-        agreements: opts.agreements?.length ? opts.agreements : undefined,
-      }),
-    })
+    const res = await withServerNonce(nonces, target, async () =>
+      cookieFetch(target, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          ...(needsProof(null)
+            ? await credentialHeaders("POST", target, null)
+            : {}),
+        },
+        body: JSON.stringify({
+          return_to: safeReturnTo(opts.returnTo) ?? undefined,
+          invite_code: opts.inviteCode,
+          ui: opts.popupNonce ? "popup" : undefined,
+          popup_nonce: opts.popupNonce,
+          agreements: opts.agreements?.length ? opts.agreements : undefined,
+        }),
+      })
+    )
     if (!res.ok) throw await readAuthKitError(res)
     const start = (await res.json()) as Partial<OIDCStart>
     if (!start.auth_url) throw new Error("AuthKit returned no auth_url")

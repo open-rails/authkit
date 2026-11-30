@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A browser whose clock is wrong signs in and stays signed in. Every DPoP proof carries the server nonce its origin last sent, and a `use_dpop_nonce` refusal is sent once more with the new one (`AuthClient` and its resource tokens, which share its nonces, and `IssuerClient`), so AuthKit judges the proofs by its own clock. `authFetch` no longer takes a host API's `use_dpop_nonce` for an expired token.
+- `IssuerClient` counts an ID token's lifetime (`exp - iat`) from its receipt, as it does an access token's: a clock ten minutes fast no longer refuses a fresh ID token at sign-in, nor makes `getIDToken()` answer null.
+
 - **Breaking:** `AuthClient.stop` and `IssuerClient.stop` are gone: `start()` is counted and returns its own stop, and a client runs until its last start stops. Two `AuthProvider`s on one client no longer stop each other's refreshes.
 - **Breaking:** the notification widgets no longer poll. `NotificationBell`'s `unreadRefreshInterval`, `NotificationInbox`'s `refreshInterval` and the hooks' `refreshInterval` option are removed. The unread indicator reads when the bell opens, when the page is shown, focused or back online, and after a change, each read only its own; "Show more" reads the next page alone, and a reload reads the shown items in one request instead of one per page.
 - Token refresh is planned from the token's `expires_in` counted from its receipt (`session.expiresAt` is that local-clock instant), so a fast clock no longer refreshes in a loop. A refresh comes at most half the lifetime early and never within 30 s of the last; failures back off from 5 s to 5 minutes, and a refresh due while the page is hidden waits until it is shown. `IssuerClient` uses the same scheduler and keeps refreshing while hidden.

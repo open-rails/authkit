@@ -365,7 +365,7 @@ func (s *Service) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		s.oauthFail(w, authflow.NewOAuthError(authflow.OAuthInvalidRequest, "authorization_details are granted only by a jwt-bearer capability"))
 		return
 	}
-	jkt, err := s.oauthTokenDPoP(r, grant)
+	jkt, err := s.oauthTokenDPoP(w, r, grant)
 	if err != nil {
 		s.oauthFail(w, err)
 		return
@@ -408,18 +408,21 @@ func (s *Service) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 // oauthTokenDPoP verifies the token request's DPoP proof (no ath at the
 // token endpoint) and returns its key's thumbprint: "" without one, which a
 // user grant never omits (the jwt-bearer grant refuses it too; client
-// credentials never need one).
-func (s *Service) oauthTokenDPoP(r *http.Request, grant config.OAuthGrantType) (string, error) {
+// credentials never need one). A proof that needs a server nonce is 400
+// use_dpop_nonce with one in DPoP-Nonce (RFC 9449 §8).
+func (s *Service) oauthTokenDPoP(w http.ResponseWriter, r *http.Request, grant config.OAuthGrantType) (string, error) {
 	if len(r.Header.Values("DPoP")) == 0 {
 		if grant != config.GrantClientCredentials && grant != config.GrantJWTBearer {
 			return "", authflow.NewOAuthError(authflow.OAuthInvalidDPoPProof, "a DPoP proof is required")
 		}
 		return "", nil
 	}
-	jkt, err := dpop.Verify(r, dpop.Check{URL: s.oauthURL(iam.OAuthTokenPath), Replay: s.replays.Claim})
+	jkt, err := s.verifyDPoP(w, r, dpop.Check{URL: s.oauthURL(iam.OAuthTokenPath)})
 	switch {
 	case errors.Is(err, dpop.ErrReplayUnavailable):
 		return "", err
+	case errors.Is(err, dpop.ErrNonceRequired):
+		return "", authflow.NewOAuthError(authflow.OAuthUseDPoPNonce, "Authorization server requires nonce in DPoP proof")
 	case err != nil:
 		return "", authflow.NewOAuthError(authflow.OAuthInvalidDPoPProof, "the DPoP proof is invalid or already used")
 	}
@@ -553,10 +556,13 @@ func (s *Service) handleOAuthUserInfo(w http.ResponseWriter, r *http.Request) {
 	jkt := ""
 	if isDPoP {
 		var err error
-		jkt, err = dpop.Verify(r, dpop.Check{URL: s.oauthURL(iam.OAuthUserInfoPath), AccessToken: token, Replay: s.replays.Claim})
+		jkt, err = s.verifyDPoP(w, r, dpop.Check{URL: s.oauthURL(iam.OAuthUserInfoPath), AccessToken: token})
 		switch {
 		case errors.Is(err, dpop.ErrReplayUnavailable):
 			s.oauthFail(w, err)
+			return
+		case errors.Is(err, dpop.ErrNonceRequired):
+			refuse(authflow.OAuthUseDPoPNonce, "Resource server requires nonce in DPoP proof", http.StatusUnauthorized)
 			return
 		case err != nil:
 			refuse(authflow.OAuthInvalidDPoPProof, "the DPoP proof is invalid or already used", http.StatusUnauthorized)
@@ -645,7 +651,7 @@ func (s *Service) handleRemoteAssertion(w http.ResponseWriter, r *http.Request, 
 		s.oauthFail(w, authflow.NewOAuthError(authflow.OAuthInvalidRequest, "one resource, and no authorization_details"))
 		return
 	}
-	jkt, err := s.oauthTokenDPoP(r, config.GrantJWTBearer)
+	jkt, err := s.oauthTokenDPoP(w, r, config.GrantJWTBearer)
 	if err != nil {
 		s.oauthFail(w, err)
 		return
