@@ -5,24 +5,25 @@ SET LOCAL lock_timeout = '10s';
 SET LOCAL statement_timeout = '300s';
 
 -- users.username is the spelling, text: a change of case is a change. The
--- triggers naming the column are rebuilt around the type change.
+-- triggers that name the column are rebuilt as they stand around the type
+-- change; the name claim trigger is replaced below.
 DROP TRIGGER users_name_claim ON users;
-DROP TRIGGER users_profile_updated ON users;
-DROP TRIGGER users_provisioning_update ON users;
-ALTER TABLE users ALTER COLUMN username TYPE text;
+DO $$
+DECLARE trg record; defs text[] := '{}'; def text;
+BEGIN
+ FOR trg IN SELECT t.tgname, pg_get_triggerdef(t.oid) AS def FROM pg_trigger t
+  WHERE t.tgrelid='users'::regclass AND NOT t.tgisinternal AND EXISTS (
+   SELECT 1 FROM pg_depend d JOIN pg_attribute a ON a.attrelid=d.refobjid AND a.attnum=d.refobjsubid
+   WHERE d.classid='pg_trigger'::regclass AND d.objid=t.oid AND d.refclassid='pg_class'::regclass
+    AND d.refobjid='users'::regclass AND a.attname='username')
+ LOOP
+  defs := defs || trg.def;
+  EXECUTE format('DROP TRIGGER %I ON users', trg.tgname);
+ END LOOP;
+ ALTER TABLE users ALTER COLUMN username TYPE text;
+ FOREACH def IN ARRAY defs LOOP EXECUTE def; END LOOP;
+END $$;
 COMMENT ON COLUMN users.username IS 'As spelled; compared by its canonical claim''s key';
-CREATE TRIGGER users_profile_updated
-  BEFORE UPDATE OF email, email_verified, username, deleted_at, banned_at, banned_until ON users
-  FOR EACH ROW
-  WHEN (ROW(OLD.email, OLD.email_verified, OLD.username, OLD.deleted_at, OLD.banned_at, OLD.banned_until)
-        IS DISTINCT FROM ROW(NEW.email, NEW.email_verified, NEW.username, NEW.deleted_at, NEW.banned_at, NEW.banned_until))
-  EXECUTE FUNCTION provisioning_touch_profile();
-CREATE TRIGGER users_provisioning_update
-  AFTER UPDATE OF email, email_verified, username, deleted_at, banned_at, banned_until ON users
-  FOR EACH ROW
-  WHEN (ROW(OLD.email, OLD.email_verified, OLD.username, OLD.deleted_at, OLD.banned_at, OLD.banned_until)
-        IS DISTINCT FROM ROW(NEW.email, NEW.email_verified, NEW.username, NEW.deleted_at, NEW.banned_at, NEW.banned_until))
-  EXECUTE FUNCTION provisioning_record_change();
 
 ALTER TABLE name_claims DROP CONSTRAINT name_claims_name_check;
 ALTER TABLE name_claims RENAME COLUMN name TO key;

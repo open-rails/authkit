@@ -12,7 +12,7 @@ The key trims the name, lowers ASCII letters, then folds the lookalikes Unicode 
 
 A host comparing usernames itself, as for mentions or its own caches, uses `naming.Key`; tokens carry the spelling (`preferred_username`). A rename that keeps the key (a change of case, or of one lookalike for another) is a respelling: shown at once, with no former-name reservation and no cooldown. An import keeps the host's spelling and matches an existing account or an earlier row by key.
 
-Migration 0004 rekeys the stored names. Two accounts whose names now share a key refuse it, and the error names them: rename all but one of each first. Before upgrading, this finds them in the AuthKit schema:
+Migration 0005 rekeys the stored names. Two accounts whose names now share a key refuse it, and the error names them: rename all but one of each first. Before upgrading, this finds them in the AuthKit schema:
 
 ```sql
 SELECT tenant_id, replace(translate(name, '01i', 'oll'), 'm', 'rn') AS key, array_agg(name) AS names
