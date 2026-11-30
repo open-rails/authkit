@@ -441,7 +441,7 @@ function UserTable({ users, status }: { users: UserEntry[]; status: string }) {
             ) : (
               <>
                 <Td className={`whitespace-nowrap ${DESKTOP}`}>
-                  {dateTime(u.created_at, language)}
+                  {dateTime(u.created_at, language) || t("common.unknown")}
                 </Td>
                 <Td className={`whitespace-nowrap ${DESKTOP}`}>
                   {dateTime(u.last_login, language) || t("common.never")}

@@ -18,12 +18,14 @@ type User struct {
 	PhoneVerified bool     `json:"phone_verified"`
 	// MFARequired is an administrator's explicit requirement, independent of
 	// deployment or role policy. An unenrolled account must complete setup.
-	MFARequired       bool       `json:"mfa_required"`
-	PreferredLanguage *string    `json:"preferred_language"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
-	LastLogin         *time.Time `json:"last_login"`
-	DeletedAt         *time.Time `json:"deleted_at"`
+	MFARequired       bool    `json:"mfa_required"`
+	PreferredLanguage *string `json:"preferred_language"`
+	// CreatedAt is nil when unknown: an imported account whose source
+	// recorded none.
+	CreatedAt *time.Time `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	LastLogin *time.Time `json:"last_login"`
+	DeletedAt *time.Time `json:"deleted_at"`
 	// Ban is nil when no ban is in force.
 	Ban *BanState `json:"ban"`
 	// ExpiredBan is the stored ban once its Until has passed and no unban
@@ -33,10 +35,11 @@ type User struct {
 	PublicMetadata map[string]any `json:"public_metadata"`
 }
 
-// BanState is a stored ban: when it began, until when (nil = indefinitely),
+// BanState is a stored ban: when it began (nil = unknown: a ban another
+// system imposed and recorded no start of), until when (nil = indefinitely),
 // why, and the account that banned (By, nil for the system or a machine).
 type BanState struct {
-	At     time.Time  `json:"at" yaml:"at"`
+	At     *time.Time `json:"at" yaml:"at"`
 	Until  *time.Time `json:"until" yaml:"until"`
 	Reason *string    `json:"reason" yaml:"reason"`
 	By     *string    `json:"by" yaml:"by"`
@@ -48,7 +51,8 @@ type BanState struct {
 type PublicUser struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`
-	// CreatedAt is when the account was created: its "member since".
+	// CreatedAt is when the account was created: its "member since"; nil
+	// for a tombstone, or when unknown (an import whose source recorded none).
 	CreatedAt *time.Time `json:"created_at"`
 	Deleted   bool       `json:"deleted"`
 	// PublicMetadata is the JSON object only the host writes
@@ -153,11 +157,18 @@ const (
 )
 
 // Ban bans an account. Until nil bans indefinitely. KeepExisting leaves a ban
-// already in force unchanged, so a repeat call is a no-op.
+// already in force unchanged, so a repeat call is a no-op. The ban begins
+// now. A host recording a ban another system imposed, such as an importer's
+// sync, states its start as that system recorded it: At, not in the future
+// nor before the account's creation, or StartUnknown when it recorded none
+// (BanState.At nil). Only the system identity states a start; anyone else's
+// is invalid_request.
 type Ban struct {
 	Reason       string
 	Until        *time.Time
 	KeepExisting bool
+	At           *time.Time
+	StartUnknown bool
 }
 
 // UserStatus filters a user list.

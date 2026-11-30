@@ -80,6 +80,10 @@ A network account, such as a shopper's at openrails.dev, is an ordinary user who
 
 An account deleted by staff or the system, or banned, gets `account_disabled` or `user_banned`, and only `RestoreUsers` brings the first back. Past `purge_at`, sign-in answers `account_recovery_expired` and queues the issuer's batch now, so once it has purged the account its address signs up fresh.
 
+**Imported deletions.** `ImportUsers` deletes an account as the system would have at the row's `DeletedAt`, a new one or, with `ImportMerge`, a live one: the window runs from that instant, so a deletion older than 30 days is purged by the issuer's next batch, after `Deps.OnPurge`. A `DeletedAt` in the future or before the account's creation (on a merge, the creation the merge leaves) is `invalid_deleted_at`, and the account stays as it was.
+
+**Imported bans.** A ban another system imposed keeps the start it recorded, or none. An `ImportUsers` row's `Ban.At`, or `Ban`'s `At` for a host's later sync, keeps a known start; a nil `At`, or `Ban`'s `StartUnknown`, stores a ban of unknown start (`ban.at: null`), never the import's time. Only the system identity (`iam.SystemIdentity()`) states a start through `Ban`: an administrator's ban, and every ban through the HTTP API, begins now. A start in the future or before the account's creation (on a merge, the creation the merge leaves) is refused: `invalid_ban` on an import row, `invalid_request` from `Ban`. A ban is in force from when it is recorded until its `Until`; its `user.banned` is dated at its start, or when it was recorded if that is unknown.
+
 ## Host provider reconciliation
 
 `Client.LinkProvider` adds an external sign-in identity as trusted host code.

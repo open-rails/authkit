@@ -10,6 +10,30 @@ import (
 	"time"
 )
 
+const importClaimNames = `-- name: ImportClaimNames :exec
+INSERT INTO name_claims (tenant_id, key, name, owner_id, canonical)
+SELECT $1::uuid, k.key, k.name, k.owner_id, true
+FROM unnest($2::text[], $3::text[], $4::uuid[]) AS k(key, name, owner_id)
+`
+
+type ImportClaimNamesParams struct {
+	TenantID string
+	Keys     []string
+	Names    []string
+	OwnerIds []string
+}
+
+// The inserted rows' names, free: the chunk holds their locks and matched them.
+func (q *Queries) ImportClaimNames(ctx context.Context, arg ImportClaimNamesParams) error {
+	_, err := q.db.Exec(ctx, importClaimNames,
+		arg.TenantID,
+		arg.Keys,
+		arg.Names,
+		arg.OwnerIds,
+	)
+	return err
+}
+
 const importHeldProviders = `-- name: ImportHeldProviders :many
 SELECT p.issuer, p.subject FROM user_providers p
 JOIN unnest($1::text[], $2::text[]) AS k(issuer, subject)
@@ -137,16 +161,16 @@ func (q *Queries) ImportHitsByID(ctx context.Context, arg ImportHitsByIDParams) 
 }
 
 const importHitsByName = `-- name: ImportHitsByName :many
-SELECT c.name AS key, c.owner_id::text AS user_id, COALESCE(u.deleted_at IS NOT NULL, false)::boolean AS deleted,
+SELECT c.key, c.owner_id::text AS user_id, COALESCE(u.deleted_at IS NOT NULL, false)::boolean AS deleted,
        (u.id IS NULL)::boolean AS missing
 FROM name_claims c LEFT JOIN users u ON u.id = c.owner_id AND u.tenant_id=c.tenant_id
-WHERE c.tenant_id=$1::uuid AND c.name = ANY($2::text[])
+WHERE c.tenant_id=$1::uuid AND c.key = ANY($2::text[])
   AND (c.canonical OR c.expires_at IS NULL OR c.expires_at > $3::timestamptz)
 `
 
 type ImportHitsByNameParams struct {
 	TenantID string
-	Names    []string
+	Keys     []string
 	Now      time.Time
 }
 
@@ -159,7 +183,7 @@ type ImportHitsByNameRow struct {
 
 // A canonical name or a live alias.
 func (q *Queries) ImportHitsByName(ctx context.Context, arg ImportHitsByNameParams) ([]ImportHitsByNameRow, error) {
-	rows, err := q.db.Query(ctx, importHitsByName, arg.TenantID, arg.Names, arg.Now)
+	rows, err := q.db.Query(ctx, importHitsByName, arg.TenantID, arg.Keys, arg.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -287,9 +311,9 @@ func (q *Queries) ImportInsertProviders(ctx context.Context, arg ImportInsertPro
 }
 
 const importInsertUsers = `-- name: ImportInsertUsers :many
-INSERT INTO users (id,tenant_id,email, phone_number, username, banned_at, banned_until,
+INSERT INTO users (id,tenant_id,email, phone_number, username, banned, banned_at, banned_until,
                    ban_reason, public_metadata, created_at, updated_at, last_login, preferred_language, deleted_at)
-SELECT r.id,$1::uuid,r.email, r.phone_number, r.username, r.banned_at, r.banned_until,
+SELECT r.id,$1::uuid,r.email, r.phone_number, r.username, r.banned, r.banned_at, r.banned_until,
        r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.last_login, r.preferred_language, r.deleted_at
 FROM jsonb_populate_recordset(NULL::users, $2::jsonb) AS r
 ON CONFLICT DO NOTHING
@@ -347,7 +371,7 @@ func (q *Queries) ImportMergePassword(ctx context.Context, arg ImportMergePasswo
 	return err
 }
 
-const importMergeUser = `-- name: ImportMergeUser :exec
+const importMergeUser = `-- name: ImportMergeUser :one
 UPDATE users SET
   public_metadata = public_metadata || $1::jsonb,
   created_at = LEAST(created_at, $2),
@@ -355,19 +379,22 @@ UPDATE users SET
   preferred_language = COALESCE(preferred_language, $4),
   updated_at = now()
 WHERE tenant_id=$5::uuid AND id = $6::uuid
+RETURNING created_at
 `
 
 type ImportMergeUserParams struct {
 	PublicMetadata    []byte
-	CreatedAt         time.Time
+	CreatedAt         *time.Time
 	LastLogin         *time.Time
 	PreferredLanguage *string
 	TenantID          string
 	ID                string
 }
 
-func (q *Queries) ImportMergeUser(ctx context.Context, arg ImportMergeUserParams) error {
-	_, err := q.db.Exec(ctx, importMergeUser,
+// LEAST and GREATEST ignore NULL: a known time fills an unknown one. Returns
+// the creation time it leaves.
+func (q *Queries) ImportMergeUser(ctx context.Context, arg ImportMergeUserParams) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, importMergeUser,
 		arg.PublicMetadata,
 		arg.CreatedAt,
 		arg.LastLogin,
@@ -375,33 +402,35 @@ func (q *Queries) ImportMergeUser(ctx context.Context, arg ImportMergeUserParams
 		arg.TenantID,
 		arg.ID,
 	)
-	return err
+	var created_at *time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
 }
 
 const importReleaseAliases = `-- name: ImportReleaseAliases :exec
 
 DELETE FROM name_claims
-WHERE tenant_id=$1::uuid AND name = ANY($2::text[])
+WHERE tenant_id=$1::uuid AND key = ANY($2::text[])
   AND NOT canonical AND expires_at <= $3::timestamptz
 `
 
 type ImportReleaseAliasesParams struct {
 	TenantID string
-	Names    []string
+	Keys     []string
 	Now      time.Time
 }
 
 // ImportUsers: bulk account import, one chunk per transaction.
 // Expired aliases of the chunk's names neither match nor block.
 func (q *Queries) ImportReleaseAliases(ctx context.Context, arg ImportReleaseAliasesParams) error {
-	_, err := q.db.Exec(ctx, importReleaseAliases, arg.TenantID, arg.Names, arg.Now)
+	_, err := q.db.Exec(ctx, importReleaseAliases, arg.TenantID, arg.Keys, arg.Now)
 	return err
 }
 
 const importSetBannedBy = `-- name: ImportSetBannedBy :exec
 UPDATE users u SET banned_by = k.banned_by
 FROM unnest($2::uuid[], $3::uuid[]) AS k(user_id, banned_by)
-WHERE u.tenant_id=$1::uuid AND u.id = k.user_id AND u.banned_at IS NOT NULL AND u.banned_by IS NULL
+WHERE u.tenant_id=$1::uuid AND u.id = k.user_id AND u.banned AND u.banned_by IS NULL
   AND EXISTS(SELECT 1 FROM users b WHERE b.id = k.banned_by)
 `
 
@@ -415,5 +444,22 @@ type ImportSetBannedByParams struct {
 // banned_by NULL.
 func (q *Queries) ImportSetBannedBy(ctx context.Context, arg ImportSetBannedByParams) error {
 	_, err := q.db.Exec(ctx, importSetBannedBy, arg.TenantID, arg.UserIds, arg.BannedBy)
+	return err
+}
+
+const importSoftDeleteUser = `-- name: ImportSoftDeleteUser :exec
+UPDATE users SET deleted_at = $1, updated_at = statement_timestamp()
+WHERE tenant_id=$2::uuid AND id = $3::uuid AND deleted_at IS NULL
+`
+
+type ImportSoftDeleteUserParams struct {
+	DeletedAt *time.Time
+	TenantID  string
+	ID        string
+}
+
+// A merged deletion, as of the source's instant.
+func (q *Queries) ImportSoftDeleteUser(ctx context.Context, arg ImportSoftDeleteUserParams) error {
+	_, err := q.db.Exec(ctx, importSoftDeleteUser, arg.DeletedAt, arg.TenantID, arg.ID)
 	return err
 }

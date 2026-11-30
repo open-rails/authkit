@@ -7,10 +7,14 @@
 //     it, for FormerNameReservation.
 //   - A deleted owner's names stay reserved forever and resolve to no one.
 //
-// It depends only on the standard library.
+// A name is shown as spelled and compared by its Key. It depends only on the
+// standard library.
 package naming
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 const (
 	// RenameCooldown is the least time between two renames of one owner.
@@ -27,3 +31,31 @@ func NextRename(changed time.Time) time.Time { return changed.Add(RenameCooldown
 // FormerNameExpiry is when a name its owner renamed away from at renamed
 // stops forwarding and may be claimed by another.
 func FormerNameExpiry(renamed time.Time) time.Time { return renamed.Add(FormerNameReservation) }
+
+// Key is what usernames are compared by: two names are the same name, and
+// cannot both be held, when their keys are equal. It trims the name, lowers
+// ASCII letters, then folds lookalikes, following Unicode TR39's confusables
+// for the username alphabet (0→O, 1→l, I→l, m→rn): 0 is o, 1 and i are l,
+// and m is rn. Changing it rekeys every stored name.
+func Key(name string) string {
+	name = strings.TrimSpace(name)
+	var b strings.Builder
+	b.Grow(len(name) + 2)
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		switch c {
+		case '0':
+			b.WriteByte('o')
+		case '1', 'i':
+			b.WriteByte('l')
+		case 'm':
+			b.WriteString("rn")
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}

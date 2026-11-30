@@ -27,15 +27,15 @@ import (
 func publicUser(r *db.User, now time.Time) iam.User {
 	tenant, _ := iam.ParseTenantID(r.TenantID)
 	u := iam.User{
-		ID: r.ID, TenantID: tenant, Email: nullable(deref(r.Email)), Phone: nullable(deref(r.PhoneNumber)), Username: naming.Canonical(deref(r.Username)),
+		ID: r.ID, TenantID: tenant, Email: nullable(deref(r.Email)), Phone: nullable(deref(r.PhoneNumber)), Username: deref(r.Username),
 		EmailVerified: r.EmailVerified, PhoneVerified: r.PhoneVerified, PreferredLanguage: nullable(deref(r.PreferredLanguage)),
 		MFARequired: r.MfaRequired,
 		CreatedAt:   r.CreatedAt, UpdatedAt: r.UpdatedAt, LastLogin: r.LastLogin, DeletedAt: r.DeletedAt,
 		PublicMetadata: publicMetadata(r.PublicMetadata),
 	}
-	if r.BannedAt != nil {
-		ban := &iam.BanState{At: *r.BannedAt, Until: r.BannedUntil, Reason: nullable(deref(r.BanReason)), By: nullable(deref(r.BannedBy))}
-		if banInForce(r.BannedAt, r.BannedUntil, now) {
+	if r.Banned {
+		ban := &iam.BanState{At: r.BannedAt, Until: r.BannedUntil, Reason: nullable(deref(r.BanReason)), By: nullable(deref(r.BannedBy))}
+		if banInForce(r.Banned, r.BannedUntil, now) {
 			u.Ban = ban
 		} else {
 			u.ExpiredBan = ban
@@ -45,10 +45,10 @@ func publicUser(r *db.User, now time.Time) iam.User {
 }
 
 // banInForce is the schema's ban_in_force on columns already read: a ban
-// exists while banned_at is set (users_ban_chk), and an expired temporary ban
+// exists while banned is set (users_ban_chk), and an expired temporary ban
 // is none.
-func banInForce(bannedAt, bannedUntil *time.Time, now time.Time) bool {
-	return bannedAt != nil && (bannedUntil == nil || bannedUntil.After(now))
+func banInForce(banned bool, bannedUntil *time.Time, now time.Time) bool {
+	return banned && (bannedUntil == nil || bannedUntil.After(now))
 }
 
 // publicMetadata decodes a public_metadata column, an object by constraint.
@@ -104,7 +104,7 @@ func (s *Engine) ensureUserAccess(_ context.Context, u *db.User) error {
 	if u == nil {
 		return jwt.ErrTokenInvalidClaims
 	}
-	if u.DeletedAt != nil || banInForce(u.BannedAt, u.BannedUntil, time.Now()) {
+	if u.DeletedAt != nil || banInForce(u.Banned, u.BannedUntil, time.Now()) {
 		return errmodel.ErrUserBanned
 	}
 	return nil
@@ -132,7 +132,7 @@ func (s *Engine) createUser(ctx context.Context, email, username string) (*db.Us
 	if s.pg == nil {
 		return nil, nil
 	}
-	username = naming.Canonical(username)
+	username = strings.TrimSpace(username)
 	if err := naming.ValidateImport(username); err != nil {
 		return nil, err
 	}
@@ -148,7 +148,7 @@ func (s *Engine) createUser(ctx context.Context, email, username string) (*db.Us
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	ins, err := s.qtx(tx).UserInsert(ctx, db.UserInsertParams{TenantID: s.tenantKey(ctx), ID: userID, Email: email, Username: &username, AtTime: s.namingNow()})
+	ins, err := s.qtx(tx).UserInsert(ctx, db.UserInsertParams{TenantID: s.tenantKey(ctx), ID: userID, Email: email, Username: &username, UsernameKey: naming.Key(username), AtTime: s.namingNow()})
 	if err != nil {
 		return nil, mapUserUniqueViolation(err)
 	}
@@ -161,24 +161,24 @@ func (s *Engine) createUser(ctx context.Context, email, username string) (*db.Us
 	return &ins, nil
 }
 
-func (s *Engine) normalizeImportUserInput(input newAccount) (email *string, phone *string, username string, bannedBy *string, publicMetadata string, createdAt time.Time, updatedAt time.Time, err error) {
+func (s *Engine) normalizeImportUserInput(input newAccount) (email *string, phone *string, username string, bannedBy *string, publicMetadata string, err error) {
 	if trimmed := strings.TrimSpace(input.Email); trimmed != "" {
 		if err := contact.ValidateEmail(trimmed); err != nil {
-			return nil, nil, "", nil, "", time.Time{}, time.Time{}, err
+			return nil, nil, "", nil, "", err
 		}
 		v := contact.NormalizeEmail(trimmed)
 		email = &v
 	}
 	if trimmed := strings.TrimSpace(input.PhoneNumber); trimmed != "" {
 		if err := contact.ValidatePhone(trimmed); err != nil {
-			return nil, nil, "", nil, "", time.Time{}, time.Time{}, err
+			return nil, nil, "", nil, "", err
 		}
 		v := contact.NormalizePhone(trimmed)
 		phone = &v
 	}
-	username = naming.Canonical(input.Username)
+	username = strings.TrimSpace(input.Username)
 	if err := naming.ValidateImport(username); err != nil {
-		return nil, nil, "", nil, "", time.Time{}, time.Time{}, err
+		return nil, nil, "", nil, "", err
 	}
 	if input.BannedBy != nil && strings.TrimSpace(*input.BannedBy) != "" {
 		v := strings.TrimSpace(*input.BannedBy)
@@ -190,22 +190,13 @@ func (s *Engine) normalizeImportUserInput(input newAccount) (email *string, phon
 	}
 	metadataJSON, err := json.Marshal(rawMetadata)
 	if err != nil {
-		return nil, nil, "", nil, "", time.Time{}, time.Time{}, err
+		return nil, nil, "", nil, "", err
 	}
-	now := time.Now().UTC()
-	createdAt = now
-	if input.CreatedAt != nil {
-		createdAt = input.CreatedAt.UTC()
-	}
-	updatedAt = now
-	if input.UpdatedAt != nil {
-		updatedAt = input.UpdatedAt.UTC()
-	}
-	return email, phone, username, bannedBy, string(metadataJSON), createdAt, updatedAt, nil
+	return email, phone, username, bannedBy, string(metadataJSON), nil
 }
 
 func (s *Engine) importUser(ctx context.Context, q *db.Queries, input newAccount) (*db.User, error) {
-	email, phone, username, bannedBy, publicMetadata, createdAt, updatedAt, err := s.normalizeImportUserInput(input)
+	email, phone, username, bannedBy, publicMetadata, err := s.normalizeImportUserInput(input)
 	if err != nil {
 		return nil, err
 	}
@@ -218,16 +209,16 @@ func (s *Engine) importUser(ctx context.Context, q *db.Queries, input newAccount
 		Email:          email,
 		PhoneNumber:    phone,
 		Username:       &username,
+		UsernameKey:    naming.Key(username),
 		AtTime:         s.namingNow(),
 		EmailVerified:  input.EmailVerified,
 		PhoneVerified:  input.PhoneVerified,
+		Banned:         input.Banned,
 		BannedAt:       input.BannedAt,
 		BannedUntil:    input.BannedUntil,
 		BanReason:      input.BanReason,
 		BannedBy:       bannedBy,
 		PublicMetadata: []byte(publicMetadata),
-		CreatedAt:      createdAt,
-		UpdatedAt:      updatedAt,
 	})
 	if err != nil {
 		return nil, err
@@ -268,7 +259,7 @@ const (
 )
 
 func (s *Engine) renameUsernameTx(ctx context.Context, tx pgx.Tx, id, username string, authority renameAuthority) error {
-	username = naming.Canonical(username)
+	username = strings.TrimSpace(username)
 	q := s.qtx(tx)
 	current, err := q.UserNameForUpdate(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -278,12 +269,8 @@ func (s *Engine) renameUsernameTx(ctx context.Context, tx pgx.Tx, id, username s
 		return err
 	}
 	oldName := deref(current.Username)
-	if strings.EqualFold(oldName, username) {
-		if oldName == username {
-			return nil
-		}
-		// Same canonical identity: store lowercase without a new alias or cooldown.
-		return q.UserSetUsernameSpelling(ctx, db.UserSetUsernameSpellingParams{ID: id, Username: &username, AtTime: s.namingNow()})
+	if oldName == username {
+		return nil
 	}
 	if authority != importRename {
 		if err := s.ValidateUsername(username); err != nil {
@@ -291,6 +278,16 @@ func (s *Engine) renameUsernameTx(ctx context.Context, tx pgx.Tx, id, username s
 		}
 	}
 	now := s.namingNow()
+	if naming.Key(oldName) == naming.Key(username) {
+		// A respelling keeps the claim: no former name, no cooldown.
+		if err := s.admitName(ctx, iam.NameAdmissionRequest{UserID: id, SubjectID: id, CurrentName: oldName, RequestedName: username, Operation: iam.NameRename}); err != nil {
+			return err
+		}
+		if err := s.claimCanonicalName(ctx, tx, username, id, now); err != nil {
+			return err
+		}
+		return q.UserSetUsernameSpelling(ctx, db.UserSetUsernameSpellingParams{ID: id, Username: &username, AtTime: now})
+	}
 	if authority == normalRename {
 		if err := naming.CheckRename(current.LastRenamedAt, now); err != nil {
 			return err

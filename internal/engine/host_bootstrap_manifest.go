@@ -16,6 +16,7 @@ import (
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/naming"
 	"github.com/open-rails/authkit/internal/ops"
 	"github.com/open-rails/authkit/internal/password"
 	"gopkg.in/yaml.v3"
@@ -91,7 +92,7 @@ func (s *Engine) ApplyBootstrapManifest(ctx context.Context, manifest iam.Bootst
 			}
 		}
 		accounts[i] = bootstrapAccount(user)
-		if _, _, _, _, _, _, _, err := s.normalizeImportUserInput(accounts[i]); err != nil {
+		if _, _, _, _, _, err := s.normalizeImportUserInput(accounts[i]); err != nil {
 			return iam.BootstrapResult{}, err
 		}
 		if err := checkRole(user.RootRole); err != nil {
@@ -236,7 +237,7 @@ func (s *Engine) findBootstrapAccount(ctx context.Context, q *db.Queries, user i
 		return m, nil
 	}
 	username := strings.TrimSpace(user.Username)
-	acct, err := q.BootstrapAccountByCanonicalNameForUpdate(ctx, db.BootstrapAccountByCanonicalNameForUpdateParams{TenantID: s.tenantKey(ctx), Username: username})
+	acct, err := q.BootstrapAccountByCanonicalNameForUpdate(ctx, db.BootstrapAccountByCanonicalNameForUpdateParams{TenantID: s.tenantKey(ctx), Key: naming.Key(username)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bootstrapMatch{}, nil
 	}
@@ -361,7 +362,7 @@ func validateBootstrapManifest(manifest iam.BootstrapManifest, allowInsecureJWKS
 		if strings.TrimSpace(user.Username) == "" {
 			return errmodel.ErrInvalidBootstrapManifest
 		}
-		if b := user.Ban; b != nil && (!b.At.IsZero() || deref(b.By) != "") {
+		if b := user.Ban; b != nil && (b.At != nil || deref(b.By) != "") {
 			return errmodel.ErrInvalidBootstrapManifest
 		}
 		if user.Password != nil {
@@ -456,7 +457,7 @@ func bootstrapAccount(user iam.BootstrapManifestUser) newAccount {
 	}
 	if b := user.Ban; b != nil {
 		now := time.Now().UTC()
-		acct.BannedAt, acct.BannedUntil, acct.BanReason = &now, b.Until, nullable(strings.TrimSpace(deref(b.Reason)))
+		acct.Banned, acct.BannedAt, acct.BannedUntil, acct.BanReason = true, &now, b.Until, nullable(strings.TrimSpace(deref(b.Reason)))
 	}
 	return acct
 }

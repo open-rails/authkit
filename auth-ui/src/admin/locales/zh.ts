@@ -25,6 +25,7 @@ export const zh: AdminMessageTree = {
     back: "返回",
     actions: "操作",
     never: "从未",
+    unknown: "未知",
     enabled: "已启用",
     disabled: "已停用",
     enable: "启用",

@@ -189,15 +189,16 @@ type Tenant struct {
 }
 
 type User struct {
-	ID            string
-	Email         *string
+	ID    string
+	Email *string
+	// As spelled; compared by its canonical claim's key
 	Username      *string
 	EmailVerified bool
 	// E.164 format phone number (e.g. +14155551234)
 	PhoneNumber *string
 	// Whether the phone number has been verified via SMS code
 	PhoneVerified bool
-	// When the user was banned
+	// When the ban began. NULL on a stored ban = unknown: one another system imposed and recorded no start of
 	BannedAt *time.Time
 	// When a temporary ban expires (NULL for permanent)
 	BannedUntil *time.Time
@@ -206,7 +207,8 @@ type User struct {
 	// User ID of admin who imposed ban
 	BannedBy  *string
 	DeletedAt *time.Time
-	CreatedAt time.Time
+	// When the account was created. NULL = unknown: an imported account whose source recorded none.
+	CreatedAt *time.Time
 	UpdatedAt time.Time
 	LastLogin *time.Time
 	// User communication/auth language, e.g. en, es, de, ko, zh
@@ -220,6 +222,8 @@ type User struct {
 	TenantID         string
 	// Administrator-required MFA; enrollment may be completed after the policy is set
 	MfaRequired bool
+	// A ban is stored: in force, or a temporary one past banned_until that nobody lifted
+	Banned bool
 }
 
 // Ed25519 public keys for native clients. Revoked rows remain tombstones and cannot be re-enrolled.

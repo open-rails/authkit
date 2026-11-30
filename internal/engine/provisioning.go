@@ -423,7 +423,7 @@ func (s *Engine) ProvisioningTargets(ctx context.Context) ([]iam.ProvisioningTar
 // usable, and meta.lastModified, when that last changed (a target keeps the
 // newest of what it is told).
 func scimUser(u db.User, asOf time.Time) scim.User {
-	active := u.DeletedAt == nil && !banInForce(u.BannedAt, u.BannedUntil, asOf)
+	active := u.DeletedAt == nil && !banInForce(u.Banned, u.BannedUntil, asOf)
 	modified := u.ProfileUpdatedAt
 	if u.BannedUntil != nil && u.BannedUntil.After(modified) && !u.BannedUntil.After(asOf) {
 		modified = *u.BannedUntil // a temporary ban ended: active changed then

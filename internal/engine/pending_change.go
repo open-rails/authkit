@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/contact"
+	"github.com/open-rails/authkit/internal/naming"
 	"github.com/open-rails/authkit/internal/secret"
 )
 
@@ -84,10 +84,9 @@ func pendingChangeKey(kind pendingChangeKind, id string) string {
 	return keyPendingChange + string(kind) + ":" + id
 }
 
-// Usernames are case-insensitive identities, so one pending hold covers every
-// spelling of a name.
+// A pending hold is keyed by the name's key, so it covers every spelling.
 func pendingChangeUserKey(kind pendingChangeKind, username string) string {
-	return keyPendingChangeUser + string(kind) + ":" + strings.ToLower(strings.TrimSpace(username))
+	return keyPendingChangeUser + string(kind) + ":" + naming.Key(username)
 }
 
 func (rec pendingChange) key() string { return pendingChangeKey(rec.Kind, rec.Target) }
@@ -195,7 +194,7 @@ func (s *Engine) pendingChangeUsernameTaken(ctx context.Context, username string
 			continue
 		}
 		rec, ok, _ := s.loadPendingChange(ctx, index.Key)
-		if ok && rec.ID == index.ID && strings.EqualFold(rec.Username, strings.TrimSpace(username)) {
+		if ok && rec.ID == index.ID && naming.Key(rec.Username) == naming.Key(username) {
 			return true
 		}
 	}

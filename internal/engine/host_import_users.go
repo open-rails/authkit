@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,6 +17,7 @@ import (
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/naming"
 	"github.com/open-rails/authkit/internal/ops"
 )
 
@@ -27,13 +29,12 @@ type newAccount struct {
 	Username       string
 	EmailVerified  bool
 	PhoneVerified  bool
-	BannedAt       *time.Time
+	Banned         bool
+	BannedAt       *time.Time // nil on a ban: unknown
 	BannedUntil    *time.Time
 	BanReason      *string
 	BannedBy       *string
 	PublicMetadata map[string]any
-	CreatedAt      *time.Time
-	UpdatedAt      *time.Time
 	PasswordHash   string
 	HashAlgo       string
 }
@@ -70,15 +71,19 @@ type importRow struct {
 	email     *string
 	phone     *string
 	username  string
-	name      string // the username's claim key
-	metadata  string // public metadata
-	createdAt time.Time
+	name      string     // the username's claim key
+	metadata  string     // public metadata
+	createdAt *time.Time // nil: unknown
 	updatedAt time.Time
 	lastLogin *time.Time
 	language  *string
 	deletedAt *time.Time
 	providers []iam.ProviderLink
 	out       iam.ImportRow
+	// What a merge did to an existing account, once its chunk commits.
+	banned       bool
+	revoked      []revokedSession
+	revokeReason authflow.SessionRevokeReason
 }
 
 type importKey struct {
@@ -239,17 +244,16 @@ func (s *Engine) prepareImportRow(idx int, in iam.ImportUser) (*importRow, error
 	if !validImportText(in) {
 		return nil, errImportInvalidText
 	}
-	acct := newAccount{
-		Email: in.Email, PhoneNumber: in.Phone, Username: in.Username,
-		PublicMetadata: in.PublicMetadata, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
-	}
+	acct := newAccount{Email: in.Email, PhoneNumber: in.Phone, Username: in.Username, PublicMetadata: in.PublicMetadata}
+	now := time.Now()
 	if b := in.Ban; b != nil {
 		by := strings.TrimSpace(deref(b.By))
-		if b.At.IsZero() || by != "" && !isUUID(by) {
+		// A ban as it stood began by now and not before the account (a
+		// merge also checks the creation it leaves), or when nobody recorded.
+		if b.At != nil && (b.At.IsZero() || b.At.After(now) || in.CreatedAt != nil && b.At.Before(*in.CreatedAt)) || by != "" && !isUUID(by) {
 			return nil, errImportInvalidBan
 		}
-		at := b.At
-		acct.BannedAt, acct.BannedUntil, acct.BanReason = &at, b.Until, nullable(strings.TrimSpace(deref(b.Reason)))
+		acct.Banned, acct.BannedAt, acct.BannedUntil, acct.BanReason = true, utcTime(b.At), b.Until, nullable(strings.TrimSpace(deref(b.Reason)))
 		if by != "" {
 			by = strings.ToLower(by)
 			acct.BannedBy = &by
@@ -262,19 +266,24 @@ func (s *Engine) prepareImportRow(idx int, in iam.ImportUser) (*importRow, error
 			return nil, errImportInvalidPasswordHash
 		}
 	}
-	email, phone, username, _, metadata, createdAt, updatedAt, err := s.normalizeImportUserInput(acct)
+	email, phone, username, _, metadata, err := s.normalizeImportUserInput(acct)
 	if err != nil {
 		return nil, err
 	}
-	p := &importRow{idx: idx, in: acct, email: email, phone: phone, username: username, name: strings.ToLower(username),
-		metadata: metadata, createdAt: createdAt, updatedAt: updatedAt, lastLogin: utcTime(in.LastLogin)}
+	updatedAt := now.UTC()
+	if in.UpdatedAt != nil {
+		updatedAt = in.UpdatedAt.UTC()
+	}
+	p := &importRow{idx: idx, in: acct, email: email, phone: phone, username: username, name: naming.Key(username),
+		metadata: metadata, createdAt: utcTime(in.CreatedAt), updatedAt: updatedAt, lastLogin: utcTime(in.LastLogin)}
 	language, err := authflow.NormalizePreferredLanguage(in.PreferredLanguage)
 	if err != nil {
 		return nil, err
 	}
 	p.language = nullable(language)
 	if in.DeletedAt != nil {
-		if in.DeletedAt.After(time.Now()) {
+		// A merge also checks the creation it leaves (mergeImportRow).
+		if in.DeletedAt.After(now) || in.CreatedAt != nil && in.DeletedAt.Before(*in.CreatedAt) {
 			return nil, errImportInvalidDeletedAt
 		}
 		p.deletedAt = utcTime(in.DeletedAt)
@@ -304,10 +313,13 @@ func (s *Engine) prepareImportRow(idx int, in iam.ImportUser) (*importRow, error
 // importChunk imports one chunk in one transaction. Outcomes stand only once
 // it commits; on error every row of the chunk is left unreported.
 func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool, client *river.Client[pgx.Tx]) (err error) {
+	for _, p := range chunk {
+		p.banned, p.revoked = false, nil
+	}
 	defer func() {
 		if err != nil {
 			for _, p := range chunk {
-				p.out = iam.ImportRow{Index: p.idx}
+				p.out, p.banned, p.revoked = iam.ImportRow{Index: p.idx}, false, nil
 			}
 		}
 	}()
@@ -317,7 +329,15 @@ func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	st := s.groupStoreFor(tx)
+	st.who = iam.SystemIdentity()
 	q := db.New(tx)
+	// A merged ban or deletion is an authority change to an existing
+	// account: its lock precedes every name and account lock.
+	if merge && slices.ContainsFunc(chunk, func(p *importRow) bool { return p.in.Banned || p.deletedAt != nil }) {
+		if err = s.lockAuthority(ctx, tx); err != nil {
+			return err
+		}
+	}
 	names := make([]string, len(chunk))
 	for i, p := range chunk {
 		names[i] = p.name
@@ -327,10 +347,10 @@ func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool
 	if err = s.lockNameClaims(ctx, tx, names...); err != nil {
 		return err
 	}
-	if err = q.ImportReleaseAliases(ctx, db.ImportReleaseAliasesParams{TenantID: s.tenantKey(ctx), Names: names, Now: s.namingNow()}); err != nil {
+	if err = q.ImportReleaseAliases(ctx, db.ImportReleaseAliasesParams{TenantID: s.tenantKey(ctx), Keys: names, Now: s.namingNow()}); err != nil {
 		return err
 	}
-	fresh, err := s.resolveImportRows(ctx, st, chunk, merge)
+	fresh, err := s.resolveImportRows(ctx, st, chunk, merge, client)
 	if err != nil {
 		return err
 	}
@@ -357,7 +377,7 @@ func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool
 	}
 	if len(raced) > 0 {
 		// A concurrent writer took an identifier after the match: match again.
-		left, err := s.resolveImportRows(ctx, st, raced, merge)
+		left, err := s.resolveImportRows(ctx, st, raced, merge, client)
 		if err != nil {
 			return err
 		}
@@ -379,7 +399,13 @@ func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool
 			}
 		}
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	for _, p := range chunk {
+		s.logRevokedSessions(ctx, p.out.UserID, p.revoked, string(p.revokeReason))
+	}
+	return nil
 }
 
 type importHit struct {
@@ -392,7 +418,7 @@ type importHit struct {
 // resolveImportRows finds the accounts rows name, records the outcome of every
 // matched or conflicting row (merging where bound), and returns the rows that
 // name no account.
-func (s *Engine) resolveImportRows(ctx context.Context, st *permissionGroupStore, rows []*importRow, merge bool) ([]*importRow, error) {
+func (s *Engine) resolveImportRows(ctx context.Context, st *permissionGroupStore, rows []*importRow, merge bool, client *river.Client[pgx.Tx]) ([]*importRow, error) {
 	hits, err := s.importHits(ctx, db.New(st.q), rows)
 	if err != nil {
 		return nil, err
@@ -432,9 +458,11 @@ func (s *Engine) resolveImportRows(ctx context.Context, st *permissionGroupStore
 			skipped.Reason = iam.ImportUnboundMatch
 			p.out = skipped
 		default:
-			err := st.savepoint(ctx, func() error { return s.mergeImportRow(ctx, st, p, top.userID) })
+			err := st.savepoint(ctx, func() error { return s.mergeImportRow(ctx, st, client, p, top.userID) })
 			if err != nil {
-				if code := errmodel.CodeOf(err); code == "" || code == errmodel.CodeInternalError {
+				p.banned, p.revoked = false, nil
+				var rejected importRejection
+				if code := errmodel.CodeOf(err); !errors.As(err, &rejected) && (code == "" || code == errmodel.CodeInternalError) {
 					return nil, err
 				}
 				p.out = importRejected(p.idx, importRejectReason(err))
@@ -494,7 +522,7 @@ func (s *Engine) importHits(ctx context.Context, q *db.Queries, rows []*importRo
 			add(iam.ImportMatchPhone, db.ImportHitsByIDRow(r))
 		}
 	}
-	hits, err := q.ImportHitsByName(ctx, db.ImportHitsByNameParams{TenantID: s.tenantKey(ctx), Names: names, Now: s.namingNow()})
+	hits, err := q.ImportHitsByName(ctx, db.ImportHitsByNameParams{TenantID: s.tenantKey(ctx), Keys: names, Now: s.namingNow()})
 	if err != nil {
 		return nil, err
 	}
@@ -504,27 +532,113 @@ func (s *Engine) importHits(ctx context.Context, q *db.Queries, rows []*importRo
 	return out, nil
 }
 
-// mergeImportRow merges a row into the account its id names: public metadata,
-// the earlier creation time, the later last login, a language the account
-// lacks, the row's providers and a password the account lacks. Identity,
-// contacts, verification, bans and deletion stay as they are.
-func (s *Engine) mergeImportRow(ctx context.Context, st *permissionGroupStore, p *importRow, userID string) error {
+// mergeImportRow merges a row into the live account its id names: public
+// metadata, the earlier creation time, the later last login, a language the
+// account lacks, the row's providers and a password the account lacks; then
+// the row's ban and deletion, each as of its own instant. Identity, contacts
+// and verification stay as they are, and no ban or deletion is lifted or
+// altered. A ban or deletion before the creation the merge leaves rejects the
+// row.
+func (s *Engine) mergeImportRow(ctx context.Context, st *permissionGroupStore, client *river.Client[pgx.Tx], p *importRow, userID string) error {
 	q := db.New(st.q)
-	if err := q.ImportMergeUser(ctx, db.ImportMergeUserParams{TenantID: s.tenantKey(ctx),
+	created, err := q.ImportMergeUser(ctx, db.ImportMergeUserParams{TenantID: s.tenantKey(ctx),
 		ID: userID, PublicMetadata: []byte(p.metadata), CreatedAt: p.createdAt, LastLogin: p.lastLogin,
 		PreferredLanguage: p.language,
-	}); err != nil {
+	})
+	if err != nil {
 		return err
+	}
+	if created != nil && p.in.BannedAt != nil && p.in.BannedAt.Before(*created) {
+		return errImportInvalidBan
+	}
+	if created != nil && p.deletedAt != nil && p.deletedAt.Before(*created) {
+		return errImportInvalidDeletedAt
 	}
 	for _, l := range p.providers {
 		if _, err := s.linkProviderByIssuer(ctx, q, userID, l.Issuer, l.Provider, l.Subject, nullable(l.Email)); err != nil {
 			return err
 		}
 	}
-	if p.in.HashAlgo == "" {
+	if p.in.HashAlgo != "" {
+		if err := q.ImportMergePassword(ctx, db.ImportMergePasswordParams{TenantID: s.tenantKey(ctx), UserID: userID, PasswordHash: p.in.PasswordHash, HashAlgo: p.in.HashAlgo}); err != nil {
+			return err
+		}
+	}
+	tx, ok := st.q.(pgx.Tx)
+	if !ok {
+		return errors.New("authkit: import merge outside its transaction")
+	}
+	if err := s.mergeImportBan(ctx, st, tx, p, userID); err != nil {
+		return err
+	}
+	return s.mergeImportDeletion(ctx, st, tx, client, p, userID)
+}
+
+// mergeImportBan imposes the row's ban, as Ban would have at its start, when
+// it is in force and the account has none in force.
+func (s *Engine) mergeImportBan(ctx context.Context, st *permissionGroupStore, tx pgx.Tx, p *importRow, userID string) error {
+	b := p.in
+	if !banInForce(b.Banned, b.BannedUntil, time.Now()) {
 		return nil
 	}
-	return q.ImportMergePassword(ctx, db.ImportMergePasswordParams{TenantID: s.tenantKey(ctx), UserID: userID, PasswordHash: p.in.PasswordHash, HashAlgo: p.in.HashAlgo})
+	q := db.New(tx)
+	if inForce, err := q.UserBanInForce(ctx, userID); err != nil || inForce {
+		return err
+	}
+	if err := s.refuseSubjectOwnerLoss(ctx, st, iam.UserSubject(userID)); err != nil {
+		return err
+	}
+	// banned_by is importBannedBy's, once every chunk has committed.
+	if err := q.UserBan(ctx, db.UserBanParams{ID: userID, BannedAt: b.BannedAt, BannedUntil: b.BannedUntil, BanReason: b.BanReason}); err != nil {
+		return err
+	}
+	if err := s.revokeMergedCredentials(ctx, st, tx, p, userID, authflow.SessionRevokeReasonBanned); err != nil {
+		return err
+	}
+	p.banned = true
+	banned := userEvent(iam.EventUserBanned, userID)
+	banned.Reason, banned.Until = deref(b.BanReason), utcTime(b.BannedUntil)
+	// A ban of unknown start is dated when recorded.
+	if b.BannedAt != nil {
+		banned.OccurredAt = b.BannedAt.UTC()
+	}
+	return st.record(ctx, banned)
+}
+
+// mergeImportDeletion deletes the live account as the system's DeleteUsers
+// would have at the row's DeletedAt: the recovery window runs from it.
+func (s *Engine) mergeImportDeletion(ctx context.Context, st *permissionGroupStore, tx pgx.Tx, client *river.Client[pgx.Tx], p *importRow, userID string) error {
+	if p.deletedAt == nil {
+		return nil
+	}
+	if err := s.refuseSubjectOwnerLoss(ctx, st, iam.UserSubject(userID)); err != nil {
+		return err
+	}
+	if err := s.revokeMergedCredentials(ctx, st, tx, p, userID, authflow.SessionRevokeReasonSoftDeleted); err != nil {
+		return err
+	}
+	if err := db.New(tx).ImportSoftDeleteUser(ctx, db.ImportSoftDeleteUserParams{TenantID: s.tenantKey(ctx), ID: userID, DeletedAt: p.deletedAt}); err != nil {
+		return err
+	}
+	deleted := userEvent(iam.EventUserDeleted, userID)
+	deleted.OccurredAt = *p.deletedAt
+	if err := st.record(ctx, deleted); err != nil {
+		return err
+	}
+	return s.createAccountDeletion(ctx, tx, client, userID, nil)
+}
+
+// revokeMergedCredentials retires the account's sessions, device keys and
+// personal tokens and what it issued, as a ban or deletion does.
+func (s *Engine) revokeMergedCredentials(ctx context.Context, st *permissionGroupStore, tx pgx.Tx, p *importRow, userID string, reason authflow.SessionRevokeReason) error {
+	revoked, err := s.revokeCredentialsTx(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	if len(revoked) > 0 {
+		p.revoked, p.revokeReason = append(p.revoked, revoked...), reason
+	}
+	return s.revokeCredentialsOf(ctx, st, userID)
 }
 
 // importUserColumns is one users row for ImportInsertUsers, keyed by column.
@@ -534,6 +648,7 @@ type importUserColumns struct {
 	Email             *string         `json:"email"`
 	PhoneNumber       *string         `json:"phone_number"`
 	Username          string          `json:"username"`
+	Banned            bool            `json:"banned"`
 	BannedAt          *time.Time      `json:"banned_at"`
 	BannedUntil       *time.Time      `json:"banned_until"`
 	BanReason         *string         `json:"ban_reason"`
@@ -545,13 +660,14 @@ type importUserColumns struct {
 	DeletedAt         *time.Time      `json:"deleted_at"`
 }
 
-// importBannedBy records who banned the inserted rows, once every chunk has
-// committed, so a banner imported later in the batch counts too.
+// importBannedBy records who banned the inserted rows and the merged bans,
+// once every chunk has committed, so a banner imported later in the batch
+// counts too.
 func (s *Engine) importBannedBy(ctx context.Context, rows []*importRow) error {
 	arg := db.ImportSetBannedByParams{TenantID: s.tenantKey(ctx)}
 	for _, p := range rows {
-		if p.out.Status == iam.ImportInserted && p.in.BannedBy != nil {
-			arg.UserIds, arg.BannedBy = append(arg.UserIds, p.id), append(arg.BannedBy, *p.in.BannedBy)
+		if (p.out.Status == iam.ImportInserted || p.banned) && p.in.BannedBy != nil {
+			arg.UserIds, arg.BannedBy = append(arg.UserIds, p.out.UserID), append(arg.BannedBy, *p.in.BannedBy)
 		}
 	}
 	if len(arg.UserIds) == 0 {
@@ -560,8 +676,9 @@ func (s *Engine) importBannedBy(ctx context.Context, rows []*importRow) error {
 	return s.q.ImportSetBannedBy(ctx, arg)
 }
 
-// insertImportRows inserts rows in one statement and returns the ids that
-// landed; a row losing a uniqueness race to another writer does not.
+// insertImportRows inserts rows in one statement, claims the names of those
+// that landed and returns their ids; a row losing a uniqueness race to
+// another writer does not land.
 func (s *Engine) insertImportRows(ctx context.Context, q *db.Queries, rows []*importRow) (map[string]bool, error) {
 	inserted := map[string]bool{}
 	if len(rows) == 0 {
@@ -571,8 +688,8 @@ func (s *Engine) insertImportRows(ctx context.Context, q *db.Queries, rows []*im
 	for i, r := range rows {
 		cols[i] = importUserColumns{
 			ID: r.id, Email: r.email, PhoneNumber: r.phone, Username: r.username,
-			BannedAt: pgTime(r.in.BannedAt), BannedUntil: pgTime(r.in.BannedUntil), BanReason: r.in.BanReason,
-			PublicMetadata: json.RawMessage(r.metadata), CreatedAt: pgTime(&r.createdAt), UpdatedAt: pgTime(&r.updatedAt),
+			Banned: r.in.Banned, BannedAt: pgTime(r.in.BannedAt), BannedUntil: pgTime(r.in.BannedUntil), BanReason: r.in.BanReason,
+			PublicMetadata: json.RawMessage(r.metadata), CreatedAt: pgTime(r.createdAt), UpdatedAt: pgTime(&r.updatedAt),
 			LastLogin: pgTime(r.lastLogin), PreferredLanguage: r.language, DeletedAt: pgTime(r.deletedAt),
 		}
 	}
@@ -584,10 +701,19 @@ func (s *Engine) insertImportRows(ctx context.Context, q *db.Queries, rows []*im
 	if err != nil {
 		return nil, err
 	}
+	claims := db.ImportClaimNamesParams{TenantID: s.tenantKey(ctx)}
 	for _, id := range ids {
 		inserted[id] = true
 	}
-	return inserted, nil
+	for _, r := range rows {
+		if inserted[r.id] {
+			claims.Keys, claims.Names, claims.OwnerIds = append(claims.Keys, r.name), append(claims.Names, r.username), append(claims.OwnerIds, r.id)
+		}
+	}
+	if len(claims.Keys) == 0 {
+		return inserted, nil
+	}
+	return inserted, q.ImportClaimNames(ctx, claims)
 }
 
 // insertImportPasswords stores the validated hashes of freshly inserted rows.

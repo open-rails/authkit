@@ -57,8 +57,7 @@ export function AccountProfile({
         <div className="grid min-w-0 flex-1 gap-3">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <h2 className="min-w-0 truncate text-xl font-semibold sm:text-2xl">
-              {(username ?? user?.username)?.toLowerCase() ??
-                t("common.loading")}
+              {username ?? user?.username ?? t("common.loading")}
             </h2>
             {nameAction}
             <Button

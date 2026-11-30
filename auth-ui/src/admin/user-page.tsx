@@ -498,7 +498,7 @@ function Details({ user, onEdit }: { user: UserEntry; onEdit?: () => void }) {
         />
         <Row
           label={t("users.joined")}
-          value={dateTime(user.created_at, language)}
+          value={dateTime(user.created_at, language) || t("common.unknown")}
         />
         <Row
           label={t("users.updated")}

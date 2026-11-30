@@ -96,7 +96,7 @@ function Summary({
           <dt className="text-muted-foreground">{t("users.lastLogin")}</dt>
           <dd>{dateTime(u.last_login, language) || t("common.never")}</dd>
           <dt className="text-muted-foreground">{t("users.joined")}</dt>
-          <dd>{dateTime(u.created_at, language)}</dd>
+          <dd>{dateTime(u.created_at, language) || t("common.unknown")}</dd>
         </dl>
       </Body>
     </Section>

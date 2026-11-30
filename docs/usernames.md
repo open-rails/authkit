@@ -1,10 +1,23 @@
 # Usernames
 
-Local usernames are case-insensitive and displayed in lowercase. New account,
-import, and rename writes store lowercase. Existing mixed-case rows remain
-readable: public/account projections normalize them and name claims already
-resolve without regard to case. Reading an old row does not rename it or alter
-its aliases. External providers' separate display names are unchanged.
+A local username is stored and shown as typed, trimmed: one field, with no separate display name. Names are compared by their key, `naming.Key` (`github.com/open-rails/authkit/naming`), for uniqueness, sign-in, lookups, availability, the user directory's search (`ListUsers`) and former and deleted names; `UserInfo().Search` keeps its contract, a match in any case. Two names with one key are one name: `DarkAngel`, `darkangel` and `DarkAngeI` (a capital i) cannot belong to two accounts. External providers' separate display names are unchanged.
+
+The key trims the name, lowers ASCII letters, then folds the lookalikes Unicode TR39 lists for the username alphabet (`0→O`, `1→l`, `I→l`, `m→rn`). `I` is also `i` in another case, so `i` folds to `l` as well:
+
+| In the name | In the key |
+|---|---|
+| `0`, `o`, `O` | `o` |
+| `1`, `i`, `I`, `l`, `L` | `l` |
+| `m`, `M` | `rn` |
+
+A host comparing usernames itself, as for mentions or its own caches, uses `naming.Key`; tokens carry the spelling (`preferred_username`). A rename that keeps the key (a change of case, or of one lookalike for another) is a respelling: shown at once, with no former-name reservation and no cooldown. An import keeps the host's spelling and matches an existing account or an earlier row by key.
+
+Migration 0005 rekeys the stored names. Two accounts whose names now share a key refuse it, and the error names them: rename all but one of each first. Before upgrading, this finds them in the AuthKit schema:
+
+```sql
+SELECT tenant_id, replace(translate(name, '01i', 'oll'), 'm', 'rn') AS key, array_agg(name) AS names
+FROM name_claims WHERE canonical GROUP BY 1, 2 HAVING count(*) > 1;
+```
 
 Usernames, aliases and reserved names are unique per tenant: apps that share a
 tenant share one namespace, and every rule below (blocking, forwarding,
@@ -16,7 +29,7 @@ A username is 4 to 30 characters, 64 (hyphens allowed) for a host import. Config
 Usernames: []string{"naruto", "sakura", "kakashi"},
 ```
 
-The YAML field is `usernames`. Each entry is an ASCII letter, then ASCII letters, digits and underscores, 1 to 27 characters, so a generated name fits. Empty, malformed, and case-insensitive duplicate entries are rejected at startup. Nil uses `user`; an explicit empty list is invalid.
+The YAML field is `usernames`. Each entry is an ASCII letter, then ASCII letters, digits and underscores, 1 to 27 characters, so a generated name fits. Empty, malformed, and entries sharing a key are rejected at startup; a generated name keeps its base's spelling. Nil uses `user`; an explicit empty list is invalid.
 
 `Client.GenerateUsername(ctx)` and `GET /usernames/generate` choose a base and
 exactly three decimal digits with cryptographic randomness. For example,

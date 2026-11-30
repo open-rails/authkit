@@ -164,7 +164,7 @@ func (r *provisioningRun) batch(ctx context.Context) (int, error) {
 		default:
 			op.resource = scimUser(u, asOf)
 			op.digest = resourceDigest(op.resource)
-			if u.DeletedAt == nil && banInForce(u.BannedAt, u.BannedUntil, asOf) && u.BannedUntil != nil {
+			if u.DeletedAt == nil && banInForce(u.Banned, u.BannedUntil, asOf) && u.BannedUntil != nil {
 				op.banEnds = u.BannedUntil
 			}
 			switch {

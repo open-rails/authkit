@@ -115,12 +115,17 @@ func (s *Engine) emitEvents(ctx context.Context, q db.DBTX, a auth.Identity, eve
 		events[i].TenantID = tenant
 	}
 	who := eventIdentity(a)
+	now := s.nowTime().UTC()
 	for i := range events {
 		id, err := newUUIDV7String()
 		if err != nil {
 			return err
 		}
-		events[i].ID, events[i].Version, events[i].OccurredAt = id, 1, s.nowTime().UTC()
+		events[i].ID, events[i].Version = id, 1
+		// An imported change keeps the source's instant.
+		if events[i].OccurredAt.IsZero() {
+			events[i].OccurredAt = now
+		}
 		events[i].SubjectKind, events[i].SubjectID = who.SubjectKind, who.SubjectID
 		events[i].InvokerIssuer, events[i].InvokerID = who.InvokerIssuer, who.InvokerID
 		events[i].CredentialKind, events[i].CredentialID = who.CredentialKind, who.CredentialID
