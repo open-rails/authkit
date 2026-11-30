@@ -200,7 +200,7 @@ func (s *Engine) prepareUser(ctx context.Context, n iam.NewUser) (preparedUser, 
 	if (email == nil && n.EmailVerified) || (phone == nil && n.PhoneVerified) {
 		return preparedUser{}, errmodel.E(errmodel.CodeInvalidRequest, errmodel.WithParam("verified"))
 	}
-	username := naming.Canonical(n.Username)
+	username := strings.TrimSpace(n.Username)
 	if err := naming.ValidateImport(username); err != nil {
 		return preparedUser{}, err
 	}
@@ -228,7 +228,7 @@ func (s *Engine) prepareUser(ctx context.Context, n iam.NewUser) (preparedUser, 
 // insertUser writes a prepared account and its registration event in tx.
 func (s *Engine) insertUser(ctx context.Context, tx pgx.Tx, u preparedUser) (iam.User, error) {
 	err := s.qtx(tx).UserImportInsert(ctx, db.UserImportInsertParams{TenantID: s.tenantKey(ctx),
-		ID: u.id, Email: u.email, PhoneNumber: u.phone, Username: &u.username, AtTime: s.namingNow(),
+		ID: u.id, Email: u.email, PhoneNumber: u.phone, Username: &u.username, UsernameKey: naming.Key(u.username), AtTime: s.namingNow(),
 		EmailVerified: u.emailVerified, PhoneVerified: u.phoneVerified, PublicMetadata: []byte(`{}`),
 	})
 	if err != nil {

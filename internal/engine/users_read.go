@@ -57,7 +57,7 @@ func (s *Engine) User(ctx context.Context, ref iam.UserRef, opts ...ops.Option) 
 		}
 		r, err = s.q.UserByPhone(ctx, db.UserByPhoneParams{TenantID: s.tenantKey(ctx), Phone: &value})
 	case iam.UserKeyUsername:
-		r, err = s.q.UserByUsername(ctx, db.UserByUsernameParams{TenantID: s.tenantKey(ctx), Username: value})
+		r, err = s.q.UserByUsername(ctx, db.UserByUsernameParams{TenantID: s.tenantKey(ctx), Key: naming.Key(value)})
 	default:
 		return iam.User{}, iam.ErrUserNotFound
 	}
@@ -127,7 +127,7 @@ func (s *Engine) publicUsers(ctx context.Context, queries *db.Queries, ids []str
 				out[r.ID] = iam.PublicUser{ID: r.ID, Deleted: true, PublicMetadata: map[string]any{}}
 				continue
 			}
-			out[r.ID] = iam.PublicUser{ID: r.ID, Username: naming.Canonical(deref(r.Username)), CreatedAt: utcTime(r.CreatedAt), PublicMetadata: publicMetadata(r.PublicMetadata)}
+			out[r.ID] = iam.PublicUser{ID: r.ID, Username: deref(r.Username), CreatedAt: utcTime(r.CreatedAt), PublicMetadata: publicMetadata(r.PublicMetadata)}
 		}
 		return nil
 	})
@@ -205,7 +205,7 @@ func userSortColumn(sort iam.UserSort) (col, cast string, ok bool) {
 	case iam.UserSortLastLogin:
 		return "u.last_login", "timestamptz", true
 	case iam.UserSortUsername:
-		return "u.username", "public.citext", true
+		return "u.username", "text", true
 	case iam.UserSortEmail:
 		return "u.email", "public.citext", true
 	}
@@ -267,7 +267,7 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
  WHERE r.user_id=u.id AND g.persona='tenant' AND g.id=u.tenant_id AND r.role=`+arg(role.String())+`)`)
 	}
 	if search := strings.TrimSpace(q.Search); search != "" {
-		where = append(where, userSearch(search, arg))
+		where = append(where, userSearch(search, tenant.String(), arg))
 	}
 	if ent := strings.TrimSpace(q.Entitlement); ent != "" {
 		if s.entitlementHolders == nil {
@@ -357,19 +357,19 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 	return page, err
 }
 
-// userSearch is ListUsers' search predicate, every branch indexed (migration
-// 0002). Three or more characters match within username, email or phone, a
-// shorter search their start (pg_trgm GIN, on the columns as text); a uuid
-// matches the account; a linked sign-in matches exactly on its subject, or its
-// provider email or username in any case.
-func userSearch(search string, arg func(any) string) string {
-	pattern := likeEscaper.Replace(search) + "%"
+// userSearch is ListUsers' search predicate, every branch indexed. Three or
+// more characters match within the username's key (the search's key), email
+// or phone, a shorter search their start (pg_trgm GIN); a uuid matches the
+// account; a linked sign-in matches exactly on its subject, or its provider
+// email or username in any case.
+func userSearch(search, tenant string, arg func(any) string) string {
+	pattern, key := likeEscaper.Replace(search)+"%", likeEscaper.Replace(naming.Key(search))+"%"
 	if utf8.RuneCountInString(search) >= 3 {
-		pattern = "%" + pattern
+		pattern, key = "%"+pattern, "%"+key
 	}
 	p, s := arg(pattern)+"::text", arg(search)+"::text"
 	or := []string{
-		"u.username::text ILIKE " + p,
+		"u.id = ANY(ARRAY(SELECT c.owner_id FROM name_claims c WHERE c.tenant_id = " + arg(tenant) + "::uuid AND c.canonical AND c.key LIKE " + arg(key) + "::text))",
 		"u.email::text ILIKE " + p,
 		"u.phone_number ILIKE " + p,
 		"u.id = ANY(ARRAY(SELECT l.user_id FROM user_providers l WHERE l.subject = " + s +

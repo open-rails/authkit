@@ -14,7 +14,7 @@ import (
 // unproven address may be someone else's), and its username, which is also
 // its display name. AuthKit keeps no other name.
 func accountUserInfo(u db.User) userinfo.User {
-	c := userinfo.User{ID: u.ID, Username: naming.Canonical(deref(u.Username))}
+	c := userinfo.User{ID: u.ID, Username: deref(u.Username)}
 	c.Name = c.Username
 	if u.Email != nil && u.EmailVerified {
 		c.Email = *u.Email
@@ -57,8 +57,8 @@ func (s *Engine) userInfo(ctx context.Context, q *db.Queries, ids []string) (map
 	return out, nil
 }
 
-// SearchUserInfo returns up to limit live accounts whose verified email or
-// username contains query, ignoring case.
+// SearchUserInfo returns up to limit live accounts whose verified email
+// contains query, ignoring case, or whose username's key contains its key.
 func (s *Engine) SearchUserInfo(ctx context.Context, query string, limit int) ([]userinfo.User, error) {
 	out := []userinfo.User{}
 	if _, err := s.tenantID(ctx); err != nil {
@@ -70,7 +70,9 @@ func (s *Engine) SearchUserInfo(ctx context.Context, query string, limit int) ([
 	if err := s.requirePG(); err != nil {
 		return out, err
 	}
-	users, err := s.q.UserInfoSearch(ctx, db.UserInfoSearchParams{TenantID: s.tenantKey(ctx), Pattern: "%" + likeEscaper.Replace(strings.ToLower(query)) + "%", MaxRows: int64(min(limit, 1000))})
+	users, err := s.q.UserInfoSearch(ctx, db.UserInfoSearchParams{TenantID: s.tenantKey(ctx),
+		KeyPattern: "%" + likeEscaper.Replace(naming.Key(query)) + "%",
+		Pattern:    "%" + likeEscaper.Replace(strings.ToLower(query)) + "%", MaxRows: int64(min(limit, 1000))})
 	if err != nil {
 		return nil, err
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/lang"
+	"github.com/open-rails/authkit/naming"
 )
 
 // Defaults Normalize applies.
@@ -308,14 +309,14 @@ func normalizeUsernames(pool []string) ([]string, error) {
 	seen := make(map[string]bool, len(pool))
 	out := slices.Clone(pool)
 	for _, name := range out {
-		canonical := strings.ToLower(name)
+		key := naming.Key(name)
 		if !randomUsernameBase.MatchString(name) || len(name)+3 < usernameMinLength || len(name)+3 > usernameMaxLength {
 			return nil, fmt.Errorf("authkit: Usernames entry %q must be a valid base whose length plus three fits %d..%d", name, usernameMinLength, usernameMaxLength)
 		}
-		if seen[canonical] {
-			return nil, fmt.Errorf("authkit: Usernames repeats %q (case-insensitive)", name)
+		if seen[key] {
+			return nil, fmt.Errorf("authkit: Usernames repeats %q (the same name by naming.Key)", name)
 		}
-		seen[canonical] = true
+		seen[key] = true
 	}
 	return out, nil
 }

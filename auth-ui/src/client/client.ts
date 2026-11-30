@@ -405,7 +405,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     writeHint({
       userId,
       username:
-        str(claims.username)?.toLowerCase() ??
+        str(claims.username) ??
         (prior?.userId === userId ? prior.username : undefined),
       expiresAt: Date.now() + hintTtlMs,
     })
@@ -427,7 +427,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   const rememberUsername = (userId: string, username: string) => {
     const hint = readHint()
     if (hint?.userId !== userId || hint.username === username) return
-    writeHint({ ...hint, username: username.toLowerCase() })
+    writeHint({ ...hint, username })
   }
 
   let resources: ReturnType<typeof createResourceTokens> | null = null
@@ -1269,7 +1269,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
           body: {
             token: input.token,
             email: input.email.trim(),
-            username: input.username.trim().toLowerCase(),
+            username: input.username.trim(),
             password: input.password,
           },
         })
@@ -1289,7 +1289,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         bearer: null,
         body: {
           identifier: input.identifier,
-          username: input.username?.trim().toLowerCase(),
+          username: input.username?.trim(),
           password: input.password,
           invite_code: input.inviteCode,
           agreements: input.agreements?.length ? input.agreements : undefined,
@@ -1309,7 +1309,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         signal,
         bearer: null,
         query: {
-          username: input.username?.trim().toLowerCase(),
+          username: input.username?.trim(),
           email: input.email,
           phone_number: input.phoneNumber,
         },
@@ -1320,7 +1320,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       request<{ username: string }>("GET", "/usernames/generate", {
         signal,
         bearer: null,
-      }).then((value) => value.username.toLowerCase()),
+      }).then((value) => value.username),
 
     checkUsername: (username: string, signal?: AbortSignal) =>
       request<import("./types.ts").AvailabilityField>(
@@ -1329,7 +1329,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         {
           signal,
           bearer: null,
-          query: { username: username.trim().toLowerCase() },
+          query: { username: username.trim() },
         }
       ),
 
@@ -1812,11 +1812,10 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       const profile = await request<UserProfile>("PATCH", "/me", {
         expectedUserId: input.expectedUserId,
         body: {
-          username: input.username?.trim().toLowerCase(),
+          username: input.username?.trim(),
           preferred_language: input.preferredLanguage,
         },
       })
-      profile.username = profile.username.toLowerCase()
       rememberUsername(profile.id, profile.username)
       return profile
     },
@@ -1857,7 +1856,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         await request<ListPage<PublicUser>>("GET", "/users", {
           signal,
           bearer: null,
-          query: { username: username.trim().toLowerCase() },
+          query: { username: username.trim() },
         })
       ).data[0] ?? null,
 

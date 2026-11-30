@@ -24,16 +24,17 @@ const sCIMUsersMatching = `-- name: SCIMUsersMatching :many
 
 SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users
 WHERE tenant_id=NULLIF($1::text,'')::uuid AND (id = ANY($2::uuid[])
-   OR username = ANY($3::text[]::public.citext[])
+   OR id = ANY(ARRAY(SELECT owner_id FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid
+                      AND canonical AND key = ANY($3::text[])))
    OR (email_verified AND email = ANY($4::text[]::public.citext[])))
 ORDER BY id
 `
 
 type SCIMUsersMatchingParams struct {
-	TenantID  string
-	Ids       []string
-	Usernames []string
-	Emails    []string
+	TenantID     string
+	Ids          []string
+	UsernameKeys []string
+	Emails       []string
 }
 
 // The SCIM service provider's reads (GET /scim/v2/Users). An address
@@ -42,7 +43,7 @@ func (q *Queries) SCIMUsersMatching(ctx context.Context, arg SCIMUsersMatchingPa
 	rows, err := q.db.Query(ctx, sCIMUsersMatching,
 		arg.TenantID,
 		arg.Ids,
-		arg.Usernames,
+		arg.UsernameKeys,
 		arg.Emails,
 	)
 	if err != nil {
@@ -142,22 +143,29 @@ func (q *Queries) SCIMUsersPage(ctx context.Context, arg SCIMUsersPageParams) ([
 const userInfoSearch = `-- name: UserInfoSearch :many
 SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users u
 WHERE u.tenant_id=NULLIF($1::text,'')::uuid AND u.deleted_at IS NULL
-  AND (u.username::text ILIKE $2::text
-       OR (u.email_verified AND u.email::text ILIKE $2::text))
+  AND (u.id = ANY(ARRAY(SELECT c.owner_id FROM name_claims c WHERE c.tenant_id=NULLIF($1::text,'')::uuid
+                        AND c.canonical AND c.key LIKE $2::text))
+       OR (u.email_verified AND u.email::text ILIKE $3::text))
 ORDER BY u.id
-LIMIT $3
+LIMIT $4
 `
 
 type UserInfoSearchParams struct {
-	TenantID string
-	Pattern  string
-	MaxRows  int64
+	TenantID   string
+	KeyPattern string
+	Pattern    string
+	MaxRows    int64
 }
 
-// Live accounts whose username or verified email contains the pattern, in
-// any case (pg_trgm GIN on the columns as text, migration 0002).
+// Live accounts whose username's key contains key_pattern, or whose verified
+// email contains pattern in any case (pg_trgm GIN).
 func (q *Queries) UserInfoSearch(ctx context.Context, arg UserInfoSearchParams) ([]User, error) {
-	rows, err := q.db.Query(ctx, userInfoSearch, arg.TenantID, arg.Pattern, arg.MaxRows)
+	rows, err := q.db.Query(ctx, userInfoSearch,
+		arg.TenantID,
+		arg.KeyPattern,
+		arg.Pattern,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}

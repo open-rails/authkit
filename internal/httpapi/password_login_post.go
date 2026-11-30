@@ -6,6 +6,7 @@ import (
 
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/naming"
 )
 
 // handlePasswordLoginPOST: decode, rate-limit, one engine call, one switch.
@@ -25,7 +26,7 @@ func (s *Service) handlePasswordLoginPOST(w http.ResponseWriter, r *http.Request
 	}
 	// Spent before any lookup, so an identifier with no account is refused
 	// alike; given back only once an account's own password proves right.
-	refund, refused := s.spendByIdentifier(w, r, RLPasswordLoginIdentifier, identifier)
+	refund, refused := s.spendByIdentifier(w, r, RLPasswordLoginIdentifier, loginIdentifierKey(identifier))
 	if refused {
 		return
 	}
@@ -42,4 +43,14 @@ func (s *Service) handlePasswordLoginPOST(w http.ResponseWriter, r *http.Request
 		refund()
 	}
 	s.writeAuthResult(w, r, out, authExtras{})
+}
+
+// loginIdentifierKey is the budget an identifier spends: an email's or a
+// phone's as typed, a username's by its key, so lookalike spellings of one
+// name share it.
+func loginIdentifierKey(identifier string) string {
+	if strings.Contains(identifier, "@") || strings.HasPrefix(identifier, "+") {
+		return identifier
+	}
+	return naming.Key(identifier)
 }

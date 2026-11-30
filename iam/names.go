@@ -14,6 +14,8 @@ type NameResolution struct {
 }
 
 // NameAdmissionRequest is the username admission hook's operation context.
+// Names are spelled as typed; a hook compares them by naming.Key, and a
+// rename to the current name's key is a respelling.
 type NameAdmissionRequest struct {
 	UserID string // Empty only before a new account is created.
 	// SubjectID is the account making the change: the user, or staff.

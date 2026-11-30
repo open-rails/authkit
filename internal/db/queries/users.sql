@@ -11,7 +11,9 @@ SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid A
 SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND phone_number = sqlc.narg(phone)::text;
 
 -- name: UserByUsername :one
-SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND username = sqlc.arg(username)::text::public.citext;
+-- The account whose name has key, deleted or not.
+SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND id = (
+  SELECT owner_id FROM name_claims WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND key = sqlc.arg(key)::text AND canonical);
 
 -- name: TenantUserByID :one
 SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND id=sqlc.arg(id)::uuid;
@@ -27,12 +29,12 @@ WHERE id = $1 AND phone_number = $2;
 -- name: UserEmailOrUsernameTaken :one
 SELECT
   EXISTS(SELECT 1 FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND email = lower(sqlc.arg(email)::text)::public.citext)::boolean AS email_taken,
-  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND name=lower(sqlc.arg(username)::text) AND (canonical OR expires_at IS NULL OR expires_at>sqlc.arg(at_time)::timestamptz))::boolean AS username_taken;
+  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND key=sqlc.arg(username_key)::text AND (canonical OR expires_at IS NULL OR expires_at>sqlc.arg(at_time)::timestamptz))::boolean AS username_taken;
 
 -- name: UserPhoneOrUsernameTaken :one
 SELECT
   EXISTS(SELECT 1 FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND phone_number = sqlc.arg(phone)::text)::boolean AS phone_taken,
-  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND name=lower(sqlc.arg(username)::text) AND (canonical OR expires_at IS NULL OR expires_at>sqlc.arg(at_time)::timestamptz))::boolean AS username_taken;
+  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND key=sqlc.arg(username_key)::text AND (canonical OR expires_at IS NULL OR expires_at>sqlc.arg(at_time)::timestamptz))::boolean AS username_taken;
 
 -- name: UserSetPreferredLanguage :exec
 UPDATE users
@@ -54,7 +56,7 @@ WHERE id = sqlc.arg(id)::uuid;
 
 -- name: UserInsert :one
 WITH claim AS MATERIALIZED (
- SELECT claim_canonical_name(NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,sqlc.arg(username)::text,sqlc.arg(id)::uuid,sqlc.arg(at_time)::timestamptz)
+ SELECT claim_canonical_name(NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,sqlc.arg(username_key)::text,sqlc.arg(username)::text,sqlc.arg(id)::uuid,sqlc.arg(at_time)::timestamptz)
 )
 INSERT INTO users (id,tenant_id,email,username)
 SELECT sqlc.arg(id)::uuid,NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,NULLIF(lower(sqlc.arg(email)::text), ''),sqlc.arg(username) FROM claim
@@ -62,7 +64,7 @@ RETURNING *;
 
 -- name: UserImportInsert :exec
 WITH claim AS MATERIALIZED (
- SELECT claim_canonical_name(NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,sqlc.arg(username)::text,sqlc.arg(id)::uuid,sqlc.arg(at_time)::timestamptz)
+ SELECT claim_canonical_name(NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,sqlc.arg(username_key)::text,sqlc.arg(username)::text,sqlc.arg(id)::uuid,sqlc.arg(at_time)::timestamptz)
 )
 INSERT INTO users (
   id,tenant_id,email,phone_number,username,email_verified,phone_verified,
@@ -137,7 +139,7 @@ DELETE FROM user_passwords WHERE user_id = $1;
 SELECT username, last_renamed_at FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
 
 -- name: UserSetUsernameSpelling :exec
--- Same name, new display spelling: no name claim, alias or cooldown.
+-- The same key respelled, its claim first: no alias or cooldown.
 UPDATE users SET username = sqlc.arg(username), updated_at = sqlc.arg(at_time)::timestamptz WHERE id = sqlc.arg(id);
 
 -- name: UserRename :exec

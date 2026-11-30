@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit/iam"
@@ -44,7 +43,7 @@ func (s *Engine) generateUsername(ctx context.Context, q *db.Queries) (string, e
 		if err != nil {
 			return "", err
 		}
-		candidate := fmt.Sprintf("%s%03d", strings.ToLower(pool[choice.Int64()]), suffix.Int64())
+		candidate := fmt.Sprintf("%s%03d", pool[choice.Int64()], suffix.Int64())
 		if err := s.checkUsername(ctx, q, candidate); err != nil {
 			if errors.Is(err, iam.ErrUsernameInUse) {
 				continue

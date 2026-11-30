@@ -1872,6 +1872,7 @@ pkg authkit/keys, type TOTPSource interface, TOTPKey() []byte
 pkg authkit/naming, const FormerNameReservation time.Duration = 7776000000000000
 pkg authkit/naming, const RenameCooldown time.Duration = 259200000000000
 pkg authkit/naming, func FormerNameExpiry(time.Time) time.Time
+pkg authkit/naming, func Key(string) string
 pkg authkit/naming, func NextRename(time.Time) time.Time
 pkg authkit/notify, const AudienceOperator Audience = "operator"
 pkg authkit/notify, const AudienceUser Audience = "user"

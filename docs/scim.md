@@ -56,7 +56,7 @@ Errors are SCIM's (`application/scim+json`): 401 and 403 with a `WWW-Authenticat
 
 ## In process
 
-`Client.UserInfo()` returns a `userinfo.Lookup` (`github.com/open-rails/authkit/userinfo`): its `Get(ctx, ids)` returns the live accounts among ids, and `Search(ctx, query, limit)` those whose verified email or username contains query. Each read is current; nothing is copied. An embedded OpenRails takes `Deps.UserInfo: auth.UserInfo()`.
+`Client.UserInfo()` returns a `userinfo.Lookup` (`github.com/open-rails/authkit/userinfo`): its `Get(ctx, ids)` returns the live accounts among ids, and `Search(ctx, query, limit)` those whose verified email contains query, or whose username's key contains the query's ([usernames](usernames.md)). Each read is current; nothing is copied. An embedded OpenRails takes `Deps.UserInfo: auth.UserInfo()`.
 
 ## Token claims
 

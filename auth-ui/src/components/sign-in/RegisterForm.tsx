@@ -299,7 +299,7 @@ function RegisterFields({
           e.preventDefault()
           const input = {
             identifier: normalized,
-            username: username.trim().toLowerCase(),
+            username: username.trim(),
             password,
             agreements: accepted,
           }
@@ -344,7 +344,7 @@ function RegisterFields({
           value={username}
           error={usernameError}
           trailing={<StatusIcon status={availability.username} />}
-          onChange={(e) => setUsername(e.target.value.toLowerCase())}
+          onChange={(e) => setUsername(e.target.value)}
         />
         <PasswordField
           id="authui-register-password"

@@ -10,6 +10,30 @@ import (
 	"time"
 )
 
+const importClaimNames = `-- name: ImportClaimNames :exec
+INSERT INTO name_claims (tenant_id, key, name, owner_id, canonical)
+SELECT $1::uuid, k.key, k.name, k.owner_id, true
+FROM unnest($2::text[], $3::text[], $4::uuid[]) AS k(key, name, owner_id)
+`
+
+type ImportClaimNamesParams struct {
+	TenantID string
+	Keys     []string
+	Names    []string
+	OwnerIds []string
+}
+
+// The inserted rows' names, free: the chunk holds their locks and matched them.
+func (q *Queries) ImportClaimNames(ctx context.Context, arg ImportClaimNamesParams) error {
+	_, err := q.db.Exec(ctx, importClaimNames,
+		arg.TenantID,
+		arg.Keys,
+		arg.Names,
+		arg.OwnerIds,
+	)
+	return err
+}
+
 const importHeldProviders = `-- name: ImportHeldProviders :many
 SELECT p.issuer, p.subject FROM user_providers p
 JOIN unnest($1::text[], $2::text[]) AS k(issuer, subject)
@@ -137,16 +161,16 @@ func (q *Queries) ImportHitsByID(ctx context.Context, arg ImportHitsByIDParams) 
 }
 
 const importHitsByName = `-- name: ImportHitsByName :many
-SELECT c.name AS key, c.owner_id::text AS user_id, COALESCE(u.deleted_at IS NOT NULL, false)::boolean AS deleted,
+SELECT c.key, c.owner_id::text AS user_id, COALESCE(u.deleted_at IS NOT NULL, false)::boolean AS deleted,
        (u.id IS NULL)::boolean AS missing
 FROM name_claims c LEFT JOIN users u ON u.id = c.owner_id AND u.tenant_id=c.tenant_id
-WHERE c.tenant_id=$1::uuid AND c.name = ANY($2::text[])
+WHERE c.tenant_id=$1::uuid AND c.key = ANY($2::text[])
   AND (c.canonical OR c.expires_at IS NULL OR c.expires_at > $3::timestamptz)
 `
 
 type ImportHitsByNameParams struct {
 	TenantID string
-	Names    []string
+	Keys     []string
 	Now      time.Time
 }
 
@@ -159,7 +183,7 @@ type ImportHitsByNameRow struct {
 
 // A canonical name or a live alias.
 func (q *Queries) ImportHitsByName(ctx context.Context, arg ImportHitsByNameParams) ([]ImportHitsByNameRow, error) {
-	rows, err := q.db.Query(ctx, importHitsByName, arg.TenantID, arg.Names, arg.Now)
+	rows, err := q.db.Query(ctx, importHitsByName, arg.TenantID, arg.Keys, arg.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -386,20 +410,20 @@ func (q *Queries) ImportMergeUser(ctx context.Context, arg ImportMergeUserParams
 const importReleaseAliases = `-- name: ImportReleaseAliases :exec
 
 DELETE FROM name_claims
-WHERE tenant_id=$1::uuid AND name = ANY($2::text[])
+WHERE tenant_id=$1::uuid AND key = ANY($2::text[])
   AND NOT canonical AND expires_at <= $3::timestamptz
 `
 
 type ImportReleaseAliasesParams struct {
 	TenantID string
-	Names    []string
+	Keys     []string
 	Now      time.Time
 }
 
 // ImportUsers: bulk account import, one chunk per transaction.
 // Expired aliases of the chunk's names neither match nor block.
 func (q *Queries) ImportReleaseAliases(ctx context.Context, arg ImportReleaseAliasesParams) error {
-	_, err := q.db.Exec(ctx, importReleaseAliases, arg.TenantID, arg.Names, arg.Now)
+	_, err := q.db.Exec(ctx, importReleaseAliases, arg.TenantID, arg.Keys, arg.Now)
 	return err
 }
 
