@@ -158,12 +158,16 @@ const (
 
 // Ban bans an account. Until nil bans indefinitely. KeepExisting leaves a ban
 // already in force unchanged, so a repeat call is a no-op. The ban begins
-// now, or with StartUnknown at a time nobody recorded (BanState.At nil): a
-// host recording a ban another system imposed, such as an importer's sync.
+// now. A host recording a ban another system imposed, such as an importer's
+// sync, states its start as that system recorded it: At, not in the future
+// nor before the account's creation, or StartUnknown when it recorded none
+// (BanState.At nil). Only the system identity states a start; anyone else's
+// is invalid_request.
 type Ban struct {
 	Reason       string
 	Until        *time.Time
 	KeepExisting bool
+	At           *time.Time
 	StartUnknown bool
 }
 

@@ -1115,6 +1115,7 @@ pkg authkit/iam, type AgreementRef struct, Version string `json:"version"`
 pkg authkit/iam, type AppRef struct
 pkg authkit/iam, type ApplicationTrustRoot string
 pkg authkit/iam, type Ban struct
+pkg authkit/iam, type Ban struct, At *time.Time
 pkg authkit/iam, type Ban struct, KeepExisting bool
 pkg authkit/iam, type Ban struct, Reason string
 pkg authkit/iam, type Ban struct, StartUnknown bool
