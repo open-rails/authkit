@@ -289,7 +289,9 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 				_, err := pool.Exec(t.Context(), strings.ReplaceAll(sql, "S.", pgx.Identifier{schema}.Sanitize()+"."), args...)
 				noError(t, err)
 			}
+			// The tenant as CreateTenant makes it: its row and canonical group.
 			q("INSERT INTO S.tenants (id, slug) VALUES ($1, $2)", tenant.String(), "legacy-"+tenant.String()[:8])
+			q("INSERT INTO S.permission_groups (id, persona, tenant_id) VALUES ($1, 'tenant', $1)", tenant.String())
 			for id, name := range users {
 				q("INSERT INTO S.users (id, tenant_id, username) VALUES ($1, $2, $3)", id, tenant.String(), name)
 			}
