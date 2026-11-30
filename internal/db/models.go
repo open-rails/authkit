@@ -189,8 +189,9 @@ type Tenant struct {
 }
 
 type User struct {
-	ID            string
-	Email         *string
+	ID    string
+	Email *string
+	// As spelled; compared by its canonical claim's key
 	Username      *string
 	EmailVerified bool
 	// E.164 format phone number (e.g. +14155551234)

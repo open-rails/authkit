@@ -16,6 +16,7 @@ import (
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/naming"
 	"github.com/open-rails/authkit/internal/ops"
 	"github.com/open-rails/authkit/internal/password"
 	"gopkg.in/yaml.v3"
@@ -236,7 +237,7 @@ func (s *Engine) findBootstrapAccount(ctx context.Context, q *db.Queries, user i
 		return m, nil
 	}
 	username := strings.TrimSpace(user.Username)
-	acct, err := q.BootstrapAccountByCanonicalNameForUpdate(ctx, db.BootstrapAccountByCanonicalNameForUpdateParams{TenantID: s.tenantKey(ctx), Username: username})
+	acct, err := q.BootstrapAccountByCanonicalNameForUpdate(ctx, db.BootstrapAccountByCanonicalNameForUpdateParams{TenantID: s.tenantKey(ctx), Key: naming.Key(username)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bootstrapMatch{}, nil
 	}

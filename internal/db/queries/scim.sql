@@ -4,7 +4,8 @@
 -- name: SCIMUsersMatching :many
 SELECT * FROM users
 WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND (id = ANY(sqlc.arg(ids)::uuid[])
-   OR username = ANY(sqlc.arg(usernames)::text[]::public.citext[])
+   OR id = ANY(ARRAY(SELECT owner_id FROM name_claims WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid
+                      AND canonical AND key = ANY(sqlc.arg(username_keys)::text[])))
    OR (email_verified AND email = ANY(sqlc.arg(emails)::text[]::public.citext[])))
 ORDER BY id;
 

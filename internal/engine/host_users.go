@@ -27,7 +27,7 @@ import (
 func publicUser(r *db.User, now time.Time) iam.User {
 	tenant, _ := iam.ParseTenantID(r.TenantID)
 	u := iam.User{
-		ID: r.ID, TenantID: tenant, Email: nullable(deref(r.Email)), Phone: nullable(deref(r.PhoneNumber)), Username: naming.Canonical(deref(r.Username)),
+		ID: r.ID, TenantID: tenant, Email: nullable(deref(r.Email)), Phone: nullable(deref(r.PhoneNumber)), Username: deref(r.Username),
 		EmailVerified: r.EmailVerified, PhoneVerified: r.PhoneVerified, PreferredLanguage: nullable(deref(r.PreferredLanguage)),
 		MFARequired: r.MfaRequired,
 		CreatedAt:   r.CreatedAt, UpdatedAt: r.UpdatedAt, LastLogin: r.LastLogin, DeletedAt: r.DeletedAt,
@@ -132,7 +132,7 @@ func (s *Engine) createUser(ctx context.Context, email, username string) (*db.Us
 	if s.pg == nil {
 		return nil, nil
 	}
-	username = naming.Canonical(username)
+	username = strings.TrimSpace(username)
 	if err := naming.ValidateImport(username); err != nil {
 		return nil, err
 	}
@@ -148,7 +148,7 @@ func (s *Engine) createUser(ctx context.Context, email, username string) (*db.Us
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	ins, err := s.qtx(tx).UserInsert(ctx, db.UserInsertParams{TenantID: s.tenantKey(ctx), ID: userID, Email: email, Username: &username, AtTime: s.namingNow()})
+	ins, err := s.qtx(tx).UserInsert(ctx, db.UserInsertParams{TenantID: s.tenantKey(ctx), ID: userID, Email: email, Username: &username, UsernameKey: naming.Key(username), AtTime: s.namingNow()})
 	if err != nil {
 		return nil, mapUserUniqueViolation(err)
 	}
@@ -176,7 +176,7 @@ func (s *Engine) normalizeImportUserInput(input newAccount) (email *string, phon
 		v := contact.NormalizePhone(trimmed)
 		phone = &v
 	}
-	username = naming.Canonical(input.Username)
+	username = strings.TrimSpace(input.Username)
 	if err := naming.ValidateImport(username); err != nil {
 		return nil, nil, "", nil, "", err
 	}
@@ -209,6 +209,7 @@ func (s *Engine) importUser(ctx context.Context, q *db.Queries, input newAccount
 		Email:          email,
 		PhoneNumber:    phone,
 		Username:       &username,
+		UsernameKey:    naming.Key(username),
 		AtTime:         s.namingNow(),
 		EmailVerified:  input.EmailVerified,
 		PhoneVerified:  input.PhoneVerified,
@@ -258,7 +259,7 @@ const (
 )
 
 func (s *Engine) renameUsernameTx(ctx context.Context, tx pgx.Tx, id, username string, authority renameAuthority) error {
-	username = naming.Canonical(username)
+	username = strings.TrimSpace(username)
 	q := s.qtx(tx)
 	current, err := q.UserNameForUpdate(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -268,12 +269,8 @@ func (s *Engine) renameUsernameTx(ctx context.Context, tx pgx.Tx, id, username s
 		return err
 	}
 	oldName := deref(current.Username)
-	if strings.EqualFold(oldName, username) {
-		if oldName == username {
-			return nil
-		}
-		// Same canonical identity: store lowercase without a new alias or cooldown.
-		return q.UserSetUsernameSpelling(ctx, db.UserSetUsernameSpellingParams{ID: id, Username: &username, AtTime: s.namingNow()})
+	if oldName == username {
+		return nil
 	}
 	if authority != importRename {
 		if err := s.ValidateUsername(username); err != nil {
@@ -281,6 +278,16 @@ func (s *Engine) renameUsernameTx(ctx context.Context, tx pgx.Tx, id, username s
 		}
 	}
 	now := s.namingNow()
+	if naming.Key(oldName) == naming.Key(username) {
+		// A respelling keeps the claim: no former name, no cooldown.
+		if err := s.admitName(ctx, iam.NameAdmissionRequest{UserID: id, SubjectID: id, CurrentName: oldName, RequestedName: username, Operation: iam.NameRename}); err != nil {
+			return err
+		}
+		if err := s.claimCanonicalName(ctx, tx, username, id, now); err != nil {
+			return err
+		}
+		return q.UserSetUsernameSpelling(ctx, db.UserSetUsernameSpellingParams{ID: id, Username: &username, AtTime: now})
+	}
 	if authority == normalRename {
 		if err := naming.CheckRename(current.LastRenamedAt, now); err != nil {
 			return err

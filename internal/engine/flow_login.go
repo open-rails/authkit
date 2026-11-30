@@ -19,6 +19,7 @@ import (
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/naming"
 	"github.com/open-rails/authkit/internal/password"
 )
 
@@ -103,7 +104,7 @@ func (s *Engine) loginUserByUsername(ctx context.Context, username string) (*db.
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return u, err
 	}
-	r, err := s.q.UserByUsername(ctx, db.UserByUsernameParams{TenantID: s.tenantKey(ctx), Username: username})
+	r, err := s.q.UserByUsername(ctx, db.UserByUsernameParams{TenantID: s.tenantKey(ctx), Key: naming.Key(username)})
 	if err != nil {
 		return nil, err
 	}

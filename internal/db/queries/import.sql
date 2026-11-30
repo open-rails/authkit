@@ -3,7 +3,7 @@
 -- name: ImportReleaseAliases :exec
 -- Expired aliases of the chunk's names neither match nor block.
 DELETE FROM name_claims
-WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND name = ANY(sqlc.arg(names)::text[])
+WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND key = ANY(sqlc.arg(keys)::text[])
   AND NOT canonical AND expires_at <= sqlc.arg(now)::timestamptz;
 
 -- The ImportHits* reads share one row shape: the matched key, the account,
@@ -23,10 +23,10 @@ FROM users WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND phone_number = ANY(sqlc
 
 -- name: ImportHitsByName :many
 -- A canonical name or a live alias.
-SELECT c.name AS key, c.owner_id::text AS user_id, COALESCE(u.deleted_at IS NOT NULL, false)::boolean AS deleted,
+SELECT c.key, c.owner_id::text AS user_id, COALESCE(u.deleted_at IS NOT NULL, false)::boolean AS deleted,
        (u.id IS NULL)::boolean AS missing
 FROM name_claims c LEFT JOIN users u ON u.id = c.owner_id AND u.tenant_id=c.tenant_id
-WHERE c.tenant_id=sqlc.arg(tenant_id)::uuid AND c.name = ANY(sqlc.arg(names)::text[])
+WHERE c.tenant_id=sqlc.arg(tenant_id)::uuid AND c.key = ANY(sqlc.arg(keys)::text[])
   AND (c.canonical OR c.expires_at IS NULL OR c.expires_at > sqlc.arg(now)::timestamptz);
 
 -- name: ImportMergeUser :one
@@ -62,6 +62,12 @@ SELECT r.id,sqlc.arg(tenant_id)::uuid,r.email, r.phone_number, r.username, r.ban
 FROM jsonb_populate_recordset(NULL::users, sqlc.arg(users)::jsonb) AS r
 ON CONFLICT DO NOTHING
 RETURNING id::text;
+
+-- name: ImportClaimNames :exec
+-- The inserted rows' names, free: the chunk holds their locks and matched them.
+INSERT INTO name_claims (tenant_id, key, name, owner_id, canonical)
+SELECT sqlc.arg(tenant_id)::uuid, k.key, k.name, k.owner_id, true
+FROM unnest(sqlc.arg(keys)::text[], sqlc.arg(names)::text[], sqlc.arg(owner_ids)::uuid[]) AS k(key, name, owner_id);
 
 -- name: ImportInsertPasswords :exec
 INSERT INTO user_passwords (user_id, password_hash, hash_algo)

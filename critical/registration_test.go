@@ -96,6 +96,7 @@ func TestCriticalRegistration(t *testing.T) {
 		}
 	})
 	t.Run("AK-J03-C02_canonical_name_race_has_one_registration", func(t *testing.T) {
+		names := []string{"racedperson", "RACEDPERSON"}
 		results := make([]response, 2)
 		errs := make([]error, 2)
 		start := make(chan struct{})
@@ -105,20 +106,16 @@ func TestCriticalRegistration(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				name := "racedperson"
-				if i == 1 {
-					name = "RACEDPERSON"
-				}
-				results[i], errs[i] = f.request(t.Context(), "POST", "/register", "", map[string]string{"identifier": fmt.Sprintf("raced-person%d@example.com", i), "username": name, "password": authtest.Password})
+				results[i], errs[i] = f.request(t.Context(), "POST", "/register", "", map[string]string{"identifier": fmt.Sprintf("raced-person%d@example.com", i), "username": names[i], "password": authtest.Password})
 			}()
 		}
 		close(start)
 		wg.Wait()
-		accepted := 0
+		accepted, winner := 0, ""
 		for i, r := range results {
 			noError(t, errs[i])
 			if r.status == http.StatusAccepted {
-				accepted++
+				accepted, winner = accepted+1, names[i]
 				message := codeProof{f.out.Last(t, iam.MessageVerification, fmt.Sprintf("raced-person%d@example.com", i)), challengeOf(t, r)}
 				f.confirmCode(t, "/verify/confirm", "", message).want(t, http.StatusOK, "")
 			} else {
@@ -128,10 +125,11 @@ func TestCriticalRegistration(t *testing.T) {
 		if accepted != 1 {
 			t.Fatalf("accepted %d competing canonical registrations", accepted)
 		}
+		// The winner keeps the spelling it registered.
 		user, err := f.auth.User(t.Context(), iam.UserByUsername("racedperson"))
 		noError(t, err)
-		if user.Username != "racedperson" {
-			t.Fatal("canonical winner has wrong identity")
+		if user.Username != winner {
+			t.Fatalf("canonical winner is %q, want %q", user.Username, winner)
 		}
 	})
 	t.Run("AK-J03-C03_closed_and_invite_only_admission", func(t *testing.T) {

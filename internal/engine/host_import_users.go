@@ -17,6 +17,7 @@ import (
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/naming"
 	"github.com/open-rails/authkit/internal/ops"
 )
 
@@ -273,7 +274,7 @@ func (s *Engine) prepareImportRow(idx int, in iam.ImportUser) (*importRow, error
 	if in.UpdatedAt != nil {
 		updatedAt = in.UpdatedAt.UTC()
 	}
-	p := &importRow{idx: idx, in: acct, email: email, phone: phone, username: username, name: strings.ToLower(username),
+	p := &importRow{idx: idx, in: acct, email: email, phone: phone, username: username, name: naming.Key(username),
 		metadata: metadata, createdAt: utcTime(in.CreatedAt), updatedAt: updatedAt, lastLogin: utcTime(in.LastLogin)}
 	language, err := authflow.NormalizePreferredLanguage(in.PreferredLanguage)
 	if err != nil {
@@ -346,7 +347,7 @@ func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool
 	if err = s.lockNameClaims(ctx, tx, names...); err != nil {
 		return err
 	}
-	if err = q.ImportReleaseAliases(ctx, db.ImportReleaseAliasesParams{TenantID: s.tenantKey(ctx), Names: names, Now: s.namingNow()}); err != nil {
+	if err = q.ImportReleaseAliases(ctx, db.ImportReleaseAliasesParams{TenantID: s.tenantKey(ctx), Keys: names, Now: s.namingNow()}); err != nil {
 		return err
 	}
 	fresh, err := s.resolveImportRows(ctx, st, chunk, merge, client)
@@ -521,7 +522,7 @@ func (s *Engine) importHits(ctx context.Context, q *db.Queries, rows []*importRo
 			add(iam.ImportMatchPhone, db.ImportHitsByIDRow(r))
 		}
 	}
-	hits, err := q.ImportHitsByName(ctx, db.ImportHitsByNameParams{TenantID: s.tenantKey(ctx), Names: names, Now: s.namingNow()})
+	hits, err := q.ImportHitsByName(ctx, db.ImportHitsByNameParams{TenantID: s.tenantKey(ctx), Keys: names, Now: s.namingNow()})
 	if err != nil {
 		return nil, err
 	}
@@ -675,8 +676,9 @@ func (s *Engine) importBannedBy(ctx context.Context, rows []*importRow) error {
 	return s.q.ImportSetBannedBy(ctx, arg)
 }
 
-// insertImportRows inserts rows in one statement and returns the ids that
-// landed; a row losing a uniqueness race to another writer does not.
+// insertImportRows inserts rows in one statement, claims the names of those
+// that landed and returns their ids; a row losing a uniqueness race to
+// another writer does not land.
 func (s *Engine) insertImportRows(ctx context.Context, q *db.Queries, rows []*importRow) (map[string]bool, error) {
 	inserted := map[string]bool{}
 	if len(rows) == 0 {
@@ -699,10 +701,19 @@ func (s *Engine) insertImportRows(ctx context.Context, q *db.Queries, rows []*im
 	if err != nil {
 		return nil, err
 	}
+	claims := db.ImportClaimNamesParams{TenantID: s.tenantKey(ctx)}
 	for _, id := range ids {
 		inserted[id] = true
 	}
-	return inserted, nil
+	for _, r := range rows {
+		if inserted[r.id] {
+			claims.Keys, claims.Names, claims.OwnerIds = append(claims.Keys, r.name), append(claims.Names, r.username), append(claims.OwnerIds, r.id)
+		}
+	}
+	if len(claims.Keys) == 0 {
+		return inserted, nil
+	}
+	return inserted, q.ImportClaimNames(ctx, claims)
 }
 
 // insertImportPasswords stores the validated hashes of freshly inserted rows.

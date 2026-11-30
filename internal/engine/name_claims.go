@@ -22,14 +22,17 @@ func (s *Engine) namingNow() time.Time {
 	return time.Now().UTC()
 }
 
-// Name claims hold usernames and their former-name aliases.
+// Name claims hold usernames and their former-name aliases, keyed by
+// naming.Key and spelled as written.
 
-func (s *Engine) lockNameClaims(ctx context.Context, q db.DBTX, names ...string) error {
-	return db.New(q).NameClaimsLock(ctx, db.NameClaimsLockParams{TenantID: s.tenantKey(ctx), Names: names})
+func (s *Engine) lockNameClaims(ctx context.Context, q db.DBTX, keys ...string) error {
+	return db.New(q).NameClaimsLock(ctx, db.NameClaimsLockParams{TenantID: s.tenantKey(ctx), Keys: keys})
 }
 
+// claimCanonicalName makes name id's username claim: a new one, or id's own
+// respelled or taken back.
 func (s *Engine) claimCanonicalName(ctx context.Context, q db.DBTX, name, id string, now time.Time) error {
-	err := db.New(q).NameClaimCanonical(ctx, db.NameClaimCanonicalParams{TenantID: s.tenantKey(ctx), Name: name, OwnerID: id, AtTime: now})
+	err := db.New(q).NameClaimCanonical(ctx, db.NameClaimCanonicalParams{TenantID: s.tenantKey(ctx), Key: naming.Key(name), Name: name, OwnerID: id, AtTime: now})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "name_claims_pkey" {
 		return mapUserUniqueViolation(err)
@@ -41,7 +44,7 @@ func (s *Engine) claimCanonicalName(ctx context.Context, q db.DBTX, name, id str
 // are sorted by stripe before either claim changes, so opposite renames do not
 // deadlock.
 func (s *Engine) renameNameClaim(ctx context.Context, q db.DBTX, id, oldName, newName string, now time.Time) error {
-	if err := s.lockNameClaims(ctx, q, oldName, newName); err != nil {
+	if err := s.lockNameClaims(ctx, q, naming.Key(oldName), naming.Key(newName)); err != nil {
 		return err
 	}
 	if err := s.retireNameClaim(ctx, q, id, oldName, naming.FormerNames, now); err != nil {
@@ -53,7 +56,7 @@ func (s *Engine) renameNameClaim(ctx context.Context, q db.DBTX, id, oldName, ne
 // releaseDeletedName reserves forever the canonical name of an
 // account being purged, whose row its caller holds locked.
 func (s *Engine) releaseDeletedName(ctx context.Context, q db.DBTX, id, name string) error {
-	if err := s.lockNameClaims(ctx, q, name); err != nil {
+	if err := s.lockNameClaims(ctx, q, naming.Key(name)); err != nil {
 		return err
 	}
 	return s.retireNameClaim(ctx, q, id, name, naming.DeletedNames, s.namingNow())
@@ -65,7 +68,7 @@ func (s *Engine) retireNameClaim(ctx context.Context, q db.DBTX, id, name string
 	if name == "" {
 		return nil
 	}
-	return db.New(q).NameClaimRetire(ctx, db.NameClaimRetireParams{TenantID: s.tenantKey(ctx), Name: name, OwnerID: id, ExpiresAt: naming.ExpiresAt(retention, now)})
+	return db.New(q).NameClaimRetire(ctx, db.NameClaimRetireParams{TenantID: s.tenantKey(ctx), Key: naming.Key(name), OwnerID: id, ExpiresAt: naming.ExpiresAt(retention, now)})
 }
 
 // resolveUsername resolves current names and unexpired aliases directly to UUID.
@@ -73,8 +76,8 @@ func (s *Engine) resolveUsername(ctx context.Context, name string) (iam.NameReso
 	if err := s.requirePG(); err != nil {
 		return iam.NameResolution{}, err
 	}
-	row, err := s.q.ResolveUsername(ctx, db.ResolveUsernameParams{TenantID: s.tenantKey(ctx), Name: strings.TrimSpace(name), AtTime: s.namingNow()})
-	return iam.NameResolution{ID: row.ID, CanonicalName: naming.Canonical(row.CanonicalName), IsAlias: row.IsAlias, AliasExpiresAt: row.ExpiresAt}, err
+	row, err := s.q.ResolveUsername(ctx, db.ResolveUsernameParams{TenantID: s.tenantKey(ctx), Key: naming.Key(name), AtTime: s.namingNow()})
+	return iam.NameResolution{ID: row.ID, CanonicalName: row.CanonicalName, IsAlias: row.IsAlias, AliasExpiresAt: row.ExpiresAt}, err
 }
 
 // ResolveUsername resolves a current username or live alias of a live account.
@@ -95,14 +98,14 @@ func (s *Engine) CheckUsername(ctx context.Context, name string) error {
 }
 
 func (s *Engine) checkUsername(ctx context.Context, q *db.Queries, name string) error {
-	name = naming.Canonical(name)
+	name = strings.TrimSpace(name)
 	if err := naming.Validate(name); err != nil {
 		return err
 	}
 	if err := s.requirePG(); err != nil {
 		return err
 	}
-	taken, err := q.NameClaimTaken(ctx, db.NameClaimTakenParams{TenantID: s.tenantKey(ctx), Name: name, AtTime: s.namingNow()})
+	taken, err := q.NameClaimTaken(ctx, db.NameClaimTakenParams{TenantID: s.tenantKey(ctx), Key: naming.Key(name), AtTime: s.namingNow()})
 	if err != nil {
 		return err
 	}
@@ -110,12 +113,6 @@ func (s *Engine) checkUsername(ctx context.Context, q *db.Queries, name string) 
 		return iam.ErrUsernameInUse
 	}
 	return s.admitName(ctx, iam.NameAdmissionRequest{RequestedName: name, Operation: iam.NameCreate})
-}
-
-// usernameTaken reports whether any claim holds name: a canonical name, an
-// unexpired alias, or an unexpired purged account's reservation.
-func (s *Engine) usernameTaken(ctx context.Context, name string) (bool, error) {
-	return s.q.NameClaimTaken(ctx, db.NameClaimTakenParams{TenantID: s.tenantKey(ctx), Name: strings.TrimSpace(name), AtTime: s.namingNow()})
 }
 
 func (s *Engine) admitName(ctx context.Context, request iam.NameAdmissionRequest) error {
@@ -142,7 +139,7 @@ func (s *Engine) UserNamingState(ctx context.Context, id string) (naming.State, 
 		return state, err
 	}
 	for _, a := range aliases {
-		state.Aliases = append(state.Aliases, naming.Alias{Name: naming.Canonical(a.Name), ExpiresAt: a.ExpiresAt})
+		state.Aliases = append(state.Aliases, naming.Alias{Name: a.Name, ExpiresAt: a.ExpiresAt})
 	}
 	return state, nil
 }

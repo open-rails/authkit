@@ -384,16 +384,18 @@ func (q *Queries) UserByPhone(ctx context.Context, arg UserByPhoneParams) (User,
 }
 
 const userByUsername = `-- name: UserByUsername :one
-SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND username = $2::text::public.citext
+SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND id = (
+  SELECT owner_id FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid AND key = $2::text AND canonical)
 `
 
 type UserByUsernameParams struct {
 	TenantID string
-	Username string
+	Key      string
 }
 
+// The account whose name has key, deleted or not.
 func (q *Queries) UserByUsername(ctx context.Context, arg UserByUsernameParams) (User, error) {
-	row := q.db.QueryRow(ctx, userByUsername, arg.TenantID, arg.Username)
+	row := q.db.QueryRow(ctx, userByUsername, arg.TenantID, arg.Key)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -492,14 +494,14 @@ func (q *Queries) UserDeleteHard(ctx context.Context, id string) error {
 const userEmailOrUsernameTaken = `-- name: UserEmailOrUsernameTaken :one
 SELECT
   EXISTS(SELECT 1 FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND email = lower($2::text)::public.citext)::boolean AS email_taken,
-  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid AND name=lower($3::text) AND (canonical OR expires_at IS NULL OR expires_at>$4::timestamptz))::boolean AS username_taken
+  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid AND key=$3::text AND (canonical OR expires_at IS NULL OR expires_at>$4::timestamptz))::boolean AS username_taken
 `
 
 type UserEmailOrUsernameTakenParams struct {
-	TenantID string
-	Email    string
-	Username string
-	AtTime   time.Time
+	TenantID    string
+	Email       string
+	UsernameKey string
+	AtTime      time.Time
 }
 
 type UserEmailOrUsernameTakenRow struct {
@@ -511,7 +513,7 @@ func (q *Queries) UserEmailOrUsernameTaken(ctx context.Context, arg UserEmailOrU
 	row := q.db.QueryRow(ctx, userEmailOrUsernameTaken,
 		arg.TenantID,
 		arg.Email,
-		arg.Username,
+		arg.UsernameKey,
 		arg.AtTime,
 	)
 	var i UserEmailOrUsernameTakenRow
@@ -521,7 +523,7 @@ func (q *Queries) UserEmailOrUsernameTaken(ctx context.Context, arg UserEmailOrU
 
 const userImportInsert = `-- name: UserImportInsert :exec
 WITH claim AS MATERIALIZED (
- SELECT claim_canonical_name(NULLIF($2::text,'')::uuid,$5::text,$1::uuid,$14::timestamptz)
+ SELECT claim_canonical_name(NULLIF($2::text,'')::uuid,$14::text,$5::text,$1::uuid,$15::timestamptz)
 )
 INSERT INTO users (
   id,tenant_id,email,phone_number,username,email_verified,phone_verified,
@@ -547,6 +549,7 @@ type UserImportInsertParams struct {
 	BanReason      *string
 	BannedBy       *string
 	PublicMetadata []byte
+	UsernameKey    string
 	AtTime         time.Time
 }
 
@@ -565,6 +568,7 @@ func (q *Queries) UserImportInsert(ctx context.Context, arg UserImportInsertPara
 		arg.BanReason,
 		arg.BannedBy,
 		arg.PublicMetadata,
+		arg.UsernameKey,
 		arg.AtTime,
 	)
 	return err
@@ -572,7 +576,7 @@ func (q *Queries) UserImportInsert(ctx context.Context, arg UserImportInsertPara
 
 const userInsert = `-- name: UserInsert :one
 WITH claim AS MATERIALIZED (
- SELECT claim_canonical_name(NULLIF($2::text,'')::uuid,$4::text,$1::uuid,$5::timestamptz)
+ SELECT claim_canonical_name(NULLIF($2::text,'')::uuid,$5::text,$4::text,$1::uuid,$6::timestamptz)
 )
 INSERT INTO users (id,tenant_id,email,username)
 SELECT $1::uuid,NULLIF($2::text,'')::uuid,NULLIF(lower($3::text), ''),$4 FROM claim
@@ -580,11 +584,12 @@ RETURNING id, email, username, email_verified, phone_number, phone_verified, ban
 `
 
 type UserInsertParams struct {
-	ID       string
-	TenantID string
-	Email    string
-	Username *string
-	AtTime   time.Time
+	ID          string
+	TenantID    string
+	Email       string
+	Username    *string
+	UsernameKey string
+	AtTime      time.Time
 }
 
 func (q *Queries) UserInsert(ctx context.Context, arg UserInsertParams) (User, error) {
@@ -593,6 +598,7 @@ func (q *Queries) UserInsert(ctx context.Context, arg UserInsertParams) (User, e
 		arg.TenantID,
 		arg.Email,
 		arg.Username,
+		arg.UsernameKey,
 		arg.AtTime,
 	)
 	var i User
@@ -728,14 +734,14 @@ func (q *Queries) UserPasswordUpsert(ctx context.Context, arg UserPasswordUpsert
 const userPhoneOrUsernameTaken = `-- name: UserPhoneOrUsernameTaken :one
 SELECT
   EXISTS(SELECT 1 FROM users WHERE tenant_id=NULLIF($1::text,'')::uuid AND phone_number = $2::text)::boolean AS phone_taken,
-  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid AND name=lower($3::text) AND (canonical OR expires_at IS NULL OR expires_at>$4::timestamptz))::boolean AS username_taken
+  EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid AND key=$3::text AND (canonical OR expires_at IS NULL OR expires_at>$4::timestamptz))::boolean AS username_taken
 `
 
 type UserPhoneOrUsernameTakenParams struct {
-	TenantID string
-	Phone    string
-	Username string
-	AtTime   time.Time
+	TenantID    string
+	Phone       string
+	UsernameKey string
+	AtTime      time.Time
 }
 
 type UserPhoneOrUsernameTakenRow struct {
@@ -747,7 +753,7 @@ func (q *Queries) UserPhoneOrUsernameTaken(ctx context.Context, arg UserPhoneOrU
 	row := q.db.QueryRow(ctx, userPhoneOrUsernameTaken,
 		arg.TenantID,
 		arg.Phone,
-		arg.Username,
+		arg.UsernameKey,
 		arg.AtTime,
 	)
 	var i UserPhoneOrUsernameTakenRow
@@ -965,7 +971,7 @@ type UserSetUsernameSpellingParams struct {
 	ID       string
 }
 
-// Same name, new display spelling: no name claim, alias or cooldown.
+// The same key respelled, its claim first: no alias or cooldown.
 func (q *Queries) UserSetUsernameSpelling(ctx context.Context, arg UserSetUsernameSpellingParams) error {
 	_, err := q.db.Exec(ctx, userSetUsernameSpelling, arg.Username, arg.AtTime, arg.ID)
 	return err

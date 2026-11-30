@@ -40,9 +40,9 @@ var (
 // `pattern`. Length is governed separately.
 const UsernamePattern = "^[A-Za-z][A-Za-z0-9_]*$"
 
-// Canonical is the one stored and displayed form of a local username.
-// Legacy mixed-case records still resolve through the case-insensitive claims.
-func Canonical(username string) string { return strings.ToLower(strings.TrimSpace(username)) }
+// Key is what a username is compared by (naming.Key); it is stored and
+// shown as spelled, trimmed.
+func Key(username string) string { return naming.Key(username) }
 
 // Validate checks a trimmed username against the length rule and
 // UsernamePattern. Length failures carry min_length/max_length metadata.
@@ -79,42 +79,10 @@ func validate(minLen, maxLen int, username string, hyphens bool) error {
 	return nil
 }
 
-// Derive turns arbitrary text into a username that satisfies Validate.
-func Derive(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
-			b.WriteRune(r)
-		}
-	}
-	out := b.String()
-	if out == "" {
-		out = "user"
-	}
-	if !asciiLetter(out[0]) {
-		out = "u" + out
-	}
-	for len(out) < MinLength {
-		out += "_user"
-	}
-	return out[:min(len(out), MaxLength)]
-}
-
-// WithSuffix appends suffix to a derived username, trimming base (and, under a
-// very small maximum, suffix) so the result still satisfies Validate.
-func WithSuffix(base, suffix string) string {
-	keep := max(1, MaxLength-len(suffix))
-	if len(base) > keep {
-		base = base[:keep]
-	}
-	out := base + suffix
-	return out[:min(len(out), MaxLength)]
-}
-
 func asciiLetter(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
 
 // CheckRename runs under the account lock. Callers authorize and detect a
-// same-canonical-name no-op first. Trusted import updates skip it, never
+// respelling (the same Key) first. Trusted import updates skip it, never
 // namespace ownership checks.
 func CheckRename(lastRenamedAt *time.Time, now time.Time) error {
 	if lastRenamedAt == nil {

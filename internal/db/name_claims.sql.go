@@ -49,11 +49,12 @@ func (q *Queries) NameClaimAliasesByUser(ctx context.Context, arg NameClaimAlias
 }
 
 const nameClaimCanonical = `-- name: NameClaimCanonical :exec
-SELECT claim_canonical_name(NULLIF($1::text,'')::uuid,$2::text, $3::uuid, $4::timestamptz)
+SELECT claim_canonical_name(NULLIF($1::text,'')::uuid,$2::text,$3::text,$4::uuid,$5::timestamptz)
 `
 
 type NameClaimCanonicalParams struct {
 	TenantID string
+	Key      string
 	Name     string
 	OwnerID  string
 	AtTime   time.Time
@@ -62,6 +63,7 @@ type NameClaimCanonicalParams struct {
 func (q *Queries) NameClaimCanonical(ctx context.Context, arg NameClaimCanonicalParams) error {
 	_, err := q.db.Exec(ctx, nameClaimCanonical,
 		arg.TenantID,
+		arg.Key,
 		arg.Name,
 		arg.OwnerID,
 		arg.AtTime,
@@ -69,31 +71,15 @@ func (q *Queries) NameClaimCanonical(ctx context.Context, arg NameClaimCanonical
 	return err
 }
 
-const nameClaimDeleteOwned = `-- name: NameClaimDeleteOwned :exec
-DELETE FROM name_claims
-WHERE tenant_id=NULLIF($1::text,'')::uuid AND name = lower($2::text) AND owner_id = $3 AND canonical
-`
-
-type NameClaimDeleteOwnedParams struct {
-	TenantID string
-	Name     string
-	OwnerID  string
-}
-
-func (q *Queries) NameClaimDeleteOwned(ctx context.Context, arg NameClaimDeleteOwnedParams) error {
-	_, err := q.db.Exec(ctx, nameClaimDeleteOwned, arg.TenantID, arg.Name, arg.OwnerID)
-	return err
-}
-
 const nameClaimRetire = `-- name: NameClaimRetire :exec
 UPDATE name_claims SET canonical = false, expires_at = $1
-WHERE tenant_id=NULLIF($2::text,'')::uuid AND name = lower($3::text) AND owner_id = $4 AND canonical
+WHERE tenant_id=NULLIF($2::text,'')::uuid AND key = $3::text AND owner_id = $4 AND canonical
 `
 
 type NameClaimRetireParams struct {
 	ExpiresAt *time.Time
 	TenantID  string
-	Name      string
+	Key       string
 	OwnerID   string
 }
 
@@ -102,25 +88,25 @@ func (q *Queries) NameClaimRetire(ctx context.Context, arg NameClaimRetireParams
 	_, err := q.db.Exec(ctx, nameClaimRetire,
 		arg.ExpiresAt,
 		arg.TenantID,
-		arg.Name,
+		arg.Key,
 		arg.OwnerID,
 	)
 	return err
 }
 
 const nameClaimTaken = `-- name: NameClaimTaken :one
-SELECT EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid AND name = lower($2::text)
+SELECT EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF($1::text,'')::uuid AND key = $2::text
   AND (canonical OR expires_at IS NULL OR expires_at > $3::timestamptz))
 `
 
 type NameClaimTakenParams struct {
 	TenantID string
-	Name     string
+	Key      string
 	AtTime   time.Time
 }
 
 func (q *Queries) NameClaimTaken(ctx context.Context, arg NameClaimTakenParams) (bool, error) {
-	row := q.db.QueryRow(ctx, nameClaimTaken, arg.TenantID, arg.Name, arg.AtTime)
+	row := q.db.QueryRow(ctx, nameClaimTaken, arg.TenantID, arg.Key, arg.AtTime)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -128,12 +114,12 @@ func (q *Queries) NameClaimTaken(ctx context.Context, arg NameClaimTakenParams) 
 
 const nameClaimsDeleteExpired = `-- name: NameClaimsDeleteExpired :execrows
 WITH expired AS (
- SELECT tenant_id,name FROM name_claims
+ SELECT tenant_id,key FROM name_claims
  WHERE NOT canonical AND expires_at <= $1::timestamptz
  ORDER BY expires_at LIMIT 5000 FOR UPDATE SKIP LOCKED
 )
 DELETE FROM name_claims c USING expired e
-WHERE c.tenant_id=e.tenant_id AND c.name=e.name
+WHERE c.tenant_id=e.tenant_id AND c.key=e.key
  AND NOT c.canonical AND c.expires_at <= $1::timestamptz
 `
 
@@ -151,26 +137,26 @@ SELECT lock_name_claims(NULLIF($1::text,'')::uuid,$2::text[])
 
 type NameClaimsLockParams struct {
 	TenantID string
-	Names    []string
+	Keys     []string
 }
 
-// Takes the names' stripe locks in stripe order, so opposite renames cannot deadlock.
+// Takes the keys' stripe locks in stripe order, so opposite renames cannot deadlock.
 func (q *Queries) NameClaimsLock(ctx context.Context, arg NameClaimsLockParams) error {
-	_, err := q.db.Exec(ctx, nameClaimsLock, arg.TenantID, arg.Names)
+	_, err := q.db.Exec(ctx, nameClaimsLock, arg.TenantID, arg.Keys)
 	return err
 }
 
 const resolveUsername = `-- name: ResolveUsername :one
 SELECT u.id::text AS id, u.username::text AS canonical_name, COALESCE(NOT c.canonical,false)::boolean AS is_alias, c.expires_at
 FROM name_claims c JOIN users u ON u.id=c.owner_id
-WHERE c.tenant_id=NULLIF($1::text,'')::uuid AND c.name=lower($2::text)
+WHERE c.tenant_id=NULLIF($1::text,'')::uuid AND c.key=$2::text
  AND (c.canonical OR c.expires_at IS NULL OR c.expires_at>$3::timestamptz)
  AND u.deleted_at IS NULL
 `
 
 type ResolveUsernameParams struct {
 	TenantID string
-	Name     string
+	Key      string
 	AtTime   time.Time
 }
 
@@ -182,7 +168,7 @@ type ResolveUsernameRow struct {
 }
 
 func (q *Queries) ResolveUsername(ctx context.Context, arg ResolveUsernameParams) (ResolveUsernameRow, error) {
-	row := q.db.QueryRow(ctx, resolveUsername, arg.TenantID, arg.Name, arg.AtTime)
+	row := q.db.QueryRow(ctx, resolveUsername, arg.TenantID, arg.Key, arg.AtTime)
 	var i ResolveUsernameRow
 	err := row.Scan(
 		&i.ID,
