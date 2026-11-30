@@ -8,10 +8,11 @@ import {
   errorMetadata,
   readAuthKitError,
 } from "./errors.ts"
-import { deleteDPoPKey, loadDPoPKey, type DPoPKey } from "./dpop.ts"
+import { deleteDPoPKey, hasDPoPKey, loadDPoPKey, type DPoPKey } from "./dpop.ts"
 import { decodeAccessClaims } from "./jwt.ts"
 import type { AccessClaims } from "./jwt.ts"
 import { randomNonce, waitForPopup } from "./popup.ts"
+import { createRefresher, localExpiry } from "./refresher.ts"
 import {
   createResourceTokens,
   type ResourceRequest,
@@ -144,7 +145,7 @@ export type AuthSession =
       accessToken: string
       userId: string
       claims: AccessClaims
-      // Epoch ms, from the JWT exp or expires_in.
+      // Local-clock epoch ms: receipt plus the token's lifetime (expires_in).
       expiresAt: number | null
     }
 
@@ -209,7 +210,6 @@ const TERMINAL_REFRESH = new Set<AuthErrorCode>([
   "account_disabled",
   "user_banned",
 ])
-const MAX_TIMER = 2_147_483_647
 
 export type NotificationListOptions = {
   signal?: AbortSignal
@@ -335,9 +335,6 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   let refreshing: { generation: number; promise: Promise<boolean> } | null =
     null
   let notBefore = { generation: -1, at: 0 }
-  let timer: ReturnType<typeof setTimeout> | null = null
-  let retries = 0
-  let started = false
 
   const emit = (next: AuthSession, registration?: RegistrationEvent) => {
     session = next
@@ -394,13 +391,8 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     }
     if (mode === "login") generation++
     if (tokens.refresh_token) storage?.set(tokens.refresh_token)
-    const expiresAt =
-      typeof claims.exp === "number"
-        ? claims.exp * 1000
-        : typeof tokens.expires_in === "number"
-          ? Date.now() + tokens.expires_in * 1000
-          : null
-    retries = 0
+    const receivedAt = Date.now()
+    const expiresAt = localExpiry(tokens.expires_in, claims, receivedAt)
     const prior = readHint()
     writeHint({
       userId,
@@ -419,7 +411,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       },
       mode === "login" && created === true && userId ? { userId } : undefined
     )
-    schedule()
+    refresher.plan(receivedAt, expiresAt)
   }
 
   // Records the signed-in user's display name in the hint (access tokens need
@@ -440,7 +432,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   ) => {
     storage?.set(null)
     if (!keepHint) writeHint(null)
-    clearTimer()
+    refresher.cancel()
     resources?.clear()
     emit({ status: "anonymous", reason, continuation })
   }
@@ -490,6 +482,17 @@ export function createAuthClient(options: AuthClientOptions = {}) {
 
   const refreshOnce = async (gen: number): Promise<boolean> => {
     const current = session.status === "authenticated" ? session : null
+    // Every session is bound to this browser's key: with neither the key nor
+    // a hint, a restore has nothing to ask for.
+    if (
+      !current &&
+      bindSessions &&
+      !readHint() &&
+      !(await hasDPoPKey(sessionKeyName))
+    ) {
+      if (gen === generation) endRefresh(null, null)
+      return false
+    }
     const body: Rec = { grant_type: "refresh_token" }
     const stored = storage?.get()
     if (stored) body.refresh_token = stored
@@ -561,55 +564,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     return promise
   }
 
-  // --- scheduler + visibility -----------------------------------------------
-
-  function clearTimer() {
-    if (timer) clearTimeout(timer)
-    timer = null
-  }
-
-  const waitFor = (ms: number) => {
-    clearTimer()
-    timer = setTimeout(() => void tick(), Math.min(Math.max(0, ms), MAX_TIMER))
-  }
-
-  function schedule() {
-    clearTimer()
-    if (
-      !started ||
-      session.status !== "authenticated" ||
-      session.expiresAt === null
-    )
-      return
-    waitFor(session.expiresAt - leadMs - Date.now())
-  }
-
-  async function tick() {
-    clearTimer()
-    const gen = generation
-    if (await refresh()) return
-    if (!started || gen !== generation || session.status === "anonymous") return
-    const retryAfter =
-      notBefore.generation === gen ? notBefore.at - Date.now() : 0
-    waitFor(Math.max(retryAfter, Math.min(5000 * 2 ** retries++, 300_000)))
-  }
-
-  const onWake = () => {
-    if (
-      typeof document !== "undefined" &&
-      document.visibilityState === "hidden"
-    )
-      return
-    if (session.status === "loading") {
-      void tick()
-      return
-    }
-    if (session.status !== "authenticated") return
-    // Background tabs throttle timers; catch up if we are inside the lead window.
-    if (session.expiresAt !== null && session.expiresAt - Date.now() < leadMs)
-      void tick()
-    else schedule()
-  }
+  // --- scheduler ----------------------------------------------------------------
 
   // Another tab signed in, out, or as someone else: follow it. The refresh
   // cookie is shared, so adopting is a refresh; signing out needs no request
@@ -628,41 +583,35 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     clear("signed_out", null, true)
     if (hint) {
       emit({ status: "loading", hint })
-      void tick()
+      refresher.now()
     }
   }
 
-  const stop = () => {
-    started = false
-    clearTimer()
-    if (typeof document !== "undefined")
-      document.removeEventListener("visibilitychange", onWake)
-    if (typeof window !== "undefined") {
-      window.removeEventListener("online", onWake)
-      window.removeEventListener("storage", onStorage)
-    }
-  }
-
-  // Restores the session from the refresh credential, then keeps it fresh.
-  const start = (): (() => void) => {
-    if (!started) {
-      started = true
-      if (typeof document !== "undefined")
-        document.addEventListener("visibilitychange", onWake)
-      if (typeof window !== "undefined") {
-        window.addEventListener("online", onWake)
+  const refresher = createRefresher({
+    leadMs,
+    refresh: () => refresh(),
+    pending: () => session.status !== "anonymous",
+    notBefore: () => (notBefore.generation === generation ? notBefore.at : 0),
+    onStart: () => {
+      if (typeof window !== "undefined")
         window.addEventListener("storage", onStorage)
-      }
-      if (session.status === "loading") void tick()
-      else schedule()
-    }
-    return stop
-  }
+      if (session.status === "loading") refresher.now()
+    },
+    onStop: () => {
+      if (typeof window !== "undefined")
+        window.removeEventListener("storage", onStorage)
+    },
+  })
+
+  // Restores the session from the refresh credential, then keeps it fresh
+  // until the returned stop. Counted: every provider may start and stop it.
+  const start = (): (() => void) => refresher.start()
 
   // Resolves once a started client's restore has settled, so a request made
   // while the page loads carries the restored session instead of none.
   const ready = (): Promise<void> => {
-    if (!started || session.status !== "loading") return Promise.resolve()
+    if (!refresher.running() || session.status !== "loading")
+      return Promise.resolve()
     return new Promise((resolve) => {
       const settled = () => {
         if (session.status === "loading") return
@@ -2020,7 +1969,6 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     getSnapshot: (): AuthSession => session,
     getAccessToken: accessToken,
     start,
-    stop,
     refresh,
     signOut,
     request,

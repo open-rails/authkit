@@ -11,7 +11,6 @@ import { useSession } from "../react/context.ts"
 import {
   useNotificationUnread,
   useNotificationInbox,
-  type NotificationInboxOptions,
 } from "../react/notifications.ts"
 import { AuthUiRoot } from "../scope.tsx"
 import { useScopeProps } from "../scope-context.ts"
@@ -27,7 +26,6 @@ export interface NotificationInboxProps {
   renderActions?: (item: Item) => ReactNode
   pageSize?: number
   initialFilter?: "all" | "unread" | "archived"
-  refreshInterval?: NotificationInboxOptions["refreshInterval"]
   onSignIn?: () => void
   onError?: (error: AuthKitError) => void
   className?: string
@@ -39,7 +37,6 @@ export function NotificationInbox({
   renderActions,
   pageSize,
   initialFilter = "all",
-  refreshInterval,
   onSignIn,
   onError,
   className,
@@ -51,7 +48,6 @@ export function NotificationInbox({
     pageSize,
     unread: filter === "unread",
     dismissed: filter === "archived",
-    refreshInterval,
   })
   const signIn = onSignIn
   const filterButton = useRef<HTMLButtonElement>(null)
@@ -275,22 +271,20 @@ function NotificationRow({
   )
 }
 
-export interface NotificationBellProps extends NotificationInboxProps {
-  /** Unread indicator refresh. Default 30 seconds while the page is visible. */
-  unreadRefreshInterval?: NotificationInboxOptions["refreshInterval"]
-}
+export type NotificationBellProps = NotificationInboxProps
 
-/** A keyboard-accessible inbox popover. Its dot means unread items exist, not a guessed count. */
+/**
+ * A keyboard-accessible inbox popover. Its dot means unread items exist, not
+ * a guessed count; it reads again on open, when the page is shown or
+ * focused, and after a change.
+ */
 export function NotificationBell({
   className,
-  unreadRefreshInterval,
   onError,
   ...inbox
 }: NotificationBellProps) {
   const { t } = useMessages()
-  const unread = useNotificationUnread({
-    refreshInterval: unreadRefreshInterval,
-  })
+  const unread = useNotificationUnread()
   const scope = useScopeProps()
   const session = useSession()
   const identity =
@@ -303,7 +297,7 @@ export function NotificationBell({
     <Popover.Root
       key={identity}
       onOpenChange={(open) => {
-        if (open) unread.reload()
+        if (open) void unread.reload()
       }}
     >
       <AuthUiRoot

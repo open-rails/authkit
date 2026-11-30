@@ -2,7 +2,7 @@
 // IndexedDB (memory when unavailable), proofs, and fetch with the server
 // nonce handshake.
 
-import { idbAdd, idbDelete, idbGet } from "./idb.ts"
+import { idbAdd, idbDelete, idbExists, idbGet } from "./idb.ts"
 
 const STORE = "dpop-keys"
 
@@ -38,6 +38,16 @@ export function loadDPoPKey(name: string): Promise<DPoPKey> {
     pair.catch(() => memory.delete(name))
   }
   return pair.then(dpopKey)
+}
+
+// Whether this browser holds the key named name, without making one.
+export async function hasDPoPKey(name: string): Promise<boolean> {
+  if (memory.has(name)) return true
+  if (!(await idbExists())) return false
+  const found = await idbGet<CryptoKeyPair>(STORE, name).catch(() => null)
+  if (!found?.privateKey || !found.publicKey) return false
+  if (!memory.has(name)) memory.set(name, Promise.resolve(found))
+  return true
 }
 
 // Forgets the key named name (sign-out): tokens bound to it become useless.

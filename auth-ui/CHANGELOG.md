@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Breaking:** `AuthClient.stop` and `IssuerClient.stop` are gone: `start()` is counted and returns its own stop, and a client runs until its last start stops. Two `AuthProvider`s on one client no longer stop each other's refreshes.
+- **Breaking:** the notification widgets no longer poll. `NotificationBell`'s `unreadRefreshInterval`, `NotificationInbox`'s `refreshInterval` and the hooks' `refreshInterval` option are removed. The unread indicator reads when the bell opens, when the page is shown, focused or back online, and after a change, each read only its own; "Show more" reads the next page alone, and a reload reads the shown items in one request instead of one per page.
+- Token refresh is planned from the token's `expires_in` counted from its receipt (`session.expiresAt` is that local-clock instant), so a fast clock no longer refreshes in a loop. A refresh comes at most half the lifetime early and never within 30 s of the last; failures back off from 5 s to 5 minutes, and a refresh due while the page is hidden waits until it is shown. `IssuerClient` uses the same scheduler and keeps refreshing while hidden.
+- A signed-out browser (no session key, no hint) settles signed out without a restore request and without making a DPoP key.
+- The admin components load another language's words when first shown in it, instead of bundling all six; the styled entries share one stylesheet module, so a host bundles the stylesheet once. The TOTP QR encoder loads with an enrollment.
+- Resend countdowns re-render once a second instead of four times.
+
 - **Breaking:** a user's `created_at` is `string | null`: null when unknown, for an imported account whose source recorded none. The admin pages show it as "Unknown".
 - **Breaking:** a ban's `at` (`BanState`) is `string | null`: null when its start is unknown, for a ban another system imposed and recorded no start of. No admin page shows a ban's start.
 - A username keeps its case: `register`, `checkAvailability`, `checkUsername`, `completeSetup`, `updateProfile`, `generateUsername`, `getUserByUsername` and the session hint send and keep the spelling, `RegisterForm` no longer lowercases what is typed, and `AccountProfile` shows the name as spelled. The server compares names by key ([usernames](../docs/usernames.md)).

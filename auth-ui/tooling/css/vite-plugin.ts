@@ -3,6 +3,8 @@ import type { Plugin } from "vite"
 import { isolateCss } from "./isolate.ts"
 
 const STYLE_ELEMENT_ID = "openrails-auth-ui-styles"
+// One module both styled entries import, so a host bundles the sheet once.
+const INSTALLER = "styles.js"
 
 // Installing from the entry lets hosts import components alone; the emitted
 // stylesheet stays available for SSR or manual loading.
@@ -35,6 +37,11 @@ export function authUiCssPlugin(options: { entries: string[] }): Plugin {
       }
       const css = await isolateCss(String(stylesheet.source))
       stylesheet.source = css
+      this.emitFile({
+        type: "asset",
+        fileName: INSTALLER,
+        source: renderStyleInstaller(css),
+      })
 
       for (const item of Object.values(bundle)) {
         if (
@@ -42,7 +49,7 @@ export function authUiCssPlugin(options: { entries: string[] }): Plugin {
           item.isEntry &&
           options.entries.includes(item.name)
         ) {
-          item.code = `${renderStyleInstaller(css)}\n${item.code}`
+          item.code = `import "./${INSTALLER}";\n${item.code}`
         }
       }
     },

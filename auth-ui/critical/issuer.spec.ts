@@ -189,3 +189,65 @@ test("AK-UI-16: AK-J29-C07: issuer proof binds a server nonce and retains only t
     .toEqual({ ok: false, error: "popup_closed" })
   expect(await idToken()).toBeNull()
 })
+
+test("AK-UI-30: a failed issuer refresh retries only from a started client, never on its own", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000)
+  const alice = await seed(request)
+  let failing = false
+  let exchanges = 0
+  await page.route("**/oauth2/token", (route) => {
+    exchanges++
+    if (!failing) return route.continue()
+    return route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "temporarily_unavailable" }),
+    })
+  })
+  await open(page)
+  const popupReady = page.waitForEvent("popup")
+  await page.evaluate(() => {
+    window.ak.issuerResult = undefined
+    void window.ak.issuer.signIn({ popup: true }).then(
+      () => (window.ak.issuerResult = { ok: true }),
+      (error) =>
+        (window.ak.issuerResult = {
+          ok: false,
+          error: (error as { error?: string }).error,
+        })
+    )
+  })
+  const popup = await popupReady
+  await popup.waitForURL(
+    (url) =>
+      url.pathname === "/authorize" && url.searchParams.has("authorization")
+  )
+  await expect(popup.getByTestId("session-status")).not.toHaveText("loading")
+  expect((await login(popup, alice)).status).toBe("complete")
+  await popup.evaluate(async () => {
+    const id = new URLSearchParams(location.search).get("authorization")!
+    await window.ak.client.getOAuthAuthorization(id)
+    const answer = await window.ak.client.approveOAuthAuthorization(id, {
+      consent: true,
+    })
+    location.assign(answer.redirect_to)
+  })
+  await expect
+    .poll(() => page.evaluate(() => window.ak.issuerResult))
+    .toEqual({ ok: true })
+  // The issuer is not started here: two failed refreshes are two requests,
+  // and nothing retries them.
+  failing = true
+  exchanges = 0
+  for (let i = 0; i < 2; i++)
+    expect(await page.evaluate(() => window.ak.issuer.refresh())).toBe(false)
+  expect(exchanges).toBe(2)
+  await page.waitForTimeout(12_000)
+  expect(exchanges).toBe(2)
+  expect(await page.evaluate(() => window.ak.issuer.getSnapshot().status)).toBe(
+    "authenticated"
+  )
+})

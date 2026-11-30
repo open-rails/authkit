@@ -15,6 +15,7 @@ declare global {
       issuer: IssuerClient
       issuerResult?: { ok: boolean; error?: string }
       client: AuthClient
+      createAuthClient: typeof import("@openrails/auth-ui/client").createAuthClient
       admin: AdminClient
       refresh?: Promise<boolean>
       transportFailure: typeof import("@openrails/auth-ui/client").transportFailure
