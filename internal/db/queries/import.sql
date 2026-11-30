@@ -6,6 +6,12 @@ DELETE FROM name_claims
 WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND key = ANY(sqlc.arg(keys)::text[])
   AND NOT canonical AND expires_at <= sqlc.arg(now)::timestamptz;
 
+-- name: ImportLockAccounts :exec
+-- The accounts a merge may change, locked before the tenant's names.
+SELECT id FROM users
+WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id = ANY(sqlc.arg(ids)::uuid[])
+ORDER BY id FOR NO KEY UPDATE;
+
 -- The ImportHits* reads share one row shape: the matched key, the account,
 -- and whether it is deleted or a name reserved for a purged account.
 

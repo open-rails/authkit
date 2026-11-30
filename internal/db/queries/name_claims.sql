@@ -16,8 +16,13 @@ WHERE c.tenant_id=e.tenant_id AND c.key=e.key
  AND NOT c.canonical AND c.expires_at <= sqlc.arg(at_time)::timestamptz;
 
 -- name: NameClaimsLock :exec
--- Takes the keys' stripe locks in stripe order, so opposite renames cannot deadlock.
+-- Shares the tenant's lock and takes the keys' own in lock order, so opposite
+-- renames cannot deadlock.
 SELECT lock_name_claims(NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,sqlc.arg(keys)::text[]);
+
+-- name: NameClaimsLockAll :exec
+-- Every name of the tenant, for an import: its other claims wait for it.
+SELECT lock_all_name_claims(NULLIF(sqlc.arg(tenant_id)::text,'')::uuid);
 
 -- name: NameClaimHold :execrows
 -- Holds key for a pending sign-up until expires_at, owned by the account it

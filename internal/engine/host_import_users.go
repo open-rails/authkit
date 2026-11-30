@@ -340,12 +340,24 @@ func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool
 		}
 	}
 	names := make([]string, len(chunk))
+	var bound []string
 	for i, p := range chunk {
 		names[i] = p.name
+		if merge && p.declared {
+			bound = append(bound, p.id)
+		}
 	}
-	// Hold the names' claim locks so a matched-free name stays free until the
-	// insert, and drop expired aliases so they neither match nor block.
-	if err = s.lockNameClaims(ctx, tx, names...); err != nil {
+	// The accounts a merge may change are locked first: no account row is
+	// locked after a tenant's names. Then every name of the tenant, one lock
+	// however large the chunk, so a matched-free name stays free until the
+	// insert while other tenants' claims go on. Expired aliases are dropped so
+	// they neither match nor block.
+	if len(bound) > 0 {
+		if err = q.ImportLockAccounts(ctx, db.ImportLockAccountsParams{TenantID: s.tenantKey(ctx), Ids: bound}); err != nil {
+			return err
+		}
+	}
+	if err = q.NameClaimsLockAll(ctx, s.tenantKey(ctx)); err != nil {
 		return err
 	}
 	if err = q.ImportReleaseAliases(ctx, db.ImportReleaseAliasesParams{TenantID: s.tenantKey(ctx), Keys: names, Now: s.namingNow()}); err != nil {

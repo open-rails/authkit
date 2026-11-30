@@ -195,9 +195,20 @@ type NameClaimsLockParams struct {
 	Keys     []string
 }
 
-// Takes the keys' stripe locks in stripe order, so opposite renames cannot deadlock.
+// Shares the tenant's lock and takes the keys' own in lock order, so opposite
+// renames cannot deadlock.
 func (q *Queries) NameClaimsLock(ctx context.Context, arg NameClaimsLockParams) error {
 	_, err := q.db.Exec(ctx, nameClaimsLock, arg.TenantID, arg.Keys)
+	return err
+}
+
+const nameClaimsLockAll = `-- name: NameClaimsLockAll :exec
+SELECT lock_all_name_claims(NULLIF($1::text,'')::uuid)
+`
+
+// Every name of the tenant, for an import: its other claims wait for it.
+func (q *Queries) NameClaimsLockAll(ctx context.Context, tenantID string) error {
+	_, err := q.db.Exec(ctx, nameClaimsLockAll, tenantID)
 	return err
 }
 

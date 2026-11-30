@@ -25,6 +25,8 @@ func (s *Engine) namingNow() time.Time {
 // Name claims hold usernames, their former-name aliases and pending sign-ups'
 // names, keyed by naming.Key and spelled as written.
 
+// lockNameClaims shares the tenant's name lock and takes the keys' own. Any
+// account row the transaction locks is locked before it.
 func (s *Engine) lockNameClaims(ctx context.Context, q db.DBTX, keys ...string) error {
 	return db.New(q).NameClaimsLock(ctx, db.NameClaimsLockParams{TenantID: s.tenantKey(ctx), Keys: keys})
 }
@@ -55,9 +57,9 @@ func (s *Engine) claimCanonicalName(ctx context.Context, q db.DBTX, name, id str
 	return err
 }
 
-// renameNameClaim requires the account row locked by its caller. Name locks
-// are sorted by stripe before either claim changes, so opposite renames do not
-// deadlock.
+// renameNameClaim requires the account row locked by its caller. Both names
+// are locked, in lock order, before either claim changes, so opposite renames
+// do not deadlock.
 func (s *Engine) renameNameClaim(ctx context.Context, q db.DBTX, id, oldName, newName string, now time.Time) error {
 	if err := s.lockNameClaims(ctx, q, naming.Key(oldName), naming.Key(newName)); err != nil {
 		return err
