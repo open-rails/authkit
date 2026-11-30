@@ -95,7 +95,9 @@ type Engine struct {
 	solanaSNSResolver SolanaSNSResolver
 	sns               solanaSNS
 	// now is the engine clock for TTL/grace decisions (SetClock).
-	now       func() time.Time
+	now func() time.Time
+	// activity is the accounts this process recorded active today.
+	activity  activitySeen
 	ephemeral *ephemeralKV          // nil without Postgres
 	redis     redis.UniversalClient // Deps.Redis: DPoP proofs, else memory
 	// sendLimiter spends send quotas and text messages' limits

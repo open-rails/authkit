@@ -34,8 +34,9 @@ func (s *Engine) gcDeadSessions(ctx context.Context, batchSize int64) (int, erro
 // cleanupExpiredAuthState is the periodic maintenance sweep: expired
 // ephemeral rows (codes, ceremonies, counters), revoked/expired refresh
 // sessions and their consumed-token history, terminal keys/invites (retained
-// terminalRetention after their first terminal event), and session-event
-// history past the session-event retention (365 days) (#245).
+// terminalRetention after their first terminal event), session-event
+// history past the session-event retention (365 days) (#245) and account
+// activity past its retention (400 days).
 func (s *Engine) cleanupExpiredAuthState(ctx context.Context) error {
 	if err := s.requirePG(); err != nil {
 		return err
@@ -73,6 +74,9 @@ func (s *Engine) cleanupExpiredAuthState(ctx context.Context) error {
 		return err
 	}
 	if err := s.pruneSessionEvents(ctx); err != nil {
+		return err
+	}
+	if err := s.pruneUserActivity(ctx); err != nil {
 		return err
 	}
 	return s.pruneEventLog(ctx)

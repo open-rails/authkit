@@ -242,5 +242,9 @@
   "AK-J51-C05": "password sign-in by username in any case or lookalike signs the one account in, and the lookalike spellings share one per-identifier rate-limit budget",
   "AK-J51-C06": "ImportUsers stores the host's spelling; a lookalike row in the same batch is that row's account, and a later lookalike row matches the account by username",
   "AK-J51-C07": "the key migration keeps existing names resolving by any spelling, folds a reservation colliding with an account's name into it, and refuses two accounts whose names now share a key, naming both",
-  "AK-J51-C08": "a system respelling of a username (case only) reaches a SCIM provisioning target as the new userName"
+  "AK-J51-C08": "a system respelling of a username (case only) reaches a SCIM provisioning target as the new userName",
+  "AK-J52-C01": "an account active on two UTC days counts once on each, through sign-in, requests, a refresh and a second replica; after its first activity of a day its requests write nothing more",
+  "AK-J52-C02": "imported accounts, with no, a legacy or a recent creation time, are counted as imported on the day of the import and add no registrations; a merge onto a registered account leaves it a registration",
+  "AK-J52-C03": "GET /admin/metrics/users answers every date of a range once and in order, as the Go API does, defaults to the 30 days ending today, and refuses a reversed or too long range, a malformed date and a caller without root:users:read",
+  "AK-J52-C04": "the maintenance sweep deletes activity older than 400 days and keeps the 400th day; purging an account removes its activity"
 }

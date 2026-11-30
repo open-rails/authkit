@@ -69,6 +69,35 @@ func (s *Service) handleAdminUsersListGET(w http.ResponseWriter, r *http.Request
 	list(w, page)
 }
 
+func (s *Service) handleAdminUserMetricsGET(w http.ResponseWriter, r *http.Request) {
+	var q UserMetricsQuery
+	if err := decodeQuery(r, &q); err != nil {
+		s.writeError(w, err)
+		return
+	}
+	var in iam.UserMetricsQuery
+	for _, p := range []struct {
+		name, value string
+		into        *time.Time
+	}{{"from", q.From, &in.From}, {"to", q.To, &in.To}} {
+		if p.value == "" {
+			continue
+		}
+		d, err := time.Parse(time.DateOnly, p.value)
+		if err != nil {
+			s.writeError(w, errmodel.E(errmodel.CodeInvalidRequest, errmodel.WithParam(p.name)))
+			return
+		}
+		*p.into = d
+	}
+	m, err := s.svc.UserMetrics(r.Context(), in)
+	if err != nil {
+		s.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
 func (s *Service) handleAdminUserGET(w http.ResponseWriter, r *http.Request) {
 	u, err := s.svc.UserEntry(r.Context(), r.PathValue("user_id"))
 	if err != nil {

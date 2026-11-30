@@ -312,6 +312,13 @@ type UserListQuery struct {
 	Total       bool   `query:"total"`
 }
 
+// UserMetricsQuery is GET /admin/metrics/users: the first and last UTC
+// dates, YYYY-MM-DD; to defaults to today and from to 29 days before it.
+type UserMetricsQuery struct {
+	From string `query:"from"`
+	To   string `query:"to"`
+}
+
 // BanRequest is the ban to put in force; a null until bans indefinitely.
 type BanRequest struct {
 	Reason *string    `json:"reason"`

@@ -312,9 +312,9 @@ func (q *Queries) ImportInsertProviders(ctx context.Context, arg ImportInsertPro
 
 const importInsertUsers = `-- name: ImportInsertUsers :many
 INSERT INTO users (id,tenant_id,email, phone_number, username, banned, banned_at, banned_until,
-                   ban_reason, public_metadata, created_at, updated_at, last_login, preferred_language, deleted_at)
+                   ban_reason, public_metadata, created_at, updated_at, last_login, preferred_language, deleted_at, imported_at)
 SELECT r.id,$1::uuid,r.email, r.phone_number, r.username, r.banned, r.banned_at, r.banned_until,
-       r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.last_login, r.preferred_language, r.deleted_at
+       r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.last_login, r.preferred_language, r.deleted_at, now()
 FROM jsonb_populate_recordset(NULL::users, $2::jsonb) AS r
 ON CONFLICT DO NOTHING
 RETURNING id::text

@@ -224,6 +224,8 @@ type User struct {
 	MfaRequired bool
 	// A ban is stored: in force, or a temporary one past banned_until that nobody lifted
 	Banned bool
+	// When ImportUsers created the account; NULL for one created here. Registrations count only those.
+	ImportedAt *time.Time
 }
 
 // Ed25519 public keys for native clients. Revoked rows remain tombstones and cannot be re-enrolled.

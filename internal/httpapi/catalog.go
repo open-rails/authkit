@@ -378,6 +378,9 @@ func Catalog() []RouteSpec {
 		// (rule ACCT).
 		{Method: GET, Path: "/admin/users", Group: admin, Auth: permission, Perm: usersRead, Bucket: RLAdminRead,
 			Query: UserListQuery{}, Responses: replyOK(iam.ListPage[iam.UserEntry]{}), serve: handle((*Service).handleAdminUsersListGET)},
+		// The users overview: the directory's accounts by UTC day.
+		{Method: GET, Path: "/admin/metrics/users", Group: admin, Auth: permission, Perm: usersRead, Bucket: RLAdminRead,
+			Query: UserMetricsQuery{}, Responses: replyOK(iam.UserMetrics{}), serve: handle((*Service).handleAdminUserMetricsGET)},
 		// Dynamic authority/tenant permission is checked for every page.
 		{Method: GET, Path: "/events", Group: admin, Auth: permission, Perm: usersRead, Bucket: RLAdminRead,
 			Query: EventQuery{}, Responses: replyOK(iam.EventPage{}), serve: handle((*Service).handleEventsGET)},
