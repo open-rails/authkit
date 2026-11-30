@@ -24,8 +24,6 @@
     "README.md"
   ],
   "sideEffects": [
-    "./dist/index.js",
-    "./dist/admin.js",
     "**/*.css"
   ],
   "exports": {

@@ -30,7 +30,7 @@ pnpm add @openrails/auth-ui@X.Y.Z
 import { createAuthClient } from "@openrails/auth-ui/client"
 
 const auth = createAuthClient({ baseUrl: "/auth/v1" }) // the defaults
-const stop = auth.start() // restore from the refresh cookie, keep it fresh
+const stop = auth.start() // restore from the refresh cookie, keep it fresh until stop()
 
 auth.subscribe(() => console.log(auth.getSnapshot())) // useSyncExternalStore-ready
 
@@ -44,6 +44,8 @@ const res = await auth.authFetch("/auth/v1/things") // Bearer + one refresh retr
 ```
 
 - The access token lives in memory only. Refresh is `POST /token` with the HttpOnly refresh cookie.
+- A refresh is planned from the token's `expires_in`, counted from when the response arrived, so a wrong local clock moves none: `refreshLeadSeconds` (default 300, at most half the lifetime) before it expires, never sooner than 30 s after the last, backing off from 5 s to 5 minutes after failures. A refresh that falls due while the page is hidden waits until it is shown; a request in between refreshes on its own 401.
+- `start()` is counted: each caller (every `AuthProvider`) stops only its own start, and the client runs until the last one stops.
 - Each sign-in's session is bound to a non-extractable DPoP key in IndexedDB (RFC 9449): every sign-in and refresh proves it, and the access tokens go as `DPoP` with a proof, never as bearer tokens. AuthKit requires it (capabilities `dpop: "required"`): `createAuthClient({ dpop: true })` binds from the first sign-in, and without it the client binds once AuthKit refuses an unbound one. Sign-out deletes the key.
 - When a host routes multiple account directories at one API URL, give each
   client a stable, distinct `sessionKeyName` and `sessionHint.key`, alongside
@@ -217,9 +219,12 @@ const load = () => auth.authFetch("/api/things")
 - **Restore:** `AuthProvider` restores the session from the HttpOnly refresh
   cookie on load. The refresh token never reaches script and the access token
   stays in memory.
-- **Signed out:** a browser with no refresh cookie gets `401 no_session` from
-  the restore and settles on `signed_out` quietly: no error, no retry. The
-  restore always asks the server (a session may predate its hint).
+- **Signed out:** every session is bound to this browser's DPoP key, so with
+  neither that key nor a hint there is nothing to restore: the client settles
+  signed out at once and nothing waits. The restore still goes out, because its
+  answer issues the device cookie AuthKit's sign-in limits know the browser by.
+  A browser with no refresh cookie gets `401 no_session` and settles on
+  `signed_out` quietly: no error, no retry.
 - **No signed-out flash:** a non-secret hint (`userId`, `username`, expiry) is
   kept in `localStorage`. On reload `useAuth()` reports `status: "restoring"`
   (`signedIn: true`) with that hint until the restore settles. The client
@@ -304,10 +309,11 @@ import { de } from "@openrails/auth-ui/locales/de"
 </AuthUiProvider>
 ```
 
-- Styles install from the entry and are scoped under `.authui`; `./styles.css`
-  is the same sheet for SSR.
+- Styles install when the first auth-ui surface mounts (a closed dialog
+  counts once it opens), never on import, and are scoped under `.authui`;
+  `./styles.css` is the same sheet for SSR.
 - A page whose CSP refuses inline styles (`style-src 'self'`) imports
-  `./styles.css` into its own CSS and names the elements the entry and
+  `./styles.css` into its own CSS and names the elements auth-ui and
   `input-otp` would otherwise add: `<meta id="openrails-auth-ui-styles" />` and
   `<meta id="input-otp-style" />`. `AuthUiRoot`'s themed variables are set from
   script, which that CSP allows.
@@ -798,5 +804,9 @@ localized fallback for an unknown payload. Use `renderItem(item)` and
 Return null/undefined from `renderItem` to retain the default for other kinds.
 The inbox handles read/unread, archive/restore, cursor pagination and refresh;
 producer withdrawal remains separate from those user actions. The bell reports
-whether unread items exist, and all mounted views refresh after an inbox change.
+whether unread items exist; it reads when opened, when the page is shown or
+focused again and after a change, never on a timer, and each of those reads
+only its own view. A change (or `client.notifications.refresh()`, or the
+inbox's refresh button) reads every mounted view again; an inbox reads its
+shown items again in one request.
 Both widgets hide data immediately when the active session changes.

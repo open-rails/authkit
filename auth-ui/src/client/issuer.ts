@@ -22,6 +22,7 @@ import { idbDelete, idbGet, idbPut } from "./idb.ts"
 import { decodeAccessClaims, type AccessClaims } from "./jwt.ts"
 import { OAuthError, readOAuthError } from "./oauthError.ts"
 import { POPUP_CLOSE_GRACE_MS } from "./popup.ts"
+import { createRefresher, localExpiry } from "./refresher.ts"
 import { asksForStepUp } from "./stepUp.ts"
 
 export type IssuerClientOptions = {
@@ -111,7 +112,6 @@ type TokenAnswer = {
 }
 
 const MESSAGE = "authkit:issuer-callback"
-const MAX_TIMER = 2_147_483_647
 const POPUP_TIMEOUT_MS = 5 * 60_000
 
 const random = (bytes: number) => {
@@ -165,10 +165,8 @@ export function createIssuerClient(options: IssuerClientOptions) {
   // Whether the session's tokens are DPoP-bound.
   let bound = prefer
   let generation = 0
-  let timer: ReturnType<typeof setTimeout> | null = null
   let refreshing: Promise<boolean> | null = null
   let exchanging = false
-  let started = false
   const listeners = new Set<() => void>()
   const waiters: (() => void)[] = []
 
@@ -264,6 +262,7 @@ export function createIssuerClient(options: IssuerClientOptions) {
 
   async function commit(t: TokenAnswer, gen: number) {
     if (gen !== generation) return
+    const receivedAt = Date.now()
     const claims = (decodeAccessClaims(t.access_token) ?? {}) as AccessClaims
     if (t.id_token) {
       idToken = t.id_token
@@ -274,9 +273,7 @@ export function createIssuerClient(options: IssuerClientOptions) {
     }
     if (t.refresh_token) refreshToken = t.refresh_token
     const expiresAt =
-      typeof claims.exp === "number"
-        ? claims.exp * 1000
-        : Date.now() + (t.expires_in ?? 300) * 1000
+      localExpiry(t.expires_in, claims, receivedAt) ?? receivedAt + 300_000
     if (refreshToken)
       await save({ refreshToken, idToken, user: user ?? undefined, bound })
     if (gen !== generation) return
@@ -287,24 +284,12 @@ export function createIssuerClient(options: IssuerClientOptions) {
       claims,
       expiresAt,
     })
-    schedule(expiresAt)
-  }
-
-  function schedule(expiresAt: number) {
-    if (timer) clearTimeout(timer)
-    timer = null
-    if (!refreshToken) return
-    const wait = Math.min(
-      Math.max(0, expiresAt - leadMs - Date.now()),
-      MAX_TIMER
-    )
-    timer = setTimeout(() => void refresh(), wait)
+    refresher.plan(receivedAt, refreshToken ? expiresAt : null)
   }
 
   function clear(reason: "initial" | "signed_out" | "expired") {
     generation++
-    if (timer) clearTimeout(timer)
-    timer = null
+    refresher.cancel()
     refreshToken = undefined
     idToken = undefined
     user = null
@@ -337,11 +322,8 @@ export function createIssuerClient(options: IssuerClientOptions) {
         if (err instanceof OAuthError && err.status < 500) {
           await save(null)
           if (gen === generation) clear("expired")
-          return false
         }
-        // a network or server failure: try again shortly
-        if (gen === generation && session.status === "authenticated")
-          timer = setTimeout(() => void refresh(), 5_000)
+        // A network or server failure: the refresher retries with backoff.
         return false
       }
     }).finally(() => (refreshing = null))
@@ -575,24 +557,24 @@ export function createIssuerClient(options: IssuerClientOptions) {
 
   // --- session ------------------------------------------------------------------
 
-  // Restores the session from the kept refresh token. Returns stop.
-  function start(): () => void {
-    if (!started) {
-      started = true
+  // Refreshes while hidden: an issuer may end a session left idle.
+  const refresher = createRefresher({
+    leadMs,
+    refresh: () => refresh(),
+    pending: () => session.status === "authenticated",
+    whileHidden: true,
+    onStart: () => {
       if (!exchanging && session.status === "loading")
         void refresh().then((ok) => {
           if (!ok && !exchanging && session.status === "loading")
             clear("initial")
         })
-    }
-    return stop
-  }
+    },
+  })
 
-  function stop() {
-    started = false
-    if (timer) clearTimeout(timer)
-    timer = null
-  }
+  // Restores the session from the kept refresh token, then keeps it fresh
+  // until the returned stop. Counted: each caller stops its own start.
+  const start = (): (() => void) => refresher.start()
 
   const ready = (): Promise<void> =>
     session.status === "loading"
@@ -685,7 +667,6 @@ export function createIssuerClient(options: IssuerClientOptions) {
     getUser: (): IssuerUser | null =>
       session.status === "authenticated" ? user : null,
     start,
-    stop,
     ready,
     refresh,
     signIn,

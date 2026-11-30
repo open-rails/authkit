@@ -8,6 +8,7 @@ import { Cancel01Icon } from "@hugeicons/core-free-icons"
 
 import { useMessages } from "#authui/i18n/context"
 import { useScopeProps } from "#authui/scope-context"
+import { useAuthUiStyles } from "#authui/styles"
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -24,7 +25,7 @@ function DialogPortal(
   return (
     <DialogPrimitive.Portal
       data-slot="dialog-portal"
-      {...useScopeProps()}
+      {...useScopeProps(false)}
       {...props}
     />
   )
@@ -38,6 +39,7 @@ function DialogOverlay({
   className,
   ...props
 }: DialogPrimitive.Backdrop.Props) {
+  useAuthUiStyles()
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"

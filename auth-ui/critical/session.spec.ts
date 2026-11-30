@@ -36,8 +36,6 @@ test("AK-UI-01: AK-J29-C01: start, stop, subscribe and browser restore retain on
     const stop = window.ak.client.start()
     const refreshed = await window.ak.client.refresh()
     stop()
-    window.ak.client.stop()
-    window.ak.client.start()
     await window.ak.client.ready()
     return { refreshed, status: window.ak.client.getSnapshot().status }
   })

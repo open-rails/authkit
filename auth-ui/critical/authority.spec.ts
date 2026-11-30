@@ -587,3 +587,30 @@ test("AK-UI-20: native account role removal shows a general reminder without inv
     page.getByText(reminder(subject.username), { exact: true })
   ).not.toBeVisible()
 })
+
+test("AK-UI-29: the admin loads another language's words only when shown in it", async ({
+  page,
+  request,
+}) => {
+  const operator = await seed(request, { rootRole: "operator" })
+  const scripts: string[] = []
+  page.on("request", (r) => {
+    if (r.resourceType() === "script") scripts.push(new URL(r.url()).pathname)
+  })
+  await open(page, "?admin-users&admin-language=de")
+  expect(
+    scripts.filter((path) => /\/(de|es|ja|ko|zh)-[^/]*\.js$/.test(path))
+  ).toEqual([])
+  const signedIn = await login(page, operator)
+  if (signedIn.status !== "enrollment_required")
+    throw new Error("operator needs MFA")
+  await enrollRequired(page, signedIn.enrollment.token_set)
+  await expect(
+    page.getByRole("region", { name: "Benutzer", exact: true })
+  ).toBeVisible()
+  const words = scripts.filter((path) =>
+    /\/(de|es|ja|ko|zh)-[^/]*\.js$/.test(path)
+  )
+  expect(words.length).toBeGreaterThan(0)
+  expect(words.every((path) => /\/de-[^/]*\.js$/.test(path))).toBe(true)
+})

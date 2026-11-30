@@ -65,7 +65,7 @@ export function AdminRoot({
     () => createAdminRouter(basePath, nav),
     [basePath, nav]
   )
-  const translator = useAdminTranslator(language, messages)
+  const { translator, pending } = useAdminTranslator(language, messages)
   const client: AdminClient = useMemo(
     () => createAdminClient({ auth, baseUrl, language, tenantId }),
     [auth, baseUrl, language, tenantId]
@@ -85,7 +85,13 @@ export function AdminRoot({
       <MessagesContext.Provider value={translator}>
         <RouterProvider value={router}>
           <AdminContext.Provider value={context}>
-            <AuthUiRoot key={scopeKey} className={cn("grid gap-6", className)}>
+            {/* Hidden, not unmounted, while its words load: its reads start meanwhile. */}
+            <AuthUiRoot
+              key={scopeKey}
+              className={cn("grid gap-6", className)}
+              aria-busy={pending || undefined}
+              style={pending ? { visibility: "hidden" } : undefined}
+            >
               {children}
             </AuthUiRoot>
           </AdminContext.Provider>

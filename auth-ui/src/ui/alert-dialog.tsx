@@ -6,6 +6,7 @@ import { cn } from "cn"
 
 import { Button } from "#authui/ui/button"
 import { useScopeProps } from "#authui/scope-context"
+import { useAuthUiStyles } from "#authui/styles"
 
 function AlertDialog({ ...props }: AlertDialogPrimitive.Root.Props) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
@@ -24,7 +25,7 @@ function AlertDialogPortal(
   return (
     <AlertDialogPrimitive.Portal
       data-slot="alert-dialog-portal"
-      {...useScopeProps()}
+      {...useScopeProps(false)}
       {...props}
     />
   )
@@ -34,6 +35,7 @@ function AlertDialogOverlay({
   className,
   ...props
 }: AlertDialogPrimitive.Backdrop.Props) {
+  useAuthUiStyles()
   return (
     <AlertDialogPrimitive.Backdrop
       data-slot="alert-dialog-overlay"
