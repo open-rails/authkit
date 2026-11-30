@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +20,8 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/httpapi"
+	"github.com/open-rails/authkit/internal/testclock"
+	"github.com/open-rails/authkit/naming"
 )
 
 func (f *fixture) register(t *testing.T, address, name string) response {
@@ -292,6 +296,105 @@ func TestCriticalRegistration(t *testing.T) {
 		session := f.signIn(t, u)
 		f.call(t, "PUT", "/me/password", session.AccessToken, map[string]string{"new_password": "Change-Me"}).want(t, http.StatusBadRequest, "password_too_common")
 	})
+	t.Run("AK-J03-C09_a_pending_sign_up_holds_its_name_until_confirmed_or_lapsed", func(t *testing.T) {
+		gate := &nameCheckGate{key: naming.Key("HeldName"), both: make(chan struct{})}
+		g := newFixture(t, authtest.WithDeps(func(d *authkit.Deps) { d.Postgres = tracedPool(t, gate) }))
+		clock := testclock.Wall()
+		testclock.Use(g.auth, clock.Now)
+		// Both sign-ups pass the name check before either is stored.
+		names := []string{"HeldName", "HELDNAME"}
+		addresses := []string{"held-name-0@example.com", "held-name-1@example.com"}
+		results := make([]response, 2)
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for i := range results {
+			wg.Go(func() {
+				results[i], errs[i] = g.request(t.Context(), "POST", "/register", "", map[string]string{"identifier": addresses[i], "username": names[i], "password": authtest.Password})
+			})
+		}
+		wg.Wait()
+		if n := gate.checks(); n != 2 {
+			t.Fatalf("%d sign-ups ran the name check, want both before either was stored", n)
+		}
+		winner := -1
+		for i, r := range results {
+			noError(t, errs[i])
+			if r.status != http.StatusAccepted {
+				r.want(t, http.StatusBadRequest, "username_in_use")
+				continue
+			}
+			if winner >= 0 {
+				t.Fatal("two concurrent sign-ups for one name were both accepted")
+			}
+			winner = i
+		}
+		if winner < 0 {
+			t.Fatal("neither concurrent sign-up was accepted")
+		}
+		// Held against every other claim until it is confirmed.
+		g.register(t, "held-name-2@example.com", "heldnarne").want(t, http.StatusBadRequest, "username_in_use")
+		if _, err := g.auth.CreateUser(t.Context(), iam.NewUser{Username: "HeldName"}); !errors.Is(err, iam.ErrUsernameInUse) {
+			t.Fatalf("a new account took a pending sign-up's name: %v", err)
+		}
+		proof := codeProof{g.out.Last(t, iam.MessageVerification, addresses[winner]), challengeOf(t, results[winner])}
+		g.confirmCode(t, "/verify/confirm", "", proof).want(t, http.StatusOK, "")
+		u, err := g.auth.User(t.Context(), iam.UserByUsername("heldname"))
+		noError(t, err)
+		if u.Username != names[winner] || u.Email == nil || *u.Email != addresses[winner] {
+			t.Fatalf("the confirmed sign-up is %q (%v), want %q at %s", u.Username, u.Email, names[winner], addresses[winner])
+		}
+		// A hold lapses with its sign-up, and the name is free again.
+		lapsed := g.registered(t, "lapsing-name@example.com", "LapsingName")
+		if err := g.auth.CheckUsername(t.Context(), "LapsingName"); !errors.Is(err, iam.ErrUsernameInUse) {
+			t.Fatalf("a pending sign-up's name is available: %v", err)
+		}
+		clock.Advance(time.Hour + time.Minute)
+		g.expireProofs(t)
+		noError(t, g.auth.CheckUsername(t.Context(), "LapsingName"))
+		fresh := g.registered(t, "lapsed-name@example.com", "lapsingname")
+		g.confirmCode(t, "/verify/confirm", "", lapsed).want(t, http.StatusUnauthorized, "invalid_code")
+		g.confirmCode(t, "/verify/confirm", "", fresh).want(t, http.StatusOK, "")
+	})
+}
+
+// nameCheckGate holds each sign-up's name check for key until two have run
+// it, so both pass the check before either stores its sign-up.
+type nameCheckGate struct {
+	key  string
+	mu   sync.Mutex
+	seen int
+	both chan struct{}
+}
+
+type nameCheckQuery struct{}
+
+func (g *nameCheckGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(data.SQL, "-- name: UserEmailOrUsernameTaken ") && slices.Contains(data.Args, any(g.key)) {
+		return context.WithValue(ctx, nameCheckQuery{}, true)
+	}
+	return ctx
+}
+
+func (g *nameCheckGate) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	if ctx.Value(nameCheckQuery{}) == nil {
+		return
+	}
+	g.mu.Lock()
+	if g.seen++; g.seen == 2 {
+		close(g.both)
+	}
+	g.mu.Unlock()
+	select {
+	case <-g.both:
+	case <-ctx.Done():
+	case <-time.After(10 * time.Second):
+	}
+}
+
+func (g *nameCheckGate) checks() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.seen
 }
 
 func TestCriticalRegistrationLockout(t *testing.T) {

@@ -24,6 +24,7 @@ import (
 // newAccount is one account row to create: a registration, an import row or a
 // bootstrap user. normalizeImportUserInput validates it.
 type newAccount struct {
+	ID             string // empty: a new one; a pending sign-up's is the id its name is held for
 	Email          string
 	PhoneNumber    string
 	Username       string
@@ -412,7 +413,7 @@ type importHit struct {
 	match   iam.ImportMatch
 	userID  string
 	deleted bool
-	missing bool // a username reserved for a purged account
+	missing bool // a name no account holds: a purged account's, or a pending sign-up's
 }
 
 // resolveImportRows finds the accounts rows name, records the outcome of every

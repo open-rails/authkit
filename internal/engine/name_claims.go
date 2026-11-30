@@ -22,11 +22,26 @@ func (s *Engine) namingNow() time.Time {
 	return time.Now().UTC()
 }
 
-// Name claims hold usernames and their former-name aliases, keyed by
-// naming.Key and spelled as written.
+// Name claims hold usernames, their former-name aliases and pending sign-ups'
+// names, keyed by naming.Key and spelled as written.
 
 func (s *Engine) lockNameClaims(ctx context.Context, q db.DBTX, keys ...string) error {
 	return db.New(q).NameClaimsLock(ctx, db.NameClaimsLockParams{TenantID: s.tenantKey(ctx), Keys: keys})
+}
+
+// holdName holds name for a pending sign-up until expires, owned by owner,
+// the account it becomes; a name held otherwise is ErrUsernameInUse.
+func (s *Engine) holdName(ctx context.Context, name, owner string, expires time.Time) error {
+	n, err := s.q.NameClaimHold(ctx, db.NameClaimHoldParams{TenantID: s.tenantKey(ctx), Key: naming.Key(name), Name: name, OwnerID: owner, ExpiresAt: expires, AtTime: s.namingNow()})
+	if err == nil && n == 0 {
+		return iam.ErrUsernameInUse
+	}
+	return err
+}
+
+// releaseName frees owner's hold on name, if it is still a hold.
+func (s *Engine) releaseName(ctx context.Context, name, owner string) error {
+	return s.q.NameClaimRelease(ctx, db.NameClaimReleaseParams{TenantID: s.tenantKey(ctx), Key: naming.Key(name), OwnerID: owner})
 }
 
 // claimCanonicalName makes name id's username claim: a new one, or id's own
@@ -90,8 +105,8 @@ func (s *Engine) ResolveUsername(ctx context.Context, name string) (iam.NameReso
 }
 
 // CheckUsername reports whether a new account could take name: the username
-// policy, then any claim on it (a canonical name, a live alias, an unexpired
-// purged account's reservation, a pending registration), then NameAdmission.
+// policy, then any claim on it (a canonical name, a live alias, a purged
+// account's reservation, a pending sign-up's hold), then NameAdmission.
 // A claim answers ErrUsernameInUse and nothing about its owner.
 func (s *Engine) CheckUsername(ctx context.Context, name string) error {
 	return s.checkUsername(ctx, s.q, name)
@@ -109,7 +124,7 @@ func (s *Engine) checkUsername(ctx context.Context, q *db.Queries, name string) 
 	if err != nil {
 		return err
 	}
-	if taken || s.pendingChangeUsernameTaken(ctx, name) {
+	if taken {
 		return iam.ErrUsernameInUse
 	}
 	return s.admitName(ctx, iam.NameAdmissionRequest{RequestedName: name, Operation: iam.NameCreate})

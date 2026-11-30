@@ -54,6 +54,8 @@ The browser SDK exposes `generateUsername`, `checkUsername`, and
 immediate feedback; the server remains authoritative. A successful availability
 check is not a guarantee against a concurrent claim before submission.
 
+A sign-up waiting for its code holds its name from the moment `/register` accepts it: a second sign-up, a new account or a rename to that name (or a lookalike) is refused with `username_in_use` at once, and an import's row for it is `username_unavailable`. The hold lasts as long as the pending sign-up, renewed when its code is re-sent; confirming it gives the name to the new account, and abandoning or replacing it frees the name.
+
 ## Former and deleted names
 
 One fixed policy applies, exported for hosts as `github.com/open-rails/authkit/naming` (tenant names share its former-name reservation):

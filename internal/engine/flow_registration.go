@@ -13,7 +13,8 @@ import (
 )
 
 // issuePendingRegistration holds target and username for a sign-up pending its
-// proof and sends the first code, answering its challenge.
+// proof and sends the first code, answering its challenge. A name held
+// meanwhile is ErrUsernameInUse.
 func (s *Engine) issuePendingRegistration(ctx context.Context, kind pendingChangeKind, target, username, passwordHash, preferredLanguage string) (string, error) {
 	allowed, err := s.registrationAdmitted(ctx)
 	if err != nil {
@@ -59,8 +60,9 @@ func (s *Engine) sendRegistrationCode(ctx context.Context, rec pendingChange) (s
 	})
 }
 
-// CheckPendingRegistrationConflict checks if email or username exists in users or pending registration cache.
-// Returns (emailTaken, usernameTaken, error)
+// CheckPendingRegistrationConflict reports whether an account or a pending
+// sign-up holds email, and whether any claim holds username (a pending
+// sign-up's included).
 func (s *Engine) CheckPendingRegistrationConflict(ctx context.Context, email, username string) (bool, bool, error) {
 	var emailTaken, usernameTaken bool
 	email = contact.NormalizeEmail(email)
@@ -76,15 +78,13 @@ func (s *Engine) CheckPendingRegistrationConflict(ctx context.Context, email, us
 	// Both answers are always worked out in full: one must not depend on the
 	// other, or a taken username would reveal whether the email is taken.
 	if s.useEphemeralStore() {
-		pendingEmail := s.pendingChangeTargetTaken(ctx, kindRegisterEmail, email)
-		pendingUsername := s.pendingChangeUsernameTaken(ctx, username)
-		emailTaken, usernameTaken = emailTaken || pendingEmail, usernameTaken || pendingUsername
+		emailTaken = emailTaken || s.pendingChangeTargetTaken(ctx, kindRegisterEmail, email)
 	}
 	return emailTaken, usernameTaken, nil
 }
 
-// CheckPhoneRegistrationConflict checks if phone or username exists in users OR pending tables.
-// Returns (phoneTaken, usernameTaken, error)
+// CheckPhoneRegistrationConflict is CheckPendingRegistrationConflict for a
+// phone number.
 func (s *Engine) CheckPhoneRegistrationConflict(ctx context.Context, phone, username string) (bool, bool, error) {
 	var phoneTaken, usernameTaken bool
 	phone = contact.NormalizePhone(phone)
@@ -99,9 +99,7 @@ func (s *Engine) CheckPhoneRegistrationConflict(ctx context.Context, phone, user
 	}
 
 	if s.useEphemeralStore() {
-		pendingPhone := s.pendingChangeTargetTaken(ctx, kindRegisterPhone, phone)
-		pendingUsername := s.pendingChangeUsernameTaken(ctx, username)
-		phoneTaken, usernameTaken = phoneTaken || pendingPhone, usernameTaken || pendingUsername
+		phoneTaken = phoneTaken || s.pendingChangeTargetTaken(ctx, kindRegisterPhone, phone)
 	}
 	return phoneTaken, usernameTaken, nil
 }
