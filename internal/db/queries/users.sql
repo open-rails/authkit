@@ -66,11 +66,11 @@ WITH claim AS MATERIALIZED (
 )
 INSERT INTO users (
   id,tenant_id,email,phone_number,username,email_verified,phone_verified,
-  banned_at, banned_until, ban_reason, banned_by, public_metadata
+  banned, banned_at, banned_until, ban_reason, banned_by, public_metadata
 )
 SELECT
   sqlc.arg(id)::uuid,NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,sqlc.narg(email),sqlc.narg(phone_number),sqlc.arg(username),sqlc.arg(email_verified),sqlc.arg(phone_verified),
-  sqlc.narg(banned_at), sqlc.narg(banned_until), sqlc.narg(ban_reason), sqlc.narg(banned_by)::uuid, sqlc.arg(public_metadata)::jsonb
+  sqlc.arg(banned), sqlc.narg(banned_at), sqlc.narg(banned_until), sqlc.narg(ban_reason), sqlc.narg(banned_by)::uuid, sqlc.arg(public_metadata)::jsonb
 FROM claim;
 
 -- name: UserSetEmailVerified :exec
@@ -84,11 +84,12 @@ VALUES ($1, $2, 'argon2id');
 UPDATE users SET last_login = $2, updated_at = NOW() WHERE id = $1;
 
 -- name: UserClearBan :exec
-UPDATE users SET banned_at = NULL, banned_until = NULL, ban_reason = NULL, banned_by = NULL, updated_at = NOW() WHERE id = $1;
+UPDATE users SET banned = false, banned_at = NULL, banned_until = NULL, ban_reason = NULL, banned_by = NULL, updated_at = NOW() WHERE id = $1;
 
 -- name: UserBan :exec
+-- A NULL banned_at is a ban of unknown start.
 UPDATE users
-SET banned_at = sqlc.arg(banned_at), banned_until = sqlc.narg(banned_until), ban_reason = sqlc.narg(ban_reason), banned_by = sqlc.narg(banned_by), updated_at = NOW()
+SET banned = true, banned_at = sqlc.narg(banned_at), banned_until = sqlc.narg(banned_until), ban_reason = sqlc.narg(ban_reason), banned_by = sqlc.narg(banned_by), updated_at = NOW()
 WHERE id = sqlc.arg(id);
 
 -- name: UserSoftDelete :exec
@@ -118,7 +119,7 @@ FROM users WHERE id = $1;
 
 -- name: UserCredentialVersionForUpdate :one
 -- All credential changes acquire this account lock before credential/session rows.
-SELECT credential_version, email, phone_number, username, deleted_at, banned_at, banned_until
+SELECT credential_version, email, phone_number, username, deleted_at, banned, banned_until
 FROM users WHERE id = $1 FOR UPDATE;
 
 -- name: UserAdvanceCredentialVersion :exec
@@ -185,7 +186,7 @@ WHERE id = sqlc.arg(id);
 SELECT public_metadata FROM users WHERE id = sqlc.arg(id)::uuid;
 
 -- name: UserBanInForce :one
-SELECT ban_in_force(banned_at, banned_until)::boolean AS in_force
+SELECT ban_in_force(banned, banned_until)::boolean AS in_force
 FROM users WHERE id = $1;
 
 -- name: MFASettingsDelete :exec

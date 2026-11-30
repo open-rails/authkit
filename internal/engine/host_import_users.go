@@ -28,7 +28,8 @@ type newAccount struct {
 	Username       string
 	EmailVerified  bool
 	PhoneVerified  bool
-	BannedAt       *time.Time
+	Banned         bool
+	BannedAt       *time.Time // nil on a ban: unknown
 	BannedUntil    *time.Time
 	BanReason      *string
 	BannedBy       *string
@@ -246,12 +247,12 @@ func (s *Engine) prepareImportRow(idx int, in iam.ImportUser) (*importRow, error
 	now := time.Now()
 	if b := in.Ban; b != nil {
 		by := strings.TrimSpace(deref(b.By))
-		// A ban as it stood began by now.
-		if b.At.IsZero() || b.At.After(now) || by != "" && !isUUID(by) {
+		// A ban as it stood began by now and not before the account (a
+		// merge also checks the creation it leaves), or when nobody recorded.
+		if b.At != nil && (b.At.IsZero() || b.At.After(now) || in.CreatedAt != nil && b.At.Before(*in.CreatedAt)) || by != "" && !isUUID(by) {
 			return nil, errImportInvalidBan
 		}
-		at := b.At.UTC()
-		acct.BannedAt, acct.BannedUntil, acct.BanReason = &at, b.Until, nullable(strings.TrimSpace(deref(b.Reason)))
+		acct.Banned, acct.BannedAt, acct.BannedUntil, acct.BanReason = true, utcTime(b.At), b.Until, nullable(strings.TrimSpace(deref(b.Reason)))
 		if by != "" {
 			by = strings.ToLower(by)
 			acct.BannedBy = &by
@@ -280,7 +281,8 @@ func (s *Engine) prepareImportRow(idx int, in iam.ImportUser) (*importRow, error
 	}
 	p.language = nullable(language)
 	if in.DeletedAt != nil {
-		if in.DeletedAt.After(now) {
+		// A merge also checks the creation it leaves (mergeImportRow).
+		if in.DeletedAt.After(now) || in.CreatedAt != nil && in.DeletedAt.Before(*in.CreatedAt) {
 			return nil, errImportInvalidDeletedAt
 		}
 		p.deletedAt = utcTime(in.DeletedAt)
@@ -330,7 +332,7 @@ func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool
 	q := db.New(tx)
 	// A merged ban or deletion is an authority change to an existing
 	// account: its lock precedes every name and account lock.
-	if merge && slices.ContainsFunc(chunk, func(p *importRow) bool { return p.in.BannedAt != nil || p.deletedAt != nil }) {
+	if merge && slices.ContainsFunc(chunk, func(p *importRow) bool { return p.in.Banned || p.deletedAt != nil }) {
 		if err = s.lockAuthority(ctx, tx); err != nil {
 			return err
 		}
@@ -458,7 +460,8 @@ func (s *Engine) resolveImportRows(ctx context.Context, st *permissionGroupStore
 			err := st.savepoint(ctx, func() error { return s.mergeImportRow(ctx, st, client, p, top.userID) })
 			if err != nil {
 				p.banned, p.revoked = false, nil
-				if code := errmodel.CodeOf(err); code == "" || code == errmodel.CodeInternalError {
+				var rejected importRejection
+				if code := errmodel.CodeOf(err); !errors.As(err, &rejected) && (code == "" || code == errmodel.CodeInternalError) {
 					return nil, err
 				}
 				p.out = importRejected(p.idx, importRejectReason(err))
@@ -533,14 +536,22 @@ func (s *Engine) importHits(ctx context.Context, q *db.Queries, rows []*importRo
 // account lacks, the row's providers and a password the account lacks; then
 // the row's ban and deletion, each as of its own instant. Identity, contacts
 // and verification stay as they are, and no ban or deletion is lifted or
-// altered.
+// altered. A ban or deletion before the creation the merge leaves rejects the
+// row.
 func (s *Engine) mergeImportRow(ctx context.Context, st *permissionGroupStore, client *river.Client[pgx.Tx], p *importRow, userID string) error {
 	q := db.New(st.q)
-	if err := q.ImportMergeUser(ctx, db.ImportMergeUserParams{TenantID: s.tenantKey(ctx),
+	created, err := q.ImportMergeUser(ctx, db.ImportMergeUserParams{TenantID: s.tenantKey(ctx),
 		ID: userID, PublicMetadata: []byte(p.metadata), CreatedAt: p.createdAt, LastLogin: p.lastLogin,
 		PreferredLanguage: p.language,
-	}); err != nil {
+	})
+	if err != nil {
 		return err
+	}
+	if created != nil && p.in.BannedAt != nil && p.in.BannedAt.Before(*created) {
+		return errImportInvalidBan
+	}
+	if created != nil && p.deletedAt != nil && p.deletedAt.Before(*created) {
+		return errImportInvalidDeletedAt
 	}
 	for _, l := range p.providers {
 		if _, err := s.linkProviderByIssuer(ctx, q, userID, l.Issuer, l.Provider, l.Subject, nullable(l.Email)); err != nil {
@@ -566,7 +577,7 @@ func (s *Engine) mergeImportRow(ctx context.Context, st *permissionGroupStore, c
 // it is in force and the account has none in force.
 func (s *Engine) mergeImportBan(ctx context.Context, st *permissionGroupStore, tx pgx.Tx, p *importRow, userID string) error {
 	b := p.in
-	if !banInForce(b.BannedAt, b.BannedUntil, time.Now()) {
+	if !banInForce(b.Banned, b.BannedUntil, time.Now()) {
 		return nil
 	}
 	q := db.New(tx)
@@ -585,7 +596,11 @@ func (s *Engine) mergeImportBan(ctx context.Context, st *permissionGroupStore, t
 	}
 	p.banned = true
 	banned := userEvent(iam.EventUserBanned, userID)
-	banned.Reason, banned.Until, banned.OccurredAt = deref(b.BanReason), utcTime(b.BannedUntil), b.BannedAt.UTC()
+	banned.Reason, banned.Until = deref(b.BanReason), utcTime(b.BannedUntil)
+	// A ban of unknown start is dated when recorded.
+	if b.BannedAt != nil {
+		banned.OccurredAt = b.BannedAt.UTC()
+	}
 	return st.record(ctx, banned)
 }
 
@@ -632,6 +647,7 @@ type importUserColumns struct {
 	Email             *string         `json:"email"`
 	PhoneNumber       *string         `json:"phone_number"`
 	Username          string          `json:"username"`
+	Banned            bool            `json:"banned"`
 	BannedAt          *time.Time      `json:"banned_at"`
 	BannedUntil       *time.Time      `json:"banned_until"`
 	BanReason         *string         `json:"ban_reason"`
@@ -670,7 +686,7 @@ func (s *Engine) insertImportRows(ctx context.Context, q *db.Queries, rows []*im
 	for i, r := range rows {
 		cols[i] = importUserColumns{
 			ID: r.id, Email: r.email, PhoneNumber: r.phone, Username: r.username,
-			BannedAt: pgTime(r.in.BannedAt), BannedUntil: pgTime(r.in.BannedUntil), BanReason: r.in.BanReason,
+			Banned: r.in.Banned, BannedAt: pgTime(r.in.BannedAt), BannedUntil: pgTime(r.in.BannedUntil), BanReason: r.in.BanReason,
 			PublicMetadata: json.RawMessage(r.metadata), CreatedAt: pgTime(r.createdAt), UpdatedAt: pgTime(&r.updatedAt),
 			LastLogin: pgTime(r.lastLogin), PreferredLanguage: r.language, DeletedAt: pgTime(r.deletedAt),
 		}

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Breaking:** a user's `created_at` is `string | null`: null when unknown, for an imported account whose source recorded none. The admin pages show it as "Unknown".
+- **Breaking:** a ban's `at` (`BanState`) is `string | null`: null when its start is unknown, for a ban another system imposed and recorded no start of. No admin page shows a ban's start.
 - **Breaking:** `readInvitation` answers `{ code, kind: "email" | "link" }` (`InvitationLink`, was `{ code, registers }`), which `AcceptInvitation`'s `invitation` takes. Either kind's code signs its holder up.
 - `AcceptInvitation` signs the visitor up with either kind of invitation; a sign-up the server answers at once (no email, or an emailed invitation registered at its own address) has no code step, and the page says when the new address is unverified. `MembersAdmin` says a link not sent by email is handed over privately: whoever uses it first gets the role.
 - `OwnerSetup` is the first administrator's page (`/setup` beneath AuthKit's `FrontendURL`): it spends the setup link the server logged (`readSetupToken(location.hash)`, `AuthClient.completeSetup`) on the owner account, then finishes the second-factor enrollment the owner role needs in place.

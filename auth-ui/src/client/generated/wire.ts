@@ -158,7 +158,7 @@ export type BanRequest = {
 }
 
 export type BanState = {
-  at: string
+  at: string | null
   until: string | null
   reason: string | null
   by: string | null

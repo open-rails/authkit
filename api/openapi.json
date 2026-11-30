@@ -8870,9 +8870,16 @@
         "type": "object",
         "properties": {
           "at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "RFC 3339, UTC"
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "RFC 3339, UTC"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "until": {
             "oneOf": [

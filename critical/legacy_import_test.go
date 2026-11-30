@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/open-rails/authkit"
+	"github.com/open-rails/authkit/auth"
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
 )
@@ -206,10 +207,12 @@ func TestCriticalLegacyImport(t *testing.T) {
 		const window = 30 * 24 * time.Hour
 		requested := time.Now().UTC().Add(-10 * 24 * time.Hour).Truncate(time.Microsecond)
 		expired := time.Now().UTC().Add(-45 * 24 * time.Hour).Truncate(time.Microsecond)
+		// The source's accounts began before their deletions (AK-J50-C05).
+		joined := time.Now().UTC().Add(-400 * 24 * time.Hour).Truncate(time.Microsecond)
 		rows := f.importRows(t, true,
-			iam.ImportUser{ID: pending.ID, Username: pending.Username, DeletedAt: &requested},
-			iam.ImportUser{ID: due.ID, Username: due.Username, DeletedAt: &expired},
-			iam.ImportUser{ID: owner.ID, Username: owner.Username, DeletedAt: &requested})
+			iam.ImportUser{ID: pending.ID, Username: pending.Username, CreatedAt: &joined, DeletedAt: &requested},
+			iam.ImportUser{ID: due.ID, Username: due.Username, CreatedAt: &joined, DeletedAt: &expired},
+			iam.ImportUser{ID: owner.ID, Username: owner.Username, CreatedAt: &joined, DeletedAt: &requested})
 		wantRow(t, rows[0], iam.ImportMerged, "")
 		wantRow(t, rows[1], iam.ImportMerged, "")
 		wantRow(t, rows[2], iam.ImportRejected, iam.ImportLastOwner)
@@ -266,13 +269,15 @@ func TestCriticalLegacyImport(t *testing.T) {
 	t.Run("AK-J50-C03_a_ban_keeps_its_legacy_start_on_a_new_or_an_existing_account", func(t *testing.T) {
 		f := newFixture(t)
 		began := time.Now().UTC().Add(-400 * 24 * time.Hour).Truncate(time.Microsecond)
+		// The source's accounts began before their bans (AK-J50-C07).
+		joined := began.Add(-24 * time.Hour)
 		reason := "legacy: disabled"
-		disabled := iam.BanState{At: began, Reason: &reason}
+		disabled := iam.BanState{At: &began, Reason: &reason}
 		wantBan := func(id string, by *string) {
 			t.Helper()
 			u, err := f.auth.User(t.Context(), iam.UserByID(id))
 			noError(t, err)
-			if b := u.Ban; b == nil || !b.At.Equal(began) || b.Until != nil || b.Reason == nil || *b.Reason != reason || !equalPtr(b.By, by) || u.ExpiredBan != nil {
+			if b := u.Ban; b == nil || b.At == nil || !b.At.Equal(began) || b.Until != nil || b.Reason == nil || *b.Reason != reason || !equalPtr(b.By, by) || u.ExpiredBan != nil {
 				t.Fatalf("ban %+v, want the open-ended %q from %s by %v", u.Ban, reason, began, by)
 			}
 		}
@@ -285,7 +290,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 		token := f.signIn(t, live)
 		byBanner := disabled
 		byBanner.By = &banner.ID
-		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, Ban: &byBanner})[0], iam.ImportMerged, "")
+		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, CreatedAt: &joined, Ban: &byBanner})[0], iam.ImportMerged, "")
 		wantBan(live.ID, &banner.ID)
 		cl, err := verifyToken(t, f.auth, token.AccessToken)
 		noError(t, err)
@@ -298,27 +303,318 @@ func TestCriticalLegacyImport(t *testing.T) {
 		}
 		// A ban in force is kept; a ban already over changes nothing.
 		until := time.Now().UTC().Add(7 * 24 * time.Hour)
-		other := iam.BanState{At: began.Add(24 * time.Hour), Until: &until}
+		otherStart := began.Add(24 * time.Hour)
+		other := iam.BanState{At: &otherStart, Until: &until}
 		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, Ban: &other})[0], iam.ImportMerged, "")
 		wantBan(live.ID, &banner.ID)
 		over := time.Now().UTC().Add(-time.Hour)
 		lapsed := f.user(t)
-		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: lapsed.ID, Username: lapsed.Username, Ban: &iam.BanState{At: began, Until: &over}})[0], iam.ImportMerged, "")
+		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: lapsed.ID, Username: lapsed.Username, CreatedAt: &joined, Ban: &iam.BanState{At: &began, Until: &over}})[0], iam.ImportMerged, "")
 		if u, err := f.auth.User(t.Context(), iam.UserByID(lapsed.ID)); err != nil || u.Ban != nil || u.ExpiredBan != nil {
 			t.Fatalf("a lapsed ban was imposed on an existing account: %v", err)
 		}
 		f.signIn(t, lapsed)
 		// A ban cannot begin after the import, on a new account or an existing one.
-		future := iam.BanState{At: time.Now().Add(time.Hour), Reason: &reason}
+		later := time.Now().Add(time.Hour)
+		future := iam.BanState{At: &later, Reason: &reason}
 		wantRow(t, f.importRows(t, false, iam.ImportUser{Username: "futureban", Ban: &future})[0], iam.ImportRejected, iam.ImportInvalidBan)
 		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: lapsed.ID, Username: lapsed.Username, Ban: &future})[0], iam.ImportRejected, iam.ImportInvalidBan)
 		// The last owner of a group is refused and left as it was.
 		_, owner, _ := f.ownedGroup(t)
-		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: owner.ID, Username: owner.Username, Ban: &disabled})[0], iam.ImportRejected, iam.ImportLastOwner)
+		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: owner.ID, Username: owner.Username, CreatedAt: &joined, Ban: &disabled})[0], iam.ImportRejected, iam.ImportLastOwner)
 		if u, err := f.auth.User(t.Context(), iam.UserByID(owner.ID)); err != nil || u.Ban != nil {
 			t.Fatalf("the group's last owner was banned: %v", err)
 		}
 	})
+	t.Run("AK-J50-C04_a_ban_of_unknown_start_stays_unknown_wherever_it_is_read_and_is_enforced_from_its_import", func(t *testing.T) {
+		target := newSCIMTarget()
+		f := newFixture(t, withTarget(target)...)
+		f.startFleet(t)
+		f.synced(t)
+		_, session := f.rootOwner(t)
+		live := f.user(t)
+		target.await(t, live.ID)
+		token := f.signIn(t, live)
+		proof := f.resetProof(t, live.Email)
+		reason := "legacy: disabled"
+		unknown := iam.BanState{Reason: &reason}
+		// A new account takes it as it is; an existing one by a merge.
+		before := time.Now()
+		inserted := f.importRows(t, false, iam.ImportUser{Username: "disabledundated", Ban: &unknown})[0]
+		wantRow(t, inserted, iam.ImportInserted, "")
+		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, Ban: &unknown})[0], iam.ImportMerged, "")
+		after := time.Now()
+		banned := []string{inserted.UserID, live.ID}
+		for _, id := range banned {
+			u, err := f.auth.User(t.Context(), iam.UserByID(id))
+			noError(t, err)
+			if b := u.Ban; b == nil || banStart(t, b) != "null" || b.Until != nil || b.Reason == nil || *b.Reason != reason || b.By != nil || u.ExpiredBan != nil {
+				t.Fatalf("ban of %s is %+v, want the open-ended %q of unknown start", id, u.Ban, reason)
+			}
+			var entry struct {
+				Ban map[string]json.RawMessage `json:"ban"`
+			}
+			r := f.call(t, "GET", "/admin/users/"+id, session.AccessToken, nil)
+			r.want(t, http.StatusOK, "")
+			decode(t, r.body, &entry)
+			if string(entry.Ban["at"]) != "null" {
+				t.Fatalf("GET /admin/users/{id} answered %s", r.body)
+			}
+		}
+		// In force: listed as banned, never as active, at the same unknown start.
+		var list struct {
+			Data []struct {
+				ID  string                     `json:"id"`
+				Ban map[string]json.RawMessage `json:"ban"`
+			} `json:"data"`
+		}
+		r := f.call(t, "GET", "/admin/users?status=banned", session.AccessToken, nil)
+		r.want(t, http.StatusOK, "")
+		decode(t, r.body, &list)
+		var listed []string
+		for _, e := range list.Data {
+			if string(e.Ban["at"]) != "null" {
+				t.Fatalf("GET /admin/users?status=banned answered %s", r.body)
+			}
+			listed = append(listed, e.ID)
+		}
+		slices.Sort(listed)
+		slices.Sort(banned)
+		if !slices.Equal(listed, banned) {
+			t.Fatalf("status=banned lists %v, want %v", listed, banned)
+		}
+		active, err := f.auth.ListUsers(t.Context(), iam.UserQuery{Status: iam.UserStatusActive})
+		noError(t, err)
+		for _, e := range active.Items {
+			if slices.Contains(banned, e.ID) {
+				t.Fatalf("status=active lists the banned %s", e.ID)
+			}
+		}
+		// Enforced at once: the session is revoked, sign-in refused, and the
+		// directory sees both inactive.
+		cl, err := verifyToken(t, f.auth, token.AccessToken)
+		noError(t, err)
+		if !errors.Is(f.auth.CheckSession(t.Context(), cl), iam.ErrSessionRevoked) {
+			t.Fatal("the banned account's session survived")
+		}
+		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": live.Email, "password": live.Password}).want(t, http.StatusUnauthorized, "user_banned")
+		for _, id := range banned {
+			eventually(t, "the directory deactivating "+id, func() bool {
+				active, held := target.active(id)
+				return held && !active
+			})
+		}
+		// An event is never undated: user.banned is when AuthKit recorded it.
+		if e := f.userEvent(t, iam.EventUserBanned, live.ID); e.OccurredAt.Before(before) || e.OccurredAt.After(after) || e.Reason != reason {
+			t.Fatalf("user.banned is %+v, want reason %q recorded between %s and %s", e, reason, before, after)
+		}
+		// The ban voided proofs issued before it, as a dated one does.
+		noError(t, f.auth.Unban(t.Context(), iam.SystemIdentity(), live.ID))
+		f.call(t, "POST", "/password/reset/confirm", "", map[string]string{"token": proof, "new_password": "Pre-ban-reset-password-6"}).want(t, http.StatusBadRequest, "invalid_link")
+		f.signIn(t, live)
+	})
+	t.Run("AK-J50-C05_a_deletion_before_the_accounts_creation_is_invalid_and_leaves_it_as_it_was", func(t *testing.T) {
+		f := newFixture(t)
+		f.startFleet(t)
+		created := time.Date(2019, 6, 1, 0, 0, 0, 0, time.UTC)
+		earlier := created.Add(-24 * time.Hour)
+		// A new account: before its own creation is invalid, at it is not, and
+		// an unknown creation refuses nothing.
+		rows := f.importRows(t, false,
+			iam.ImportUser{Username: "deletedbeforecreated", CreatedAt: &created, DeletedAt: &earlier},
+			iam.ImportUser{Username: "deletedascreated", CreatedAt: &created, DeletedAt: &created},
+			iam.ImportUser{Username: "deletedundated", DeletedAt: &earlier})
+		wantRow(t, rows[0], iam.ImportRejected, iam.ImportInvalidDeletedAt)
+		wantRow(t, rows[1], iam.ImportInserted, "")
+		wantRow(t, rows[2], iam.ImportInserted, "")
+		// An existing account created now: an hour ago is before it.
+		live := f.user(t)
+		token := f.signIn(t, live)
+		hourAgo := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+		future := time.Now().UTC().Add(time.Hour)
+		for _, at := range []time.Time{hourAgo, future} {
+			wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, DeletedAt: &at, PublicMetadata: map[string]any{"refused": true}})[0], iam.ImportRejected, iam.ImportInvalidDeletedAt)
+		}
+		u, err := f.auth.User(t.Context(), iam.UserByID(live.ID))
+		noError(t, err)
+		if u.DeletedAt != nil || u.PublicMetadata["refused"] != nil {
+			t.Fatalf("a refused merge changed the account: %+v", u)
+		}
+		cl, err := verifyToken(t, f.auth, token.AccessToken)
+		noError(t, err)
+		noError(t, f.auth.CheckSession(t.Context(), cl))
+		// The merge compares with the creation it leaves: the row's earlier one.
+		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, CreatedAt: &created, DeletedAt: &hourAgo})[0], iam.ImportMerged, "")
+		got, err := f.auth.User(t.Context(), iam.UserByID(live.ID), authkit.IncludeDeleted())
+		noError(t, err)
+		if got.DeletedAt == nil || !got.DeletedAt.Equal(hourAgo) {
+			t.Fatalf("deleted at %v, want %s", got.DeletedAt, hourAgo)
+		}
+	})
+	t.Run("AK-J50-C06_the_hosts_ban_of_unknown_start_is_stored_as_unknown_and_replaces_one_in_force", func(t *testing.T) {
+		f := newFixture(t)
+		reason := "legacy: deletion requested"
+		wantBan := func(id string, start *time.Time, until *time.Time, reason string) {
+			t.Helper()
+			u, err := f.auth.User(t.Context(), iam.UserByID(id))
+			noError(t, err)
+			b := u.Ban
+			if b == nil || (b.At == nil) != (start == nil) || b.At != nil && !b.At.Equal(*start) || (b.Until == nil) != (until == nil) || b.Until != nil && !b.Until.Equal(*until) || b.Reason == nil || *b.Reason != reason || b.By != nil {
+				t.Fatalf("ban of %s is %+v, want %q from %v until %v", id, b, reason, start, until)
+			}
+		}
+		live := f.user(t)
+		token := f.signIn(t, live)
+		before := time.Now()
+		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), live.ID, iam.Ban{Reason: reason, StartUnknown: true}))
+		after := time.Now()
+		wantBan(live.ID, nil, nil, reason)
+		cl, err := verifyToken(t, f.auth, token.AccessToken)
+		noError(t, err)
+		if !errors.Is(f.auth.CheckSession(t.Context(), cl), iam.ErrSessionRevoked) {
+			t.Fatal("the banned account's session survived")
+		}
+		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": live.Email, "password": live.Password}).want(t, http.StatusUnauthorized, "user_banned")
+		if e := f.userEvent(t, iam.EventUserBanned, live.ID); e.OccurredAt.Before(before) || e.OccurredAt.After(after) {
+			t.Fatalf("user.banned occurred at %s, want when recorded", e.OccurredAt)
+		}
+		// KeepExisting keeps the ban in force as it is.
+		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), live.ID, iam.Ban{Reason: "another", KeepExisting: true, StartUnknown: true}))
+		wantBan(live.ID, nil, nil, reason)
+		// It replaces a dated ban in force, start and all.
+		began := time.Now().UTC().Add(-30 * 24 * time.Hour).Truncate(time.Microsecond)
+		joined := began.Add(-24 * time.Hour)
+		old := "legacy: disabled"
+		dated := f.user(t)
+		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: dated.ID, Username: dated.Username, CreatedAt: &joined, Ban: &iam.BanState{At: &began, Reason: &old}})[0], iam.ImportMerged, "")
+		wantBan(dated.ID, &began, nil, old)
+		until := time.Now().UTC().Add(7 * 24 * time.Hour).Truncate(time.Microsecond)
+		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), dated.ID, iam.Ban{Reason: reason, Until: &until, StartUnknown: true}))
+		wantBan(dated.ID, nil, &until, reason)
+		// Without it a ban begins now.
+		before = time.Now().UTC().Truncate(time.Microsecond)
+		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), dated.ID, iam.Ban{Reason: reason}))
+		u, err := f.auth.User(t.Context(), iam.UserByID(dated.ID))
+		noError(t, err)
+		if b := u.Ban; b == nil || b.At == nil || b.At.Before(before) || b.At.After(time.Now()) {
+			t.Fatalf("a ban without StartUnknown is %+v, want one beginning now", b)
+		}
+	})
+	t.Run("AK-J50-C07_a_ban_start_before_the_accounts_creation_is_invalid_and_leaves_it_as_it_was", func(t *testing.T) {
+		f := newFixture(t)
+		created := time.Date(2019, 6, 1, 0, 0, 0, 0, time.UTC)
+		earlier := created.Add(-24 * time.Hour)
+		reason := "legacy: subscription"
+		ban := func(at time.Time) *iam.BanState { return &iam.BanState{At: &at, Reason: &reason} }
+		// A new account: before its own creation is invalid, at it is not, and
+		// an unknown creation refuses nothing.
+		rows := f.importRows(t, false,
+			iam.ImportUser{Username: "bannedbeforecreated", CreatedAt: &created, Ban: ban(earlier)},
+			iam.ImportUser{Username: "bannedascreated", CreatedAt: &created, Ban: ban(created)},
+			iam.ImportUser{Username: "bannedundated", Ban: ban(earlier)})
+		wantRow(t, rows[0], iam.ImportRejected, iam.ImportInvalidBan)
+		wantRow(t, rows[1], iam.ImportInserted, "")
+		wantRow(t, rows[2], iam.ImportInserted, "")
+		// An existing account created now: an hour ago is before it, and the
+		// refused merge changes nothing.
+		live := f.user(t)
+		token := f.signIn(t, live)
+		hourAgo := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, Ban: ban(hourAgo), PublicMetadata: map[string]any{"refused": true}})[0], iam.ImportRejected, iam.ImportInvalidBan)
+		u, err := f.auth.User(t.Context(), iam.UserByID(live.ID))
+		noError(t, err)
+		if u.Ban != nil || u.PublicMetadata["refused"] != nil {
+			t.Fatalf("a refused merge changed the account: %+v", u)
+		}
+		cl, err := verifyToken(t, f.auth, token.AccessToken)
+		noError(t, err)
+		noError(t, f.auth.CheckSession(t.Context(), cl))
+		// The merge compares with the creation it leaves: the row's earlier one.
+		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, CreatedAt: &created, Ban: ban(hourAgo)})[0], iam.ImportMerged, "")
+		if u, err = f.auth.User(t.Context(), iam.UserByID(live.ID)); err != nil || u.Ban == nil || u.Ban.At == nil || !u.Ban.At.Equal(hourAgo) {
+			t.Fatalf("merged ban is %+v, want one from %s: %v", u.Ban, hourAgo, err)
+		}
+	})
+	t.Run("AK-J50-C08_the_hosts_ban_keeps_a_known_past_start_and_nobody_else_states_one", func(t *testing.T) {
+		f := newFixture(t)
+		reason := "legacy: subscription"
+		joined := time.Now().UTC().Add(-400 * 24 * time.Hour).Truncate(time.Microsecond)
+		began := time.Now().UTC().Add(-30 * 24 * time.Hour).Truncate(time.Microsecond)
+		live := f.user(t)
+		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, CreatedAt: &joined})[0], iam.ImportMerged, "")
+		token := f.signIn(t, live)
+		wantBan := func(until *time.Time) {
+			t.Helper()
+			u, err := f.auth.User(t.Context(), iam.UserByID(live.ID))
+			noError(t, err)
+			b := u.Ban
+			if b == nil || b.At == nil || !b.At.Equal(began) || (b.Until == nil) != (until == nil) || b.Until != nil && !b.Until.Equal(*until) || b.Reason == nil || *b.Reason != reason || b.By != nil {
+				t.Fatalf("ban is %+v, want %q from %s until %v", b, reason, began, until)
+			}
+		}
+		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), live.ID, iam.Ban{Reason: reason, At: &began}))
+		wantBan(nil)
+		cl, err := verifyToken(t, f.auth, token.AccessToken)
+		noError(t, err)
+		if !errors.Is(f.auth.CheckSession(t.Context(), cl), iam.ErrSessionRevoked) {
+			t.Fatal("the banned account's session survived")
+		}
+		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": live.Email, "password": live.Password}).want(t, http.StatusUnauthorized, "user_banned")
+		if e := f.userEvent(t, iam.EventUserBanned, live.ID); !e.OccurredAt.Equal(began) {
+			t.Fatalf("user.banned occurred at %s, want %s", e.OccurredAt, began)
+		}
+		// Legacy extending the ban: it replaces the one in force, start kept.
+		until := time.Now().UTC().Add(7 * 24 * time.Hour).Truncate(time.Microsecond)
+		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), live.ID, iam.Ban{Reason: reason, At: &began, Until: &until}))
+		wantBan(&until)
+		// Refused, the ban left as it was: a start in the future, before the
+		// account's creation, beside StartUnknown, or from an administrator.
+		_, session := f.rootOwner(t)
+		admin := f.identity(t, session.AccessToken)
+		future, beforeCreation := time.Now().Add(time.Hour), joined.Add(-24*time.Hour)
+		for name, c := range map[string]struct {
+			who   auth.Identity
+			ban   iam.Ban
+			param string
+		}{
+			"future":                      {iam.SystemIdentity(), iam.Ban{Reason: "x", At: &future}, "at"},
+			"before creation":             {iam.SystemIdentity(), iam.Ban{Reason: "x", At: &beforeCreation}, "at"},
+			"both":                        {iam.SystemIdentity(), iam.Ban{Reason: "x", At: &began, StartUnknown: true}, "at"},
+			"administrator":               {admin, iam.Ban{Reason: "x", At: &began}, "at"},
+			"administrator unknown start": {admin, iam.Ban{Reason: "x", StartUnknown: true}, "start_unknown"},
+		} {
+			err := f.auth.Ban(t.Context(), c.who, live.ID, c.ban)
+			if e, ok := iam.AsError(err); !ok || e.Code() != "invalid_request" || e.Param() != c.param {
+				t.Fatalf("%s: Ban answered %v, want invalid_request on %s", name, err, c.param)
+			}
+			wantBan(&until)
+		}
+		// The HTTP route takes no start: an administrator's ban begins now.
+		f.call(t, "PUT", "/admin/users/"+live.ID+"/ban", session.AccessToken, map[string]any{"reason": "x", "at": began}).want(t, http.StatusBadRequest, "invalid_request")
+		wantBan(&until)
+	})
+}
+
+// banStart is a ban's start as its JSON carries it: null when unknown.
+func banStart(t *testing.T, b *iam.BanState) string {
+	t.Helper()
+	raw, err := json.Marshal(b)
+	noError(t, err)
+	var fields map[string]json.RawMessage
+	noError(t, json.Unmarshal(raw, &fields))
+	return string(fields["at"])
+}
+
+// active is whether the target holds userID, and as active.
+func (s *scimTarget) active(userID string) (active, held bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.users {
+		if u.ExternalID == userID {
+			return u.Active != nil && *u.Active, true
+		}
+	}
+	return false, false
 }
 
 func equalPtr(a, b *string) bool {

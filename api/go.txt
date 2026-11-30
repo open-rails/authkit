@@ -1115,11 +1115,13 @@ pkg authkit/iam, type AgreementRef struct, Version string `json:"version"`
 pkg authkit/iam, type AppRef struct
 pkg authkit/iam, type ApplicationTrustRoot string
 pkg authkit/iam, type Ban struct
+pkg authkit/iam, type Ban struct, At *time.Time
 pkg authkit/iam, type Ban struct, KeepExisting bool
 pkg authkit/iam, type Ban struct, Reason string
+pkg authkit/iam, type Ban struct, StartUnknown bool
 pkg authkit/iam, type Ban struct, Until *time.Time
 pkg authkit/iam, type BanState struct
-pkg authkit/iam, type BanState struct, At time.Time `json:"at" yaml:"at"`
+pkg authkit/iam, type BanState struct, At *time.Time `json:"at" yaml:"at"`
 pkg authkit/iam, type BanState struct, By *string `json:"by" yaml:"by"`
 pkg authkit/iam, type BanState struct, Reason *string `json:"reason" yaml:"reason"`
 pkg authkit/iam, type BanState struct, Until *time.Time `json:"until" yaml:"until"`
