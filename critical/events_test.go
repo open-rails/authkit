@@ -3,6 +3,7 @@ package critical_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -22,6 +23,17 @@ func TestCriticalRetainedEvents(t *testing.T) {
 	t.Parallel()
 	t.Run("AK-J26-C01_commit_order_and_rollback_never_create_a_skip_window", func(t *testing.T) {
 		f := newFixture(t)
+		// Name claims serialize by stripe (lock_name_claims), one name in 256
+		// alike: the overtaker's name is outside the open transaction's.
+		stripe := func(name string) (n int) {
+			noError(t, f.pool.QueryRow(t.Context(), `SELECT (hashtextextended(id::text || ':user::' || $1, 631335) & 255)::int FROM `+
+				pgx.Identifier{f.schema, "tenants"}.Sanitize(), name).Scan(&n))
+			return n
+		}
+		overtaker := "secondcommit"
+		for i := 0; stripe(overtaker) == stripe("firstcommit"); i++ {
+			overtaker = fmt.Sprintf("secondcommit%d", i)
+		}
 		initial, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Types: []string{"user.registered"}})
 		noError(t, err)
 		tx, err := f.pool.Begin(t.Context())
@@ -31,7 +43,7 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		noError(t, err)
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
-		second, err := f.auth.CreateUser(ctx, iam.NewUser{Email: "second-commit@example.com", Username: "secondcommit", EmailVerified: true})
+		second, err := f.auth.CreateUser(ctx, iam.NewUser{Email: "second-commit@example.com", Username: overtaker, EmailVerified: true})
 		noError(t, err)
 		visible, err := f.auth.ListEvents(t.Context(), iam.EventQuery{After: initial.NextCursor, Types: []string{"user.registered"}})
 		noError(t, err)
