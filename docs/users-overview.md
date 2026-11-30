@@ -46,4 +46,15 @@ Over HTTP, `GET /auth/v1/admin/metrics/users?from=2026-11-01&to=2026-11-30` need
 
 ## In the admin
 
-auth-ui's `UsersAdmin` shows the overview at `basePath/overview`: headline tiles (registrations today, DAU, MAU, stickiness) and a daily chart over 7, 30, 90 or 365 days. Each figure's info icon defines it.
+auth-ui's `UsersAdmin` shows the overview at `basePath/overview`: headline tiles (registrations today, DAU, MAU, stickiness) and a daily chart over 7, 30, 90 or 365 days, with a table view. Each figure's info icon defines it.
+
+A host's admin can show the same pieces on its own page, beside billing's tiles for example. `UsersOverviewTiles`, `UsersOverviewChart` and `UsersOverview` (both) take the admin components' props without routing, and need no console or router:
+
+```tsx
+import { UsersOverviewChart, UsersOverviewTiles } from "@openrails/auth-ui/admin"
+
+<UsersOverviewTiles auth={auth} />
+<UsersOverviewChart auth={auth} days={90} />
+```
+
+`auth` is the signed-in person's client, as for `UsersAdmin`; `baseUrl` and `tenantId` select another mount or tenant directory. The tiles are neutral cards that inherit the host's shadcn tokens, and the chart's columns take `--chart-1`. See [auth-ui's admin components](../auth-ui/README.md#users-overview).

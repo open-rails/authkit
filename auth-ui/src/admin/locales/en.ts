@@ -405,6 +405,42 @@ export const en = {
     },
     deviceOn: "{browser} on {os}",
   },
+  overview: {
+    title: "Overview",
+    today: "Today",
+    about: "About {figure}",
+    utc: "Days are UTC dates.",
+    registeredToday: "Registrations today",
+    importedToday: "{count} imported",
+    activeToday: "Active today",
+    monthlyActive: "Monthly active",
+    weeklyActive: "{count} in the last 7 days",
+    stickiness: "Stickiness",
+    active: "Active accounts",
+    signedIn: "Signed in",
+    registered: "Registrations",
+    imported: "Imported",
+    activeInfo:
+      "Accounts that made a signed-in request, signed in or refreshed their session that day, each counted once.",
+    signedInInfo:
+      "Accounts that signed in that day, each counted once: part of the active accounts.",
+    registeredInfo:
+      "Accounts created that day. Accounts an import brought in are not registrations; they are counted as imported.",
+    importedInfo:
+      "Accounts an import brought in that day, whenever they were created at their source.",
+    monthlyActiveInfo:
+      "Accounts active on at least one of the last 30 days, each counted once.",
+    stickinessInfo:
+      "The last 30 days' average daily active accounts divided by the monthly active accounts: the share of them back on a typical day.",
+    perDay: "Per day",
+    range: "Range",
+    lastDays: "Last {count} days",
+    figure: "Figure",
+    showTable: "Show as table",
+    hideTable: "Hide table",
+    date: "Date",
+    chartLabel: "{figure} per day, {from} to {to}",
+  },
   summary: {
     title: "Account",
     open: "Open account",

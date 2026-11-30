@@ -47,6 +47,13 @@ export {
 } from "./remote-applications.tsx"
 export { UsersAdmin, type UsersAdminProps } from "./users.tsx"
 export {
+  UsersOverview,
+  UsersOverviewChart,
+  UsersOverviewTiles,
+  type UsersOverviewChartProps,
+  type UsersOverviewProps,
+} from "./overview.tsx"
+export {
   UserAccountSummary,
   type UserAccountSummaryProps,
 } from "./user-summary.tsx"

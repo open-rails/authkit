@@ -733,6 +733,22 @@ invalidating the operator's session. `createAdminClient` accepts the same
 optional `tenantId` when used directly. Continue keying the admin mount by the
 source account/session when that identity changes.
 
+### Users overview
+
+`UsersAdmin`'s `basePath/overview` shows a tenant's registrations and active users: tiles for registrations today, daily active users (DAU), monthly active users (MAU, with the last 7 days' beside it) and stickiness (average DAU ÷ MAU), and a daily chart of active, signed-in, registered or imported accounts over 7, 30, 90 or 365 days, with a table view. Each figure's info icon defines it; days are UTC dates. It needs `root:users:read` (or `tenant:users:read` with `tenantId`), and reads `GET /admin/metrics/users` ([users overview](../docs/users-overview.md)).
+
+A host's own dashboard, such as one beside billing's tiles, places the pieces itself. They take the admin components' props without routing (`auth`, `baseUrl`, `tenantId`, `language`, `messages`, `appearance`, `className`), so they render anywhere on the page:
+
+```tsx
+import { UsersOverview, UsersOverviewChart, UsersOverviewTiles } from "@openrails/auth-ui/admin"
+
+<UsersOverviewTiles auth={auth} />
+<UsersOverviewChart auth={auth} days={90} /> // 7, 30 (default), 90 or 365
+<UsersOverview auth={auth} /> // both, sharing one read
+```
+
+The tiles are neutral cards (an uppercase muted label, its info icon, the figure), and the chart's columns take the host's `--chart-1` token under `theme: "inherit"`, else `--primary`.
+
 ## Solana
 
 ```ts

@@ -34,7 +34,8 @@
     "AK-UI-32",
     "AK-UI-33",
     "AK-UI-34",
-    "AK-UI-35"
+    "AK-UI-35",
+    "AK-UI-36"
   ],
   "requiredScenarioIDs": [
     "AK-J29-C01",
@@ -70,6 +71,7 @@
     "AdminClient.setRootRole",
     "AdminClient.unbanUser",
     "AdminClient.updateRole",
+    "AdminClient.userMetrics",
     "AuthClient.abandonRegistration",
     "AuthClient.addTwoFactorFactor",
     "AuthClient.authFetch",
