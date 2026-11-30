@@ -220,7 +220,13 @@ export function createIssuerClient(options: IssuerClientOptions) {
     persist
       ? idbGet<Stored>("issuer-sessions", id).catch(() => undefined)
       : refreshToken
-        ? { refreshToken, idToken, idTokenExpiresAt, user: user ?? undefined }
+        ? {
+            refreshToken,
+            idToken,
+            idTokenExpiresAt,
+            user: user ?? undefined,
+            bound,
+          }
         : undefined
 
   const save = async (s: Stored | null) => {
