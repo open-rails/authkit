@@ -53,10 +53,14 @@ func (s *Service) signInKey(w http.ResponseWriter, r *http.Request) (*http.Reque
 	if len(r.Header.Values("DPoP")) == 0 {
 		return r, true
 	}
-	jkt, err := dpop.Verify(r, dpop.Check{URL: s.requestURL(r), Replay: s.replays.Claim})
+	jkt, err := s.verifyDPoP(w, r, dpop.Check{URL: s.requestURL(r)})
 	switch {
 	case errors.Is(err, dpop.ErrReplayUnavailable):
 		s.serverErr(w, "dpop_replay_unavailable", err)
+		return r, false
+	case errors.Is(err, dpop.ErrNonceRequired):
+		w.Header().Set("WWW-Authenticate", `DPoP error="use_dpop_nonce", algs="ES256"`)
+		s.fail(w, errmodel.CodeUseDPoPNonce)
 		return r, false
 	case err != nil:
 		w.Header().Set("WWW-Authenticate", `DPoP error="invalid_dpop_proof", algs="ES256"`)
@@ -64,6 +68,23 @@ func (s *Service) signInKey(w http.ResponseWriter, r *http.Request) (*http.Reque
 		return r, false
 	}
 	return r.WithContext(authflow.WithDPoPKey(r.Context(), jkt)), true
+}
+
+// verifyDPoP verifies r's proof against c with this server's replay store
+// and nonces, and returns its key's thumbprint. The nonce the client is to
+// use next goes in the response's DPoP-Nonce: a refusal's to retry with, or
+// a fresher one (RFC 9449 §8.2).
+func (s *Service) verifyDPoP(w http.ResponseWriter, r *http.Request, c dpop.Check) (string, error) {
+	c.Replay, c.Nonces = s.replays.Claim, s.nonces
+	proof, err := dpop.Verify(r, c)
+	var challenge *dpop.NonceChallenge
+	switch {
+	case errors.As(err, &challenge):
+		w.Header().Set("DPoP-Nonce", challenge.Nonce)
+	case err == nil && proof.Nonce != "":
+		w.Header().Set("DPoP-Nonce", proof.Nonce)
+	}
+	return proof.Thumbprint, err
 }
 
 // requestURL is where clients reach r: the issuer plus r's path

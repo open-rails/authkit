@@ -22,16 +22,42 @@ var (
 	ErrInvalidProof      = errors.New("invalid DPoP proof")
 	ErrReplay            = errors.New("DPoP proof already used")
 	ErrReplayUnavailable = errors.New("DPoP replay protection unavailable")
-	// ErrNonceRequired refuses an otherwise valid proof without a current
-	// server nonce (RFC 9449 §8); the client retries with a fresh one.
+	// ErrNonceRequired refuses an otherwise valid proof that needs a current
+	// server nonce (RFC 9449 §8, §9); it is a *NonceChallenge.
 	ErrNonceRequired = errors.New("DPoP nonce required")
+)
+
+// NonceChallenge refuses a proof that needs a current server nonce: it has
+// none where one is required or its iat is out of the window, or its nonce
+// is not current. The client retries with Nonce.
+type NonceChallenge struct{ Nonce string }
+
+func (c *NonceChallenge) Error() string { return ErrNonceRequired.Error() }
+func (c *NonceChallenge) Unwrap() error { return ErrNonceRequired }
+
+const (
+	// iatWindow is how far a proof's iat may be from the server's clock when
+	// no nonce judges it (RFC 9449 §11.1).
+	iatWindow = 60
+	// nonceReplayTTL keeps a proof judged by its nonce spent for as long as
+	// any nonce can be current.
+	nonceReplayTTL = NonceLifetime + nonceIssuedAhead + time.Second
 )
 
 // ReplayGuard atomically claims key until ttl elapses. It returns true only
 // for the first claim. All receiver replicas must share the same store. Errors
 // must fail closed; implementations must not evict live claims to admit others.
-// Keys are fixed-size SHA-256 digests; ttl is at most 121 seconds.
+// Keys are fixed-size SHA-256 digests; ttl is at most nonceReplayTTL.
 type ReplayGuard func(ctx context.Context, key string, ttl time.Duration) (bool, error)
+
+// Proof is a verified proof.
+type Proof struct {
+	// Thumbprint is its key's RFC 7638 thumbprint (unpadded base64url).
+	Thumbprint string
+	// Nonce is a fresher server nonce for the response's DPoP-Nonce (RFC
+	// 9449 §8.2): the proof's own is past half its lifetime. "" for none.
+	Nonce string
+}
 
 // Check is what a proof must match.
 type Check struct {
@@ -45,15 +71,20 @@ type Check struct {
 	// proof's key.
 	Thumbprint string
 	Replay     ReplayGuard
-	// Nonces, when set, requires a current server nonce.
+	// Nonces issues and checks server nonces. A proof carrying one is judged
+	// fresh by it, however far its iat is off (RFC 9449 §4.3, §11.1); one
+	// without, by its iat, and refused with a nonce to retry with when that
+	// is out of the window. Nil judges every proof by its iat.
 	Nonces NonceSource
+	// RequireNonce refuses every proof without a current nonce.
+	RequireNonce bool
 }
 
-// Verify verifies exactly one DPoP header against c and the request method,
-// and returns the proof key's RFC 7638 thumbprint (unpadded base64url). Call
-// only after authenticating the access token.
-func Verify(r *http.Request, c Check) (string, error) {
-	const zero = ""
+// Verify verifies exactly one DPoP header against c and the request method.
+// A refusal for want of a nonce is a *NonceChallenge. Call only after
+// authenticating the access token.
+func Verify(r *http.Request, c Check) (Proof, error) {
+	var zero Proof
 	if r == nil || len(c.AccessToken) > 32<<10 || len(r.Header.Values("DPoP")) != 1 {
 		return zero, ErrInvalidProof
 	}
@@ -91,10 +122,6 @@ func Verify(r *http.Request, c Check) (string, error) {
 	if err := json.Unmarshal(claims["iat"], &iat); err != nil {
 		return zero, ErrInvalidProof
 	}
-	now := time.Now()
-	if iat < now.Unix()-60 || iat > now.Unix()+60 {
-		return zero, ErrInvalidProof
-	}
 	if c.AccessToken == "" {
 		if _, ok := claims["ath"]; ok {
 			return zero, ErrInvalidProof
@@ -105,25 +132,46 @@ func Verify(r *http.Request, c Check) (string, error) {
 	if c.Thumbprint != "" && c.Thumbprint != thumbprint {
 		return zero, ErrInvalidProof
 	}
-	if c.Nonces != nil && !c.Nonces.Valid(r.Context(), jws.String(claims["nonce"])) {
-		return zero, ErrNonceRequired
+	ctx, now := r.Context(), time.Now()
+	nonce := jws.String(claims["nonce"])
+	var ttl time.Duration
+	var next string
+	switch {
+	case c.Nonces != nil && (nonce != "" || c.RequireNonce):
+		// The nonce's issue time, on the server's clock, is when the proof
+		// was made at the earliest.
+		issued, ok := c.Nonces.Issued(ctx, nonce)
+		if !ok {
+			return zero, &NonceChallenge{Nonce: c.Nonces.Issue(ctx)}
+		}
+		if now.Sub(issued) > NonceLifetime/2 {
+			next = c.Nonces.Issue(ctx)
+		}
+		ttl = nonceReplayTTL
+	case iat < now.Unix()-iatWindow || iat > now.Unix()+iatWindow:
+		if c.Nonces == nil {
+			return zero, ErrInvalidProof
+		}
+		return zero, &NonceChallenge{Nonce: c.Nonces.Issue(ctx)}
+	default:
+		// Round up to whole seconds so millisecond-resolution stores cannot
+		// expire a replay claim just before the last accepted fractional
+		// second.
+		ttl = time.Duration(iat+iatWindow+1-now.Unix()) * time.Second
 	}
 	if c.Replay == nil {
 		return zero, ErrReplayUnavailable
 	}
 	sum, _ := base64.RawURLEncoding.DecodeString(thumbprint)
 	replayKey := sha256.Sum256(append(sum, []byte(jti)...))
-	// Round up to whole seconds so millisecond-resolution stores cannot expire
-	// a replay claim just before the last accepted fractional second.
-	ttl := time.Duration(iat+61-now.Unix()) * time.Second
-	claimed, err := c.Replay(r.Context(), base64.RawURLEncoding.EncodeToString(replayKey[:]), ttl)
+	claimed, err := c.Replay(ctx, base64.RawURLEncoding.EncodeToString(replayKey[:]), ttl)
 	if err != nil {
 		return zero, fmt.Errorf("%w: %w", ErrReplayUnavailable, err)
 	}
 	if !claimed {
 		return zero, ErrReplay
 	}
-	return thumbprint, nil
+	return Proof{Thumbprint: thumbprint, Nonce: next}, nil
 }
 
 func canonicalURL(raw string) (string, error) {

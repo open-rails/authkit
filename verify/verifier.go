@@ -30,13 +30,14 @@ import (
 
 // Verifier verifies tokens from the issuers added with AddIssuer.
 type Verifier struct {
-	skew       time.Duration
-	replays    *dpop.Replays
-	dpopNonces dpop.NonceSource
-	publicURL  string
-	hosts      func(ctx context.Context, host string) (bool, error)
-	client     *http.Client
-	log        *slog.Logger
+	skew         time.Duration
+	replays      *dpop.Replays
+	dpopNonces   dpop.NonceSource
+	requireNonce bool
+	publicURL    string
+	hosts        func(ctx context.Context, host string) (bool, error)
+	client       *http.Client
+	log          *slog.Logger
 
 	mu      sync.RWMutex
 	issuers map[string]issuer
@@ -82,7 +83,11 @@ func WithHTTPClient(client *http.Client) VerifierOption {
 // WithDPoP accepts RFC 9449 DPoP-bound tokens, with WithPublicURL. Each proof
 // is spent once: in rdb, shared by every replica, or with nil in this
 // process's memory, for one node only. While rdb fails, each process records
-// proofs on its own.
+// proofs on its own. A proof whose iat is more than a minute from this
+// server's clock is refused 401 use_dpop_nonce with a server nonce in the
+// DPoP-Nonce header (DPoPChallenge); retried with it, the proof is judged by
+// the nonce, so a client whose clock is wrong is served (RFC 9449 §9,
+// §11.1). Nonces are kept like WithStoredDPoPNonces's.
 func WithDPoP(rdb redis.UniversalClient) VerifierOption {
 	return func(c *verifierConfig) { c.dpop, c.redis = true, rdb }
 }
@@ -107,7 +112,7 @@ func WithReplayStore(store ReplayStore) VerifierOption {
 }
 
 // WithDPoPNonce requires every DPoP proof to carry a server nonce (RFC 9449
-// §8). A proof without a current one is refused 401 use_dpop_nonce with a
+// §9). A proof without a current one is refused 401 use_dpop_nonce with a
 // fresh nonce in the DPoP-Nonce header (DPoPChallenge), which the client
 // retries with. key, at least 32 random bytes, keys the nonces; every
 // replica must share it.
@@ -117,7 +122,8 @@ func WithDPoPNonce(key []byte) VerifierOption {
 
 // WithStoredDPoPNonces requires every DPoP proof to carry a server nonce
 // (RFC 9449 §9), like WithDPoPNonce, but with random nonces kept in
-// WithDPoP's store (Redis, else memory) instead of a configured key.
+// WithDPoP's Redis, else in this process's memory, instead of a configured
+// key.
 func WithStoredDPoPNonces() VerifierOption {
 	return func(c *verifierConfig) { c.storedNonces = true }
 }
@@ -161,16 +167,14 @@ func NewVerifier(opts ...VerifierOption) *Verifier {
 	}
 	if cfg.dpop {
 		v.replays = dpop.NewReplays(cfg.redis, cfg.replays, v.log)
-		if cfg.storedNonces {
-			v.dpopNonces = dpop.NewStoredNonces(cfg.redis, v.log)
-		}
+		v.dpopNonces, v.requireNonce = dpop.NewStoredNonces(cfg.redis, v.log), cfg.storedNonces
 	}
 	if cfg.nonceKey != nil {
 		nonces, err := dpop.NewNonces(cfg.nonceKey)
 		if err != nil {
 			panic("authkit: verify.WithDPoPNonce: " + err.Error())
 		}
-		v.dpopNonces = nonces
+		v.dpopNonces, v.requireNonce = nonces, true
 	}
 	return v
 }
