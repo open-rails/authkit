@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/open-rails/authkit/notify"
 )
 
 // The wire model: how a Go type the handlers marshal appears in JSON. The
@@ -40,10 +42,11 @@ var (
 	rawMessageType    = reflect.TypeFor[json.RawMessage]()
 	jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
 	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
+	notifyPackage     = reflect.TypeFor[notify.Item]().PkgPath()
 )
 
 // KindOf is t's JSON form. External structs are opaque except the shared
-// Helpers notification model, which is an explicit account-inbox contract.
+// notification model, which is an explicit account-inbox contract.
 func KindOf(t reflect.Type) WireKind {
 	switch {
 	case t == timeType:
@@ -77,7 +80,7 @@ func KindOf(t reflect.Type) WireKind {
 	case reflect.Interface:
 		return WireAny
 	case reflect.Struct:
-		if !strings.HasPrefix(t.PkgPath(), module) && t.PkgPath() != "github.com/open-rails/authkit/notify" {
+		if !strings.HasPrefix(t.PkgPath(), module) && t.PkgPath() != notifyPackage {
 			return WireOpaque
 		}
 		return WireObject

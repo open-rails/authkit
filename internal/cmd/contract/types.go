@@ -16,6 +16,8 @@ import (
 	"github.com/open-rails/authkit/auth"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/httpapi"
+	"github.com/open-rails/authkit/internal/naming"
+	"github.com/open-rails/authkit/notify"
 )
 
 // The wire model: every type a route's query, request or responses reach,
@@ -62,24 +64,24 @@ func fieldsOf(t reflect.Type) []field {
 
 // wireNames names the wire types whose Go name only reads well qualified by
 // its package.
-var wireNames = map[string]string{
-	"github.com/open-rails/authkit/notify.Item":      "NotificationItem",
-	"github.com/open-rails/authkit/notify.Input":     "NotificationInput",
-	"github.com/open-rails/authkit/notify.Page":      "NotificationPage",
-	"github.com/open-rails/authkit/notify.Mutation":  "NotificationMutation",
-	"github.com/open-rails/authkit/notify.Recipient": "NotificationRecipient",
-	"github.com/open-rails/authkit/notify.Origin":    "NotificationOrigin",
+var wireNames = map[reflect.Type]string{
+	reflect.TypeFor[notify.Item]():      "NotificationItem",
+	reflect.TypeFor[notify.Input]():     "NotificationInput",
+	reflect.TypeFor[notify.Page]():      "NotificationPage",
+	reflect.TypeFor[notify.Mutation]():  "NotificationMutation",
+	reflect.TypeFor[notify.Recipient](): "NotificationRecipient",
+	reflect.TypeFor[notify.Origin]():    "NotificationOrigin",
 
-	module + "/internal/naming.State":      "NamingState",
-	module + "/internal/naming.Alias":      "NamingAlias",
-	module + "/internal/naming.PolicyInfo": "NamingPolicy",
-	module + "/iam.Event":                  "AuthKitEvent",
+	reflect.TypeFor[naming.State]():      "NamingState",
+	reflect.TypeFor[naming.Alias]():      "NamingAlias",
+	reflect.TypeFor[naming.PolicyInfo](): "NamingPolicy",
+	reflect.TypeFor[iam.Event]():         "AuthKitEvent",
 }
 
 // wireName is t's name on the wire. SCIM's types (RFC 7643) are prefixed:
 // scim.User is SCIMUser, scim.ListResponse[scim.User] SCIMUserList.
 func wireName(t reflect.Type) string {
-	if name, ok := wireNames[t.PkgPath()+"."+t.Name()]; ok {
+	if name, ok := wireNames[t]; ok {
 		return name
 	}
 	if t.PkgPath() == module+"/internal/scim" {
@@ -230,16 +232,18 @@ func fullPath(r httpapi.RouteSpec) string {
 	return r.Path
 }
 
-// neutralEnums are the authkit/auth string types AuthKit's wire carries, with
-// every value it sends.
+// neutralEnums are the shared string types AuthKit's wire carries.
 var neutralEnums = map[reflect.Type][]string{
 	reflect.TypeFor[auth.SubjectKind](): {string(auth.SubjectUser), string(auth.SubjectApplication)},
 	reflect.TypeFor[auth.CredentialKind](): {string(auth.CredentialSession), string(auth.CredentialDeviceKey), string(auth.CredentialAPIKey), string(auth.CredentialPersonalAccessToken),
 		string(auth.CredentialAccessToken), string(iam.CredentialSystem)},
+	reflect.TypeFor[notify.Audience]():   {string(notify.AudienceOperator), string(notify.AudienceUser)},
+	reflect.TypeFor[notify.Visibility](): {string(notify.VisibilityApp), string(notify.VisibilityTenant)},
+	reflect.TypeFor[notify.Status]():     {string(notify.StatusNotice), string(notify.StatusDismissed), string(notify.StatusOpen), string(notify.StatusResolved)},
 }
 
 // enumValues are the string constants declared with an AuthKit string type,
-// or an authkit/auth one it sends, sorted: the values its wire field takes.
+// or a shared string type it sends, sorted: the values its wire field takes.
 // None for any other type.
 func enumValues(t reflect.Type) []string {
 	if values, ok := neutralEnums[t]; ok {
