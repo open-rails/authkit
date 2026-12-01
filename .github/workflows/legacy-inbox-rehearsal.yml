@@ -1,0 +1,59 @@
+name: Legacy inbox rehearsal
+
+on:
+  push:
+    branches: [rehearse/13-legacy-inbox]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: legacy-inbox-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: admin
+          POSTGRES_PASSWORD: authkit_ci
+          POSTGRES_DB: authkit_ci
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      GOWORK: off
+      GOMAXPROCS: '2'
+      AUTHKIT_TEST_DATABASE_URL: postgres://admin:authkit_ci@127.0.0.1:5432/authkit_ci?sslmode=disable
+      AUTHKIT_LEGACY_SOURCE_BINARY: ${{ runner.temp }}/authkit-v1.50-inbox
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            scripts/legacy-inbox-source/go.sum
+      - name: Build the released fixture producer
+        working-directory: scripts/legacy-inbox-source
+        run: go build -mod=readonly -o "$AUTHKIT_LEGACY_SOURCE_BINARY" .
+      - name: Verify migration and pending job replay
+        run: |
+          mkdir -p .reports/legacy-inbox
+          git rev-parse HEAD > .reports/legacy-inbox/source-sha.txt
+          go version -m "$AUTHKIT_LEGACY_SOURCE_BINARY" > .reports/legacy-inbox/legacy-producer.txt
+          go list -m github.com/open-rails/user-intelligence > .reports/legacy-inbox/target-module.txt
+          go test -v -count=1 -tags inbox_rehearsal ./internal/cmd/inbox-adopt | tee .reports/legacy-inbox/results.txt
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: legacy-inbox-rehearsal
+          path: .reports/legacy-inbox/
+          retention-days: 7
