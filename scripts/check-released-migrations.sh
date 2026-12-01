@@ -15,10 +15,17 @@ if [[ -z "$latest" || "$(printf '%s\n%s\n' "$first" "$latest" | sort -V | head -
   exit 0
 fi
 for dir in "${dirs[@]}"; do
+  source_dir=$dir
+  if [[ "$dir" == notify/postgres/migrations ]]; then
+    module=github.com/open-rails/user-intelligence
+    go mod download "$module"
+    source_dir="$(go list -m -f '{{.Dir}}' "$module")/$dir"
+  fi
   released=$(git ls-tree --name-only "$latest" -- "$dir/" | grep '\.sql$' || true)
   last=0
   for path in $released; do
-    if [[ ! -f $path || $(git hash-object "$path") != $(git rev-parse "$latest:$path") ]]; then
+    file="$source_dir/${path##*/}"
+    if [[ ! -f $file || $(git hash-object "$file") != $(git rev-parse "$latest:$path") ]]; then
       echo "migration $path released in $latest was changed or removed; add a new migration" >&2
       exit 1
     fi
@@ -26,7 +33,9 @@ for dir in "${dirs[@]}"; do
     number=$((10#${number%%_*}))
     if (( number > last )); then last=$number; fi
   done
-  for path in "$dir"/*.sql; do
+  for file in "$source_dir"/*.sql; do
+    [[ -f $file ]] || continue
+    path="$dir/${file##*/}"
     if grep -qxF "$path" <<<"$released"; then continue; fi
     number=$(basename "$path")
     number=$((10#${number%%_*}))
