@@ -29,7 +29,6 @@ jobs:
       GOWORK: off
       GOMAXPROCS: '2'
       AUTHKIT_TEST_DATABASE_URL: postgres://admin:authkit_ci@127.0.0.1:5432/authkit_ci?sslmode=disable
-      AUTHKIT_LEGACY_SOURCE_BINARY: ${{ runner.temp }}/authkit-v1.50-inbox
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +41,10 @@ jobs:
             scripts/legacy-inbox-source/go.sum
       - name: Build the released fixture producer
         working-directory: scripts/legacy-inbox-source
-        run: go build -mod=readonly -o "$AUTHKIT_LEGACY_SOURCE_BINARY" .
+        run: |
+          binary="$RUNNER_TEMP/authkit-v1.50-inbox"
+          go build -mod=readonly -o "$binary" .
+          printf '%s\n' "AUTHKIT_LEGACY_SOURCE_BINARY=$binary" >> "$GITHUB_ENV"
       - name: Verify migration and pending job replay
         run: |
           mkdir -p .reports/legacy-inbox
