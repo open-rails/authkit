@@ -1,12 +1,10 @@
 # Account notification inbox
 
-AuthKit owns the authenticated account inbox: its types, PostgreSQL persistence, producer client and frontend API. It is always on. The general retained event log remains an independent host-integration interface.
+AuthKit serves the authenticated account inbox and binds each producer to its tenant, issuer and visibility. User Intelligence provides the notification protocol, PostgreSQL store, and transaction-aware River delivery. The retained event log remains an independent host-integration interface.
 
 ## Ownership and publication
 
-AuthKit owns the inbox alongside the account directory and provides its publisher
-contract. Producers decide which facts deserve a user notice;
-the frontend owns presentation and action destinations.
+AuthKit authorizes the recipient and binds the publisher. User Intelligence persists and delivers its mutations. Producers decide which facts deserve a user notice, and the frontend owns presentation and action destinations.
 
 A registered producer is bound to its Client's tenant, a source system/scope and a visibility. It accepts exact deterministic notification IDs and positive producer revisions. Publish/update and withdrawal are the two states of one mutation. Withdrawal can arrive first; older delayed publications remain hidden. Equal retries preserve read/archive state. A higher-revision publication can explicitly reopen an item. No prefixes, ranges, dependency graphs or inbox searches are required. Producers can submit bounded batches of exact identities.
 
@@ -56,7 +54,7 @@ Soft deletion continues AuthKit's existing recovery policy.
 
 ## Storage and migration
 
-The inbox lives in `Database.Schema`: `Migrate` (and `New`) creates it with the rest of AuthKit's tables, recording its migrations in migratekit's ledger as app `authkit_notify`. A tenant's notifications are scoped `authkit:<tenant UUID>` (`Client.NotificationScope`).
+The inbox lives in `Database.Schema`. `Migrate` and `New` delegate its migration to User Intelligence, retaining its migratekit ledger key `authkit_notify`. A tenant's notifications are scoped `authkit:<tenant UUID>` (`Client.NotificationScope`).
 
 ## Host wiring
 
