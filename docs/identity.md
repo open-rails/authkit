@@ -78,7 +78,7 @@ A network account, such as a shopper's at openrails.app, is an ordinary user who
 
 `POST /device-keys/enroll/finish` refuses with `account_recovery_required` (409), its metadata the same `token`, `expires_at` and `purge_at`. No key is enrolled, and the ceremony stays live: confirm the token (`204`), then repeat the same finish.
 
-An account deleted by staff or the system, or banned, gets `account_disabled` or `user_banned`, and only `RestoreUsers` brings the first back. Past `purge_at`, sign-in answers `account_recovery_expired` and queues the issuer's batch now, so once it has purged the account its address signs up fresh.
+An account deleted by staff or the system, or banned, gets `account_disabled` or `user_banned` once its sign-in's proof is right (a wrong password answers `invalid_credentials`, as for any account), and only `RestoreUsers` brings the first back. An account whose stored password hash cannot be checked answers `password_reset_required` to any password; [SECURITY](../SECURITY.md) lists what a sign-in shows. Past `purge_at`, sign-in answers `account_recovery_expired` and queues the issuer's batch now, so once it has purged the account its address signs up fresh.
 
 **Imported deletions.** `ImportUsers` deletes an account as the system would have at the row's `DeletedAt`, a new one or, with `ImportMerge`, a live one: the window runs from that instant, so a deletion older than 30 days is purged by the issuer's next batch, after `Deps.OnPurge`. A `DeletedAt` in the future or before the account's creation (on a merge, the creation the merge leaves) is `invalid_deleted_at`, and the account stays as it was.
 

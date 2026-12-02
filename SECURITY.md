@@ -18,7 +18,7 @@ The critical suite uses real PostgreSQL, Redis, HTTP servers and public clients.
 |---|---|
 | Host operations such as bootstrap/import are trusted embedded capabilities. A fabricated identity does not gain request authority; unverified imported contacts cannot be adopted for privileged provisioning. | AK-J02, AK-J15 |
 | Sign-up, the availability check and contact changes do not reveal whether an email address or phone number has an account while verification is required; only the owner is told of the attempt. | AK-J03-C06 |
-| With verification required and `Registration.UnprovenPasswordSignIn` off (the default), an account whose email or phone is unproven, and which has no proven contact, never signs in on its password alone: while no channel can send its code the sign-in is refused and logged. | AK-J04-C06 |
+| An account a host operation created (an import, `CreateUser`, SCIM, the setup link) signs in by its password with its email or phone unproven, and the sign-in proves neither. | AK-J04-C02 |
 | Public identity projections exclude private contact and credential data. Tenant-bound lookups retain the selected directory and do not reidentify an actor. A tenant view reads, deletes and purges only its own tenant's groups. | AK-J02-C01/C05/C07 |
 | Permissions come from live authority, not role claims supplied by the caller. Group and personal credentials stay within their issuer, scope and permission ceiling. | AK-J15, AK-J16, AK-J17 |
 | Asymmetric JWT verification rejects wrong keys, algorithms, token profiles, issuer, audience and expired/future time bounds. DPoP binds proofs to key, request and token, with replay protection. | AK-J13, AK-J14 |
@@ -33,6 +33,8 @@ The critical suite uses real PostgreSQL, Redis, HTTP servers and public clients.
 | Every HTTP answer is `no-store` except the successful answers of public metadata (JWKS, capabilities, authorization server metadata). | AK-J31-C08 |
 | Signing and TOTP key files another account can write refuse to load; a hot reload to one keeps the last good keys. | AK-J01-C05 |
 | Malformed/oversized JSON and unsupported body media types fail without changing the account. Real store outages remain distinct from known-invalid credentials; external sender/provider failure does not issue a session. | AK-J31-C04/C06 |
+
+Password sign-in does not hide every account. One whose stored hash cannot be checked (imported as `iam.HashLegacyResetRequired`, or with an unknown algorithm or an invalid hash) answers `password_reset_required` to any password, without a password check. A banned account, or one staff or the system deleted, answers `user_banned` or `account_disabled` once its password is right. A wrong password for any other account, banned and passwordless ones included, answers `invalid_credentials` as slowly as for a missing one (AK-J04-C08/C09).
 
 Optional provider, passkey, device-key, OAuth federation/consent and directory synchronization have selected admission probes in the initial suite; their full successful protocol journeys are expansion work. Password hashing/storage algorithms and memory-budget protection remain runtime contracts of `internal/password`, `internal/apikey` and `internal/engine`; the initial suite does not claim complete load, cryptographic implementation or log-redaction auditing.
 
