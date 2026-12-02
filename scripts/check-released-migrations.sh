@@ -5,7 +5,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-dirs=(internal/migrations/postgres notify/postgres/migrations)
+# The chains AuthKit ships. A chain removed with its feature (the account
+# inbox's, authkit_notify) leaves this list; no database runs it again.
+dirs=(internal/migrations/postgres)
 # v1.58.0's baselines replaced every earlier chain; older releases are not compared.
 first=v1.58.0
 

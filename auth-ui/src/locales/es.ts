@@ -1,30 +1,6 @@
 import type { AuthUiMessageBundle } from "../i18n/messages.ts"
 
 export const es: AuthUiMessageBundle = {
-  notifications: {
-    newNotice: "Tienes una nueva notificación",
-    archived: "Archivadas",
-    dismiss: "Archivar",
-    restore: "Restaurar en la bandeja",
-    dismissed: "Descartado",
-    title: "Notificaciones",
-    filter: "Filtro de notificaciones",
-    all: "Todas",
-    unread: "Sin leer",
-    refresh: "Actualizar notificaciones",
-    signInHint: "Inicia sesión para ver tus notificaciones.",
-    signIn: "Iniciar sesión",
-    loadFailed: "No se pudieron cargar las notificaciones.",
-    loading: "Cargando notificaciones…",
-    empty: "Todavía no hay notificaciones.",
-    emptyUnread: "Estás al día.",
-    loadMore: "Mostrar más",
-    open: "Acción necesaria",
-    resolved: "Resuelto",
-    markRead: "Marcar como leída",
-    markUnread: "Marcar como no leída",
-    unreadLabel: "Notificaciones, elementos sin leer",
-  },
   contactProof: {
     titleEmail: "Primero verifica tu correo",
     titlePhone: "Primero verifica tu número de teléfono",
@@ -815,8 +791,6 @@ export const es: AuthUiMessageBundle = {
     no_session: "No hay ninguna sesión iniciada.",
     not_found: "No se encontró el recurso solicitado.",
     not_implemented: "No implementado.",
-    notification_conflict:
-      "La revisión de la notificación entra en conflicto con su estado guardado.",
     oauth_client_limit_reached:
       "El grupo ha registrado el máximo de clientes OAuth permitido.",
     oauth_client_not_found: "No se encontró el cliente OAuth.",

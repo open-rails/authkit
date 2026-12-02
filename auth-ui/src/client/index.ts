@@ -7,7 +7,6 @@ export {
 export type {
   AuthClient,
   AuthClientOptions,
-  NotificationListOptions,
   AuthSession,
   ContactProofHandler,
   ContactProofRequest,

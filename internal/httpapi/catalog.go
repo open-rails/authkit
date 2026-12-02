@@ -12,7 +12,6 @@ import (
 	"github.com/open-rails/authkit/internal/ident"
 	"github.com/open-rails/authkit/internal/scim"
 	"github.com/open-rails/authkit/keys"
-	"github.com/open-rails/authkit/notify"
 )
 
 // Surface is where a route is anchored beneath the mount's base path.
@@ -351,23 +350,6 @@ func Catalog() []RouteSpec {
 		{Method: GET, Path: "/me/permissions", Group: account, Auth: required, Bucket: RLMePermissionsRead,
 			Query: PermissionsQuery{}, Responses: replyOK(PermissionSet{}), serve: handle((*Service).handleMePermissionsGET)},
 
-		// Optional account inbox: current native account only. No arbitrary
-		// recipient or application selector is accepted on this surface.
-		{Method: GET, Path: "/me/notifications", Group: account, Auth: session, Bucket: RLNotificationsRead,
-			Query: NotificationQuery{}, Responses: replyOK(notify.Page{}), serve: handle((*Service).handleNotificationsList)},
-		{Method: GET, Path: "/me/notifications/{notification_id}", Group: account, Auth: session, Bucket: RLNotificationsRead,
-			Responses: replyOK(notify.Item{}), serve: handle((*Service).handleNotificationGet)},
-		{Method: PUT, Path: "/me/notifications/{notification_id}/read", Group: account, Auth: session, Bucket: RLNotificationsWrite,
-			Responses: replyOK(notify.Item{}), serve: handle((*Service).handleNotificationRead)},
-		{Method: DELETE, Path: "/me/notifications/{notification_id}/read", Group: account, Auth: session, Bucket: RLNotificationsWrite,
-			Responses: replyOK(notify.Item{}), serve: handle((*Service).handleNotificationRead)},
-		{Method: PUT, Path: "/me/notifications/{notification_id}/dismiss", Group: account, Auth: session, Bucket: RLNotificationsWrite,
-			Responses: replyOK(notify.Item{}), serve: handle((*Service).handleNotificationDismiss)},
-		{Method: DELETE, Path: "/me/notifications/{notification_id}/dismiss", Group: account, Auth: session, Bucket: RLNotificationsWrite,
-			Responses: replyOK(notify.Item{}), serve: handle((*Service).handleNotificationDismiss)},
-		// Producer-specific authority is checked live by the operation.
-		{Method: POST, Path: "/notifications/{producer}", Group: admin, Auth: permission, Bucket: RLNotificationsPublish,
-			Request: NotificationMutations{}, Responses: replyNoContent, serve: handle((*Service).handleNotificationsApply)},
 		// Other people, as anyone may see them, public metadata included:
 		// public profile pages need no sign-in.
 		{Method: GET, Path: "/users", Group: account, Auth: public, Bucket: RLUsersRead,

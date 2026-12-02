@@ -42,8 +42,7 @@ var (
 	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 )
 
-// KindOf is t's JSON form. External structs are opaque except the shared
-// Helpers notification model, which is an explicit account-inbox contract.
+// KindOf is t's JSON form. External structs are opaque.
 func KindOf(t reflect.Type) WireKind {
 	switch {
 	case t == timeType:
@@ -77,7 +76,7 @@ func KindOf(t reflect.Type) WireKind {
 	case reflect.Interface:
 		return WireAny
 	case reflect.Struct:
-		if !strings.HasPrefix(t.PkgPath(), module) && t.PkgPath() != "github.com/open-rails/authkit/notify" {
+		if !strings.HasPrefix(t.PkgPath(), module) {
 			return WireOpaque
 		}
 		return WireObject

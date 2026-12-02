@@ -56,8 +56,8 @@ Each entry commits independently. On database failure or cancellation, the call
 returns an error and completed results; retrying the batch is safe.
 
 Imported entries list through `ListSessionEvents` and the existing admin history
-view, with no session ID. They create no sessions, notifications or account
-events, and do not change account state. Set legacy `LastLogin` separately through
+view, with no session ID. They create no sessions or account events, send no
+messages, and do not change account state. Set legacy `LastLogin` separately through
 `ImportUsers` with `ImportMerge`; use the latest successful source sign-in.
 The import key is a nullable column with a partial unique index; native history
 has none.

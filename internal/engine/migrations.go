@@ -76,10 +76,6 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, db config.DatabaseConfig, 
 		}
 		return fmt.Errorf("authkit: apply PostgreSQL migrations to schema %q: %w", normalized, err)
 	}
-	// The account inbox lives beside the accounts.
-	if err := migrateNotifications(ctx, pool, normalized); err != nil {
-		return fmt.Errorf("authkit: migrate the account inbox in schema %q: %w", normalized, err)
-	}
 	// River's tables, under the lock River initializers share; every insert
 	// notifies its queue, so AuthKit's own fleet polls only as a backstop (#477).
 	if err := riverhelpers.ApplyMigrations(ctx, pool, riverhelpers.MigrationOptions{Schema: riverSchema, Logger: log}); err != nil {
