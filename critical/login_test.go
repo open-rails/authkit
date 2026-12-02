@@ -346,6 +346,36 @@ func TestCriticalPasswordAdmission(t *testing.T) {
 			t.Fatalf("wrong password for a missing account answered in %s, for an account in %s", fastest[identifiers[1]], fastest[identifiers[0]])
 		}
 	})
+	t.Run("AK-J04-C10_password_budget_is_per_address_so_no_stranger_locks_an_account_out", func(t *testing.T) {
+		// The shipped limits, with three passwords per client address.
+		g := newFixture(t, behindProxy(map[string]config.RateLimit{"password_login": {Limit: 3, Window: time.Hour}}),
+			authtest.WithConfig(func(c *authkit.Config) { config.Tune(c, func(tn *config.Tuning) { tn.NoRateLimits = false }) }))
+		u := g.user(t)
+		login := func(address, identifier, password string) response {
+			return g.from(t, address, "/password/login", map[string]string{"identifier": identifier, "password": password})
+		}
+		// Strangers guess from many addresses, each its own /64: every guess
+		// is only wrong, and the owner still signs in by email and username.
+		for i := range 30 {
+			login(fmt.Sprintf("2001:db8:%x::1", i+1), u.Email, "wrong-password").want(t, http.StatusUnauthorized, "invalid_credentials")
+		}
+		tokensFrom(t, login("198.51.100.40", u.Email, u.Password), u.ID)
+		tokensFrom(t, login("198.51.100.41", u.Username, u.Password), u.ID)
+
+		// The guessing address alone is refused, its right password too.
+		for range 3 {
+			login("203.0.113.40", u.Email, "wrong-password").want(t, http.StatusUnauthorized, "invalid_credentials")
+		}
+		login("203.0.113.40", u.Email, u.Password).want(t, http.StatusTooManyRequests, "rate_limited")
+		tokensFrom(t, login("198.51.100.42", u.Email, u.Password), u.ID)
+
+		// An IPv6 client is its /64.
+		for i := range 3 {
+			login(fmt.Sprintf("2001:db8:40:1::%x", i+1), u.Email, "wrong-password").want(t, http.StatusUnauthorized, "invalid_credentials")
+		}
+		login("2001:db8:40:1:ffff:ffff:ffff:ffff", u.Email, u.Password).want(t, http.StatusTooManyRequests, "rate_limited")
+		tokensFrom(t, login("2001:db8:40:2::1", u.Email, u.Password), u.ID)
+	})
 }
 
 func TestCriticalUnprovenPasswordSignIn(t *testing.T) {
