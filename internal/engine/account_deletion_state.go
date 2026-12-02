@@ -139,9 +139,6 @@ func (s *Engine) finalizeAccountDeletion(ctx context.Context, id string, purge b
 	if err := s.revokeCredentialsOf(ctx, store, userID); err != nil {
 		return err
 	}
-	if err := s.eraseNotificationsTx(ctx, tx, userID); err != nil {
-		return err
-	}
 	if err := s.releaseDeletedName(ctx, tx, userID, deref(user.Username)); err != nil {
 		return err
 	}

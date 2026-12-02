@@ -1,30 +1,6 @@
 import type { AuthUiMessageBundle } from "../i18n/messages.ts"
 
 export const zh: AuthUiMessageBundle = {
-  notifications: {
-    newNotice: "您有一条新通知",
-    archived: "已归档",
-    dismiss: "归档",
-    restore: "恢复到收件箱",
-    dismissed: "已关闭",
-    title: "通知",
-    filter: "通知筛选",
-    all: "全部",
-    unread: "未读",
-    refresh: "刷新通知",
-    signInHint: "登录后可查看通知。",
-    signIn: "登录",
-    loadFailed: "无法加载通知。",
-    loading: "正在加载通知…",
-    empty: "暂无通知。",
-    emptyUnread: "没有未读通知。",
-    loadMore: "显示更多",
-    open: "需要处理",
-    resolved: "已解决",
-    markRead: "标为已读",
-    markUnread: "标为未读",
-    unreadLabel: "通知，有未读内容",
-  },
   contactProof: {
     titleEmail: "请先验证你的邮箱",
     titlePhone: "请先验证你的手机号",
@@ -725,7 +701,6 @@ export const zh: AuthUiMessageBundle = {
     no_session: "当前没有已登录的会话。",
     not_found: "未找到请求的资源。",
     not_implemented: "尚未实现。",
-    notification_conflict: "通知版本与已存储的状态冲突。",
     oauth_client_limit_reached: "该群组注册的 OAuth 客户端已达上限。",
     oauth_client_not_found: "未找到该 OAuth 客户端。",
     oauth_consent_not_found: "你尚未连接该应用。",

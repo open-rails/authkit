@@ -16,7 +16,6 @@ if [[ "$mode" != light ]]; then
   fi
   export AUTHKIT_TEST_REDIS_URL=${AUTHKIT_TEST_REDIS_URL:-redis://127.0.0.1:36379/0}
   export AUTHKIT_TEST_REQUIRE_DB=1
-  export NOTIFY_TEST_DATABASE_URL="$AUTHKIT_TEST_DATABASE_URL"
 fi
 
 if [[ "$mode" == all || "$mode" == workflows ]]; then
