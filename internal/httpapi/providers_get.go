@@ -40,9 +40,8 @@ func (s *Service) Capabilities() Capabilities {
 		captcha = &w
 	}
 	return Capabilities{
-		Captcha:       captcha,
-		Notifications: true,
-		DPoP:          "required",
+		Captcha: captcha,
+		DPoP:    "required",
 		Registration: RegistrationCapabilities{
 			Mode:                string(cfg.Registration),
 			InviteTokenRequired: cfg.Registration == iam.RegistrationModeInviteOnly,

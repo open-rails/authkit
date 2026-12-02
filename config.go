@@ -11,11 +11,10 @@ import (
 type (
 	// Config is the host configuration: plain data. Everything that reaches
 	// outside the process is in Deps.
-	Config               = config.Config
-	DatabaseConfig       = config.DatabaseConfig
-	NotificationProducer = config.NotificationProducer
-	Tenancy              = config.Tenancy
-	AgreementConfig      = config.AgreementConfig
+	Config          = config.Config
+	DatabaseConfig  = config.DatabaseConfig
+	Tenancy         = config.Tenancy
+	AgreementConfig = config.AgreementConfig
 	// AuthorizationServerConfig declares the OAuth clients and resource
 	// servers of the authorization server (Config.AuthorizationServer).
 	AuthorizationServerConfig = config.AuthorizationServerConfig

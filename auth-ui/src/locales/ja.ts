@@ -1,30 +1,6 @@
 import type { AuthUiMessageBundle } from "../i18n/messages.ts"
 
 export const ja: AuthUiMessageBundle = {
-  notifications: {
-    newNotice: "新しい通知があります",
-    archived: "アーカイブ",
-    dismiss: "アーカイブする",
-    restore: "受信トレイに戻す",
-    dismissed: "却下済み",
-    title: "通知",
-    filter: "通知フィルター",
-    all: "すべて",
-    unread: "未読",
-    refresh: "通知を更新",
-    signInHint: "通知を表示するにはログインしてください。",
-    signIn: "ログイン",
-    loadFailed: "通知を読み込めませんでした。",
-    loading: "通知を読み込み中…",
-    empty: "通知はまだありません。",
-    emptyUnread: "未読の通知はありません。",
-    loadMore: "さらに表示",
-    open: "対応が必要",
-    resolved: "解決済み",
-    markRead: "既読にする",
-    markUnread: "未読にする",
-    unreadLabel: "通知、未読あり",
-  },
   contactProof: {
     titleEmail: "まずメールアドレスを認証してください",
     titlePhone: "まず電話番号を認証してください",
@@ -789,8 +765,6 @@ export const ja: AuthUiMessageBundle = {
     no_session: "ログイン中のセッションがありません。",
     not_found: "要求されたリソースが見つかりません。",
     not_implemented: "実装されていません。",
-    notification_conflict:
-      "通知のリビジョンが保存されている状態と競合しています。",
     oauth_client_limit_reached:
       "このグループが登録できるOAuthクライアントの上限に達しました。",
     oauth_client_not_found: "OAuthクライアントが見つかりません。",

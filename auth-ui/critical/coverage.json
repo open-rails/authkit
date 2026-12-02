@@ -16,8 +16,6 @@
     "AK-UI-14",
     "AK-UI-15",
     "AK-UI-16",
-    "AK-UI-17",
-    "AK-UI-18",
     "AK-UI-19",
     "AK-UI-20",
     "AK-UI-21",
@@ -27,7 +25,6 @@
     "AK-UI-25",
     "AK-UI-26",
     "AK-UI-27",
-    "AK-UI-28",
     "AK-UI-29",
     "AK-UI-30",
     "AK-UI-31",
@@ -44,9 +41,7 @@
     "AK-J29-C04",
     "AK-J29-C05",
     "AK-J29-C06",
-    "AK-J29-C07",
-    "AK-J29-C08",
-    "AK-J29-C09"
+    "AK-J29-C07"
   ],
   "requiredClientMethods": [
     "AdminClient.banUser",
@@ -129,12 +124,6 @@
     "AuthClient.stepUpWithTwoFactor",
     "AuthClient.subscribe",
     "AuthClient.verifyTwoFactor",
-    "AuthClient.notifications.list",
-    "AuthClient.notifications.get",
-    "AuthClient.notifications.setRead",
-    "AuthClient.notifications.setDismissed",
-    "AuthClient.notifications.subscribe",
-    "AuthClient.notifications.refresh",
     "IssuerClient.getIDToken",
     "IssuerClient.signIn",
     "IssuerClient.signOut"

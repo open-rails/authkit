@@ -47,8 +47,6 @@ type fixture struct {
 	teamWrite    iam.Perm
 	teamReader   iam.Role
 	teamWriter   iam.Role
-	// notify is the notification fixture's remote-publication permission.
-	notify iam.Perm
 	// dpop binds the sessions the fixture's requests open.
 	dpop *authtest.DPoPKey
 	t    *testing.T

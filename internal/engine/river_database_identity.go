@@ -60,12 +60,6 @@ func requireSameRiverDatabase(ctx context.Context, producer, worker *pgxpool.Poo
 	return ctx.Err()
 }
 
-// CheckNotificationDeliveryDatabase applies the same transactional producer
-// identity check to the standalone remote notification delivery contribution.
-func CheckNotificationDeliveryDatabase(ctx context.Context, producer, worker *pgxpool.Pool) error {
-	return requireSameRiverDatabase(ctx, producer, worker)
-}
-
 func riverIdentityWitness(ctx context.Context, tx pgx.Tx) (db.RiverIdentityProbeSeenParams, error) {
 	var out db.RiverIdentityProbeSeenParams
 	var nonce [16]byte
