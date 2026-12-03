@@ -187,7 +187,7 @@ func (s *Engine) publicClient(row db.GroupOauthClient) iam.OAuthClient {
 		RedirectURIs: row.RedirectUris, PostLogoutRedirectURIs: row.PostLogoutRedirectUris,
 		TokenEndpointAuthMethod: iam.OAuthClientAuthMethod(row.TokenEndpointAuthMethod), JWKSURI: row.JwksUri,
 		Scope: strings.Join(row.Scopes, " "), BackchannelLogoutURI: row.BackchannelLogoutUri,
-		IDTokenSignedResponseAlg: s.idTokenAlg(deref(row.IDTokenSignedResponseAlg)),
+		IDTokenSignedResponseAlg: new(s.idTokenAlg(deref(row.IDTokenSignedResponseAlg))),
 		Disabled:                 row.DisabledAt != nil, DisabledAt: row.DisabledAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }

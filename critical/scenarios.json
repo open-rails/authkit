@@ -251,5 +251,7 @@
   "AK-J55-C05": "an ML-DSA-65 signing key signs AuthKit's access tokens, a resource's and a client's ID tokens, which verify natively and from the JWKS; JWKS publishes it as an AKP key (RFC 9964) with its alg and pub and no private member",
   "AK-J55-C06": "an ML-DSA signature verifies only under a key of its own parameter set: an ML-DSA-65 alg with an ML-DSA-44 key, the reverse, ML-DSA-87 under an ML-DSA-65 key and another payload's signature are refused invalid_token",
   "AK-J55-C07": "moving an ML-DSA-65 key ahead of an ES256 one in keys.json switches newly issued access tokens, and the ID tokens of a client naming no algorithm when no key has RS256, within the reload window; tokens issued before still verify",
-  "AK-J55-C08": "a remote application whose JWKS publishes an AKP key has its ML-DSA-65 tokens accepted, and a private_key_jwt group client authenticates at the token endpoint with an ML-DSA-65 assertion its jwks_uri's AKP key verifies"
+  "AK-J55-C08": "a remote application whose JWKS publishes an AKP key has its ML-DSA-65 tokens accepted, and a private_key_jwt group client authenticates at the token endpoint with an ML-DSA-65 assertion its jwks_uri's AKP key verifies",
+  "AK-J55-C09": "a group client registered with no algorithm reads back with id_token_signed_response_alg null, and written back field for field still follows the default: its ID tokens change algorithm when another key moves first",
+  "AK-J55-C10": "keygen makes a seed-only PKCS #8 signing key for every algorithm; a keys.json of them loads and each key's token verifies"
 }

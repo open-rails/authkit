@@ -29,6 +29,9 @@ import (
 	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/internal/jwa"
+	"github.com/open-rails/authkit/internal/keyfile"
+	"github.com/open-rails/authkit/keys"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -318,8 +321,8 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		for alg, want := range map[string]signingKey{"": rs, "ES256": es, "EdDSA": ed} {
 			c, err := register(alg)
 			noError(t, err)
-			if c.IDTokenSignedResponseAlg != want.alg {
-				t.Errorf("a client registered for %q is registered for %q, want %s", alg, c.IDTokenSignedResponseAlg, want.alg)
+			if registered := c.IDTokenSignedResponseAlg; alg == "" && registered != nil || alg != "" && (registered == nil || *registered != alg) {
+				t.Errorf("a client registered for %q reads as registered for %v", alg, registered)
 			}
 			tokens := as.AuthorizeAs(t, session, authtest.CodeFlow{ClientID: c.ClientID, ClientSecret: *c.ClientSecret, RedirectURI: redirect,
 				Scopes: []string{"openid"}, Consent: true, DPoP: authtest.NewDPoPKey(t)})
@@ -612,6 +615,92 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		var answer oauthAnswer
 		if err := json.Unmarshal(body, &answer); err != nil || status != http.StatusOK || answer.IDToken == "" {
 			t.Fatalf("a private_key_jwt client's ML-DSA-65 assertion answered %d %s", status, body)
+		}
+	})
+
+	t.Run("AK-J55-C09_a_group_client_read_and_written_back_keeps_following_the_default_algorithm", func(t *testing.T) {
+		es, pq := newSigningKey(t, "es-default", "ES256"), newSigningKey(t, "pq-default", "ML-DSA-65")
+		dir := t.TempDir()
+		writeSigningKeys(t, dir, []signingKey{es, pq}, nil)
+		var merchant iam.Persona
+		f, as := algorithmFixture(t, dir, authtest.WithConfig(func(c *authkit.Config) {
+			merchant = c.Roles.Persona("merchant", authkit.OAuthClients).Persona
+		}))
+		owner := iam.UserSubject(f.user(t).ID)
+		g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
+		noError(t, err)
+		ref := iam.GroupByID(g.ID)
+		created, err := f.auth.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), ref, iam.NewOAuthClient{ClientName: "Shop",
+			RedirectURIs: []string{redirect}, TokenEndpointAuthMethod: iam.OAuthClientSecretBasic, Scope: "openid"})
+		noError(t, err)
+		read, err := f.auth.GroupOAuthClient(t.Context(), ref, created.ClientID)
+		noError(t, err)
+		if read.IDTokenSignedResponseAlg != nil {
+			t.Fatalf("a client following the default reads as registered for %q", *read.IDTokenSignedResponseAlg)
+		}
+		// Written back field for field, as a console saves its edit form.
+		written, err := f.auth.UpdateGroupOAuthClient(t.Context(), iam.SystemIdentity(), ref, created.ClientID, iam.OAuthClientUpdate{
+			ClientName: &read.ClientName, LogoURI: read.LogoURI, ClientURI: read.ClientURI, PolicyURI: read.PolicyURI, TOSURI: read.TOSURI,
+			RedirectURIs: &read.RedirectURIs, PostLogoutRedirectURIs: &read.PostLogoutRedirectURIs, JWKSURI: read.JWKSURI, Scope: &read.Scope,
+			BackchannelLogoutURI: read.BackchannelLogoutURI, IDTokenSignedResponseAlg: read.IDTokenSignedResponseAlg, Disabled: &read.Disabled,
+		})
+		noError(t, err)
+		if written.IDTokenSignedResponseAlg != nil {
+			t.Fatalf("writing the client back registered it for %q", *written.IDTokenSignedResponseAlg)
+		}
+		u := f.user(t)
+		signIn := func() string {
+			return as.AuthorizeAs(t, authtest.SignIn(t, f.auth, u), authtest.CodeFlow{ClientID: created.ClientID, ClientSecret: *created.ClientSecret,
+				RedirectURI: redirect, Scopes: []string{"openid"}, Consent: true, DPoP: authtest.NewDPoPKey(t)}).IDToken
+		}
+		// No key has RS256, so the default is the first key's algorithm.
+		if !signedBy(t, signIn(), es) {
+			t.Fatal("a client following the default did not get the first key's ES256")
+		}
+		writeSigningKeys(t, dir, []signingKey{pq, es}, nil)
+		var last time.Time
+		eventually(t, "the ML-DSA-65 key signing once it is first", func() bool {
+			if time.Since(last) < 250*time.Millisecond {
+				return false
+			}
+			last = time.Now()
+			minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+			noError(t, err)
+			return signedBy(t, minted.Value, pq)
+		})
+		if !signedBy(t, signIn(), pq) {
+			t.Error("a client written back did not follow the default to the new first key")
+		}
+	})
+
+	t.Run("AK-J55-C10_keys_made_by_keygen_for_every_algorithm_load_from_keys_json_and_verify", func(t *testing.T) {
+		var entries []keyfile.SigningEntry
+		for _, alg := range jwa.Names() {
+			e, err := keyfile.NewSigningEntry("keygen-"+alg, alg)
+			noError(t, err)
+			if e.KID != "keygen-"+alg || e.Alg != alg {
+				t.Fatalf("keygen made %s %s for %s", e.KID, e.Alg, alg)
+			}
+			if block, _ := pem.Decode([]byte(e.PrivateKeyPEM)); block == nil || block.Type != "PRIVATE KEY" {
+				t.Fatalf("%s: the private key is not PKCS #8 PEM", alg)
+			}
+			entries = append(entries, e)
+		}
+		dir := t.TempDir()
+		data, err := json.Marshal(map[string]any{"signing_keys": entries})
+		noError(t, err)
+		writeKeyFile(t, dir, "keys.json", data, 0o600)
+		f, _ := algorithmFixture(t, dir)
+		minted, err := f.auth.MintAccessToken(t.Context(), f.user(t).ID, iam.AccessTokenOptions{})
+		noError(t, err)
+		_, claims := jwtParts(t, minted.Value)
+		for _, e := range entries {
+			signer, err := keys.SignerFromPEM(e.KID, e.Alg, []byte(e.PrivateKeyPEM))
+			noError(t, err)
+			token := signJWT(t, signer, map[string]any{"alg": e.Alg, "kid": e.KID, "typ": "access+jwt"}, claims)
+			if _, err := verifyToken(t, f.auth, token); err != nil {
+				t.Errorf("a %s token by its keygen key does not verify: %v", e.Alg, err)
+			}
 		}
 	})
 }

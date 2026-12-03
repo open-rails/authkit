@@ -49,10 +49,10 @@ type OAuthClient struct {
 	// BackchannelLogoutURI receives an OIDC Back-Channel Logout token when a
 	// user withdraws consent.
 	BackchannelLogoutURI *string `json:"backchannel_logout_uri"`
-	// IDTokenSignedResponseAlg is the JWS alg of the client's ID and logout
-	// tokens (OIDC Registration): the one it registered, else the
-	// deployment's default.
-	IDTokenSignedResponseAlg string     `json:"id_token_signed_response_alg"`
+	// IDTokenSignedResponseAlg is the JWS alg the client registered for its
+	// ID and logout tokens (OIDC Registration); null while it follows the
+	// deployment's default, whose algorithms discovery lists.
+	IDTokenSignedResponseAlg *string    `json:"id_token_signed_response_alg"`
 	Disabled                 bool       `json:"disabled"`
 	CreatedAt                time.Time  `json:"created_at"`
 	UpdatedAt                time.Time  `json:"updated_at"`
