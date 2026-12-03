@@ -299,7 +299,7 @@ func (r *AccountEventLoop) poll(ctx context.Context) (err error) {
 					return ctx.Err()
 				}
 				if err != nil {
-					if err := r.park(ctx, event.UserID, string(event.Kind), err, time.Time{}, 0); err != nil {
+					if err := r.park(ctx, event.UserID, string(event.Type), err, time.Time{}, 0); err != nil {
 						return err
 					}
 				}

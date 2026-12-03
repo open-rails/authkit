@@ -34,7 +34,7 @@ func TestCriticalConfiguredGroups(t *testing.T) {
 		noError(t, err)
 		n := 0
 		for _, event := range page.Events {
-			if event.Kind == iam.EventGroupCreated && event.GroupID == id {
+			if event.Type == iam.EventGroupCreated && event.GroupID == id {
 				n++
 			}
 		}

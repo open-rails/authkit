@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Breaking:** `AuthClient.listEvents` takes `types` (sent as a repeated `type`), not `kind`; `AuthKitEvent` has no `kind`. The error code `subject_mfa_required` and its messages are gone; `event_kind_removed` is new.
 - **Breaking:** the account inbox moves to User Intelligence's `@openrails/user-intelligence-ui`, which takes the host's authenticating `fetch`. Removed: `NotificationBell`, `NotificationInbox` and their props types; `useNotifications`, `useNotificationInbox`, `useNotificationUnread` and `NotificationInboxOptions`; `AuthClient.notifications` and `NotificationListOptions`; the wire types `NotificationItem`, `NotificationPage`, `NotificationMutation`, `NotificationMutations`, `NotificationOrigin` and `NotificationRecipient`; `Capabilities.notifications`; the error code `notification_conflict`; and the `notifications` messages of every locale.
 
 - A users overview: `UsersAdmin` shows registrations today, daily and monthly active users and stickiness, with a daily chart over 7, 30, 90 or 365 days and a table view, at `basePath/overview`; each figure's info icon defines it. `UsersOverviewTiles`, `UsersOverviewChart` and `UsersOverview` place the same pieces on a host's own page, outside the console's router, and `AdminClient.userMetrics` reads `GET /admin/metrics/users`. Chart columns take the host's `--chart-1` under the inherited theme.

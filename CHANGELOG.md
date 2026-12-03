@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Breaking:** legacy code is deleted.
+  - `adapters/fiber`, with AuthKit's requirements of Fiber and fasthttp. Mount with `Client.Handler()`, `Client.Mount` or `adapters/gin`.
+  - `iam.Event.Kind`, `iam.EventQuery.Kinds` and the `kind` parameter of `GET /events`: an event names its type as `type` alone (`Event.Type`, `EventQuery.Types`, a repeated `?type=`). A request still sending `kind` is refused with 400 `event_kind_removed` (param `kind`), never answered with every type. Events stored before 2026-10-22, which name their type only as `kind`, still read with it. auth-ui's `listEvents` takes `types`.
+  - The refresh cookies of AuthKit before v1.30 (`authkit_rt`, `__Host-authkit_rt` and the per-issuer `authkit_rt_<hash>`) are neither read nor expired, and `iam.RefreshCookieName` and `iam.InsecureRefreshCookieName` are gone: a browser holding only one signs in again. A pending OIDC sign-in from before v1.30, without a tenant, is refused.
+  - `iam.ErrSubjectMFARequired` and the error code `subject_mfa_required`, which nothing has returned since v1.31.
 - Password sign-in is limited per client address only, as before v1.53.0: the `password_login_identifier` bucket is gone. Once 20 wrong passwords an hour had named an account's email, username or phone, from any addresses, it refused the right password too, and a reset did not lift it, so anyone could keep a password-only account locked out. Now only the guessing address (an IPv6 /64) is refused; a 429 no longer names `password_login_identifier`.
 - `SECURITY.md` and `iam.ImportUser` no longer describe `Registration.UnprovenPasswordSignIn`, which is gone: an account a host operation created signs in by its password, unproven. `SECURITY.md` states what a password sign-in shows: `password_reset_required` to any password for an account whose stored hash cannot be checked, and `user_banned` or `account_disabled` once the password is right.
 - **Breaking:** AuthKit drops notifications. [User Intelligence](https://github.com/open-rails/user-intelligence) (v0.2.0 on) owns the account inbox, its delivery queue, routes, client and components, independent of the host's authentication. Removed:

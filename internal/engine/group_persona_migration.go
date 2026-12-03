@@ -130,7 +130,7 @@ func (s *Engine) MigrateGroupPersona(ctx context.Context, in iam.GroupPersonaMig
 				return migrationRefusal("a retained credential would lose its issuer authority")
 			}
 		}
-		if err := st.record(ctx, iam.Event{Kind: iam.EventGroupPersonaMigrated, GroupID: out.GroupID, TenantID: out.TenantID, Persona: in.To, Previous: in.From.String(), Current: in.To.String()}); err != nil {
+		if err := st.record(ctx, iam.Event{Type: iam.EventGroupPersonaMigrated, GroupID: out.GroupID, TenantID: out.TenantID, Persona: in.To, Previous: in.From.String(), Current: in.To.String()}); err != nil {
 			return err
 		}
 		out.Applied = true

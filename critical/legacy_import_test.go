@@ -63,7 +63,7 @@ func (f *fixture) createdOrder(t *testing.T, desc bool) []string {
 // userEvent is the one event of kind for userID.
 func (f *fixture) userEvent(t *testing.T, kind iam.EventKind, userID string) iam.Event {
 	t.Helper()
-	page, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Limit: 500, Kinds: []iam.EventKind{kind}})
+	page, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Limit: 500, Types: []string{string(kind)}})
 	noError(t, err)
 	var found []iam.Event
 	for _, e := range page.Events {

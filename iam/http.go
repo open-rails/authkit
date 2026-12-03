@@ -85,18 +85,6 @@ const (
 	OAuthEndSessionPath             = "/oauth2/end_session"
 )
 
-const (
-	// RefreshCookieName is the legacy, unscoped HTTPS refresh-cookie name.
-	// New cookie mounts derive an issuer-specific name unless overridden.
-	// Browsers
-	// accept a __Host- cookie only when it is Secure, host-only and Path=/, so
-	// a sibling subdomain can neither plant nor shadow it.
-	RefreshCookieName = "__Host-authkit_rt"
-	// InsecureRefreshCookieName is the legacy plain-HTTP cookie name, still
-	// accepted for migration after the token's issuer ownership is verified.
-	InsecureRefreshCookieName = "authkit_rt"
-)
-
 // DefaultRouteGroups are the groups a nil HTTPConfig.Groups mounts: every
 // group but the opt-in RouteDeviceKeys, RoutePasswordless and
 // RoutePersonalAccessTokens. Append those to it to mount them too.

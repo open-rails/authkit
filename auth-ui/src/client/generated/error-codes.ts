@@ -47,6 +47,7 @@ export type AuthErrorCode =
   | "email_unavailable"
   | "entitlement_filter_unavailable"
   | "event_cursor_expired"
+  | "event_kind_removed"
   | "external_invites_disabled"
   | "forbidden"
   | "group_conflict"
@@ -154,7 +155,6 @@ export type AuthErrorCode =
   | "sms_delivery_failed"
   | "sms_unavailable"
   | "step_up_required"
-  | "subject_mfa_required"
   | "tenant_conflict"
   | "tenant_name_taken"
   | "token_expired"
@@ -229,6 +229,7 @@ export const AUTH_ERROR_STATUS: Readonly<Record<AuthErrorCode, number>> = {
   email_unavailable: 503,
   entitlement_filter_unavailable: 400,
   event_cursor_expired: 410,
+  event_kind_removed: 400,
   external_invites_disabled: 403,
   forbidden: 403,
   group_conflict: 409,
@@ -336,7 +337,6 @@ export const AUTH_ERROR_STATUS: Readonly<Record<AuthErrorCode, number>> = {
   sms_delivery_failed: 502,
   sms_unavailable: 503,
   step_up_required: 401,
-  subject_mfa_required: 409,
   tenant_conflict: 409,
   tenant_name_taken: 409,
   token_expired: 401,
@@ -412,6 +412,7 @@ export const AUTH_ERROR_MESSAGES = {
   email_unavailable: "Email is unavailable right now.",
   entitlement_filter_unavailable: "Entitlement filtering is unavailable.",
   event_cursor_expired: "This event cursor is no longer retained. Resynchronize from current state.",
+  event_kind_removed: "The kind filter was removed: filter events with type, once per event type.",
   external_invites_disabled: "Invite links are disabled.",
   forbidden: "You don't have permission to do that.",
   group_conflict: "The group id is taken by a deleted group or a group of another persona.",
@@ -519,7 +520,6 @@ export const AUTH_ERROR_MESSAGES = {
   sms_delivery_failed: "We couldn't deliver the text message. Please try again, or contact support.",
   sms_unavailable: "SMS is currently unavailable. Please use email instead.",
   step_up_required: "Please confirm it's you to continue.",
-  subject_mfa_required: "The account must enroll two-factor authentication before it can hold this role.",
   tenant_conflict: "A tenant with this ID already has another name.",
   tenant_name_taken: "That tenant name is taken.",
   token_expired: "Your session has expired. Please sign in again.",

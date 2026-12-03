@@ -66,27 +66,6 @@ func (s *Engine) logSessionEvictions(ctx context.Context, userID string, evicted
 	}
 }
 
-// OwnsRefreshToken attributes a live or historical credential to this issuer
-// without consuming it, for safe migration of formerly shared cookie names.
-func (s *Engine) OwnsRefreshToken(ctx context.Context, token string) (bool, error) {
-	if s.pg == nil || strings.TrimSpace(token) == "" {
-		return false, nil
-	}
-	hash := s.hashRefresh(token)
-	_, err := s.q.SessionByCurrentTokenHash(ctx, db.SessionByCurrentTokenHashParams{TenantID: s.tenantKey(ctx), CurrentTokenHash: hash, Issuer: s.cfg.Issuer})
-	if err == nil {
-		return true, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return false, err
-	}
-	_, err = s.q.SessionByHistoricalTokenHash(ctx, db.SessionByHistoricalTokenHashParams{TenantID: s.tenantKey(ctx), TokenHash: hash, Issuer: s.cfg.Issuer})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
 // ExchangeRefreshToken rotates a refresh token: the session's user, and its
 // new access and refresh tokens.
 func (s *Engine) ExchangeRefreshToken(ctx context.Context, refreshToken string, ua string, ip net.IP) (userID string, session authflow.IssuedSession, err error) {

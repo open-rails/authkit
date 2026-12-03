@@ -42,21 +42,6 @@ func (s *Service) refreshCookieVariant(r *http.Request, secure bool) CookieVaria
 	return v
 }
 
-func (s *Service) legacyRefreshVariants() []CookieVariant {
-	var out []CookieVariant
-	for _, v := range CookieRegistry {
-		if v.Kind != CookieRefresh || v.Current {
-			continue
-		}
-		if strings.Contains(v.Name, "{issuer}") {
-			v.Name = IssuerRefreshCookieName(s.cfg.Issuer, v.Secure)
-		}
-		out = append(out, v)
-	}
-
-	return out
-}
-
 func (s *Service) expireRefreshVariants(w http.ResponseWriter, r *http.Request, keep *CookieVariant) {
 	secure := s.cookieSecure(r)
 	for _, mode := range []bool{secure, !secure} {
@@ -70,21 +55,6 @@ func (s *Service) expireRefreshVariants(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 		http.SetCookie(w, v.expired(v.Name, secure))
-	}
-	// Legacy names were shared by every issuer on a host. Only retire one
-	// after the database proves ownership; a failure or foreign token leaves
-	// it untouched. Unknown legacy values are never cleared on a 401.
-	for _, v := range s.legacyRefreshVariants() {
-		if v.Name == s.refreshCookieVariant(r, secure).Name || v.Name == s.refreshCookieVariant(r, !secure).Name {
-			continue
-		}
-		c, err := r.Cookie(v.Name)
-		if err != nil || c.Value == "" {
-			continue
-		}
-		if owned, err := s.svc.OwnsRefreshToken(r.Context(), c.Value); err == nil && owned {
-			http.SetCookie(w, v.expired(v.Name, secure))
-		}
 	}
 }
 
@@ -158,69 +128,32 @@ func (s *Service) clearRefreshCookie(w http.ResponseWriter, r *http.Request) {
 }
 
 // noRefreshCookie: a cookie mount's request carries no body token and no
-// refresh cookie of any registered variant.
+// refresh cookie of this issuer and tenant, of either scheme.
 func (s *Service) noRefreshCookie(r *http.Request, body string) bool {
 	if _, cookies := refreshCookieEnabled(r); !cookies || strings.TrimSpace(body) != "" {
 		return false
 	}
 	for _, c := range r.Cookies() {
-		if isRefreshCookieName(c.Name) || c.Name == s.refreshCookieVariant(r, false).Name || c.Name == s.refreshCookieVariant(r, true).Name {
+		if c.Name == s.refreshCookieVariant(r, false).Name || c.Name == s.refreshCookieVariant(r, true).Name {
 			return false
-		}
-		for _, v := range s.legacyRefreshVariants() {
-			if c.Name == v.Name {
-				return false
-			}
 		}
 	}
 	return true
 }
 
 // refreshTokenFromRequest follows the mount's declared transport. Cookie mounts
-// reject body tokens and same-path duplicate cookies and read the registry's
-// variants; native mounts require a body token.
-func (s *Service) refreshTokenFromRequest(r *http.Request, body string) (string, bool, error) {
+// reject body tokens and same-path duplicate cookies and read the current
+// variant of either scheme; native mounts require a body token.
+func (s *Service) refreshTokenFromRequest(r *http.Request, body string) (string, bool) {
 	body = strings.TrimSpace(body)
 	if _, cookies := refreshCookieEnabled(r); !cookies {
-		return body, body != "", nil
+		return body, body != ""
 	}
 	if body != "" || !s.cookieOriginAllowed(r) {
-		return "", false, nil
+		return "", false
 	}
 	secure := s.cookieSecure(r)
-	own := []CookieVariant{s.refreshCookieVariant(r, secure), s.refreshCookieVariant(r, !secure)}
-	for _, c := range r.Cookies() {
-		if c.Name == own[0].Name || c.Name == own[1].Name {
-			token, ok := refreshCookieCandidate(r, own...)
-			return token, ok, nil
-		}
-	}
-	var legacy []CookieVariant
-	for _, mode := range []bool{secure, !secure} {
-		for _, v := range s.legacyRefreshVariants() {
-			if v.Secure == mode {
-				legacy = append(legacy, v)
-			}
-		}
-	}
-	first, ok := refreshCookieCandidate(r, legacy...)
-	if !ok {
-		return "", false, nil
-	}
-	for _, v := range legacy {
-		cookie, err := r.Cookie(v.Name)
-		if err != nil || cookie.Value == "" {
-			continue
-		}
-		owned, err := s.svc.OwnsRefreshToken(r.Context(), cookie.Value)
-		if err != nil {
-			return "", false, err
-		}
-		if owned {
-			return cookie.Value, true, nil
-		}
-	}
-	return first, true, nil
+	return refreshCookieCandidate(r, s.refreshCookieVariant(r, secure), s.refreshCookieVariant(r, !secure))
 }
 
 // cookieOriginAllowed guards cookie consumption and session establishment.

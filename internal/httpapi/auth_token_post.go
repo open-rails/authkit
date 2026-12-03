@@ -27,11 +27,7 @@ func (s *Service) handleAuthTokenPOST(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, errmodel.CodeNoSession)
 		return
 	}
-	refreshToken, ok, err := s.refreshTokenFromRequest(r, body.RefreshToken)
-	if err != nil {
-		s.serverErr(w, "read_legacy_refresh_cookie", err)
-		return
-	}
+	refreshToken, ok := s.refreshTokenFromRequest(r, body.RefreshToken)
 	if !ok {
 		s.fail(w, errmodel.CodeInvalidRequest)
 		return

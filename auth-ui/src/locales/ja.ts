@@ -703,6 +703,8 @@ export const ja: AuthUiMessageBundle = {
       "利用権によるフィルタリングは利用できません。",
     event_cursor_expired:
       "このイベントカーソルは保持されていません。現在の状態から再同期してください。",
+    event_kind_removed:
+      "kind フィルターは削除されました。イベントの種類ごとに type で絞り込んでください。",
     external_invites_disabled: "招待リンクは無効になっています。",
     forbidden: "この操作を行う権限がありません。",
     group_conflict:
@@ -818,8 +820,6 @@ export const ja: AuthUiMessageBundle = {
     sender_proof_required: "このトークンには送信者の証明が必要です。",
     server_busy:
       "サーバーが混み合っています。しばらくしてからもう一度お試しください。",
-    subject_mfa_required:
-      "このロールを付与するには、アカウントで二要素認証を設定する必要があります。",
     tenant_conflict: "このIDのテナントには、すでに別の名前が付いています。",
     tenant_name_taken: "そのテナント名はすでに使用されています。",
     token_not_yet_valid: "トークンはまだ有効ではありません。",

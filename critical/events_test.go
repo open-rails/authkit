@@ -2,6 +2,7 @@ package critical_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/authtest"
@@ -193,6 +195,85 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		_, err = restored.ListEvents(t.Context(), iam.EventQuery{After: one.NextCursor})
 		if !errors.Is(err, iam.ErrEventCursorExpired) {
 			t.Fatalf("restored incarnation reused an old cursor: %v", err)
+		}
+	})
+	t.Run("AK-J26-C07_an_event_names_its_type_only_as_type_and_one_stored_before_type_still_reads", func(t *testing.T) {
+		f := newFixture(t)
+		reader := f.user(t)
+		authtest.GrantRole(t, f.auth, iam.RootGroup(), iam.UserSubject(reader.ID), f.rootReader)
+		session := f.signIn(t, reader)
+		u := f.user(t)
+		r := f.call(t, "GET", "/events?type=user.registered", session.AccessToken, nil)
+		r.want(t, 200, "")
+		var listed struct {
+			Events []map[string]json.RawMessage `json:"events"`
+		}
+		decode(t, r.body, &listed)
+		var id string
+		for _, e := range listed.Events {
+			if _, ok := e["kind"]; ok {
+				t.Fatalf("an event carries kind beside type: %s", r.body)
+			}
+			var userID, typ string
+			decode(t, e["user_id"], &userID)
+			decode(t, e["type"], &typ)
+			if userID == u.ID && typ == string(iam.EventUserRegistered) {
+				decode(t, e["id"], &id)
+			}
+		}
+		if id == "" {
+			t.Fatalf("the account's user.registered is missing: %s", r.body)
+		}
+		// A payload stored before 2026-10-22 named its type only as kind. Facts
+		// are immutable, so append one of that shape through the log's own
+		// queue, whose commit flush gives it a position.
+		legacy := uuid.Must(uuid.NewV7()).String()
+		events := pgx.Identifier{f.schema, "eventlog_events"}.Sanitize()
+		tag, err := f.pool.Exec(t.Context(), "INSERT INTO "+pgx.Identifier{f.schema, "eventlog_pending"}.Sanitize()+
+			` (source, scope, id, event_source, event_type, version, occurred_at, subject_type, subject_id, data)
+			SELECT source, scope, $2::text, event_source, event_type, version, occurred_at, subject_type, subject_id,
+				(data-'type')||jsonb_build_object('kind', event_type, 'id', $2::text)
+			FROM `+events+` WHERE id=$1`, id, legacy)
+		noError(t, err)
+		if tag.RowsAffected() != 1 {
+			t.Fatalf("appended %d legacy events", tag.RowsAffected())
+		}
+		var stored struct {
+			Type *string `json:"type"`
+			Kind string  `json:"kind"`
+		}
+		var data []byte
+		noError(t, f.pool.QueryRow(t.Context(), "SELECT data FROM "+events+" WHERE id=$1", legacy).Scan(&data))
+		decode(t, data, &stored)
+		if stored.Type != nil || stored.Kind != string(iam.EventUserRegistered) {
+			t.Fatalf("the appended fact is not kind-only: %s", data)
+		}
+		page, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Types: []string{string(iam.EventUserRegistered)}})
+		noError(t, err)
+		found := false
+		for _, e := range page.Events {
+			if e.ID == legacy {
+				found = e.Type == iam.EventUserRegistered && e.UserID == u.ID
+			}
+		}
+		if !found {
+			t.Fatal("an event stored with kind alone lost its type")
+		}
+	})
+	t.Run("AK-J26-C08_a_request_filtering_by_the_removed_kind_is_refused_naming_it", func(t *testing.T) {
+		f := newFixture(t)
+		reader := f.user(t)
+		authtest.GrantRole(t, f.auth, iam.RootGroup(), iam.UserSubject(reader.ID), f.rootReader)
+		session := f.signIn(t, reader)
+		f.call(t, "GET", "/events?type=user.registered", session.AccessToken, nil).want(t, 200, "")
+		for _, query := range []string{"kind=user.registered", "type=user.registered&kind=user.registered", "kind="} {
+			r := f.call(t, "GET", "/events?"+query, session.AccessToken, nil)
+			r.want(t, 400, "event_kind_removed")
+			var env iam.ErrorEnvelope
+			decode(t, r.body, &env)
+			if env.Error.Param == nil || *env.Error.Param != "kind" {
+				t.Fatalf("?%s was refused without naming kind: %s", query, r.body)
+			}
 		}
 	})
 }

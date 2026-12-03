@@ -4,12 +4,11 @@ This page covers how AuthKit's HTTP surface is mounted and what sits around it. 
 
 ## Mounting
 
-Setting `Config.HTTP` gives the Client one handler for the whole surface. There are four ways to mount it:
+Setting `Config.HTTP` gives the Client one handler for the whole surface. There are three ways to mount it:
 
 - `Client.Handler()`, mounted at the host's root, because its paths already include the issuer's path;
 - `Client.Mount(mux)` on a `ServeMux`;
-- `adapters/gin.Mount`;
-- `adapters/fiber.Mount`.
+- `adapters/gin.Mount`.
 
 Every route lives beneath the issuer's path, `{path}` (empty for an issuer at its origin's root):
 

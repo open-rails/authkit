@@ -19,7 +19,7 @@ The covered API is every exported identifier of the packages below, with its doc
 | `keys` | signing keys: `Source`, `Signer`, `Watch`, JWK and JWKS |
 | `provider` | social sign-in providers |
 | `devicekey` | the device-key client, its signing domains and capabilities |
-| `adapters/gin`, `adapters/fiber` | mounting on Gin or Fiber, and the middleware |
+| `adapters/gin` | mounting on Gin, and the middleware |
 | `adapters/smtp`, `adapters/twilio`, `adapters/captcha` | the email (SMTP) and SMS (Twilio) senders, and the bot challenge (Turnstile, hCaptcha) |
 | `auth`, `userinfo` | provider-neutral authentication and user-directory contracts; standard library only |
 | `auth/authtest`, `userinfo/userinfotest` | conformance checks for custom host implementations |
@@ -39,7 +39,7 @@ Breaking, only in a minor release and listed in its notes:
 - removing or renaming anything in `api/go.txt`, or changing a signature, a field's type or tag, or a constant's value;
 - adding a method to an interface a host implements: `EmailSender`, `SMSSender`, `keys.Source`, `keys.Signer`, `provider.Secret`, the `verify` interfaces, the adapters' `Surface`;
 - changing documented behavior;
-- moving to a new major version of a module whose types the API exposes: pgx v5, go-redis v9, Gin, Fiber v3, `github.com/open-rails/helpers`, and any release of River (`github.com/riverqueue/river`, v0) that changes `*river.Client`.
+- moving to a new major version of a module whose types the API exposes: pgx v5, go-redis v9, Gin, `github.com/open-rails/helpers`, and any release of River (`github.com/riverqueue/river`, v0) that changes `*river.Client`.
 
 ## HTTP API
 
