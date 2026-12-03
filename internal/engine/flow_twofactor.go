@@ -235,7 +235,7 @@ func (s *Engine) Disable2FA(ctx context.Context, userID string) error {
 		return err
 	}
 	if len(factors) > 0 {
-		s.notifyUser(ctx, userID, accountNotice{kind: iam.MessageTwoFactorDisabled})
+		s.notifyUser(ctx, userID, note{kind: iam.MessageTwoFactorDisabled})
 	}
 	return nil
 }
@@ -291,7 +291,7 @@ func (s *Engine) Disable2FAFactor(ctx context.Context, userID, factorID string) 
 		if err := tx.Commit(ctx); err != nil {
 			return err
 		}
-		s.notifyUser(ctx, userID, accountNotice{kind: iam.MessageTwoFactorDisabled})
+		s.notifyUser(ctx, userID, note{kind: iam.MessageTwoFactorDisabled})
 		return nil
 	}
 	if !slices.ContainsFunc(factors, func(f db.MfaFactor) bool { return f.IsDefault }) {
@@ -483,7 +483,8 @@ func (s *Engine) send2FACodeForUser(ctx context.Context, user *db.User, scope st
 	language = s.messageLanguage(ctx, language)
 	if factor.Method == "email" {
 		if s.email != nil {
-			if err := s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageLoginCode, To: destination, Username: deref(user.Username), Language: language, Code: code}); err != nil {
+			if err := s.sendEmail(ctx, destination, note{kind: iam.MessageLoginCode, userID: userID, username: deref(user.Username), lang: language,
+				code: code, expires: time.Now().Add(twoFactorCodeTTL)}); err != nil {
 				return "", err
 			}
 		} else {
@@ -491,7 +492,8 @@ func (s *Engine) send2FACodeForUser(ctx context.Context, user *db.User, scope st
 		}
 	} else { // sms
 		if s.sms != nil {
-			if err := s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessageLoginCode, To: destination, UserID: userID, Language: language, Code: code}); err != nil {
+			if err := s.sendSMS(ctx, destination, note{kind: iam.MessageLoginCode, userID: userID, username: deref(user.Username), lang: language,
+				code: code, expires: time.Now().Add(twoFactorCodeTTL)}); err != nil {
 				return "", err
 			}
 		} else {

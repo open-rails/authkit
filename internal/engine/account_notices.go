@@ -11,27 +11,18 @@ import (
 	"github.com/open-rails/authkit/internal/db"
 )
 
-// accountNotice is what a notice says, apart from how a sender renders it.
-type accountNotice struct {
-	kind     iam.MessageKind
-	signIn   *iam.SignInNotice
-	deletion *iam.DeletionNotice
-}
-
 // notifyAccount sends n to u's email, else to its phone.
-func (s *Engine) notifyAccount(ctx context.Context, u *db.User, n accountNotice) {
+func (s *Engine) notifyAccount(ctx context.Context, u *db.User, n note) {
 	if u == nil {
 		return
 	}
-	language := s.messageLanguage(ctx, deref(u.PreferredLanguage))
+	n.userID, n.username, n.lang = u.ID, deref(u.Username), s.messageLanguage(ctx, deref(u.PreferredLanguage))
 	var err error
 	switch {
 	case u.Email != nil && s.email != nil:
-		err = s.sendEmail(ctx, iam.EmailMessage{Kind: n.kind, To: *u.Email, Username: deref(u.Username), Language: language,
-			SignIn: n.signIn, Deletion: n.deletion})
+		err = s.sendEmail(ctx, *u.Email, n)
 	case u.Email == nil && u.PhoneNumber != nil && s.sms != nil:
-		err = s.sendSMS(ctx, iam.SMSMessage{Kind: n.kind, To: *u.PhoneNumber, UserID: u.ID, Language: language,
-			SignIn: n.signIn, Deletion: n.deletion})
+		err = s.sendSMS(ctx, *u.PhoneNumber, n)
 	}
 	if err != nil {
 		s.log.ErrorContext(ctx, "authkit: account notice failed", "kind", n.kind, "user_id", u.ID, "error", err)
@@ -39,7 +30,7 @@ func (s *Engine) notifyAccount(ctx context.Context, u *db.User, n accountNotice)
 }
 
 // notifyUser is notifyAccount for the account userID as it is now.
-func (s *Engine) notifyUser(ctx context.Context, userID string, n accountNotice) {
+func (s *Engine) notifyUser(ctx context.Context, userID string, n note) {
 	u, err := s.getUserByID(ctx, userID)
 	if err != nil {
 		s.log.ErrorContext(ctx, "authkit: account notice failed", "kind", n.kind, "user_id", userID, "error", err)
@@ -51,7 +42,7 @@ func (s *Engine) notifyUser(ctx context.Context, userID string, n accountNotice)
 // notifyNewSignIn tells the account of the session a new browser opened.
 func (s *Engine) notifyNewSignIn(ctx context.Context, u *db.User, in loginSessionInput) {
 	if in.NewDevice {
-		s.notifyAccount(ctx, u, accountNotice{kind: iam.MessageNewSignIn, signIn: &iam.SignInNotice{At: time.Now().UTC(), IP: in.IP, UserAgent: in.UserAgent}})
+		s.notifyAccount(ctx, u, note{kind: iam.MessageNewSignIn, at: time.Now().UTC(), ip: in.IP, userAgent: in.UserAgent})
 	}
 }
 
@@ -70,15 +61,16 @@ func (s *Engine) notifyContactChanges(ctx context.Context, userID string, change
 				return
 			}
 		}
-		language := s.messageLanguage(ctx, deref(u.PreferredLanguage))
+		n := note{kind: iam.MessageContactChanged, userID: userID, username: deref(u.Username),
+			lang: s.messageLanguage(ctx, deref(u.PreferredLanguage)), newAddress: c.Current}
 		var err error
 		switch {
 		case c.Type == iam.EventUserEmailChanged && s.email != nil:
-			err = s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageContactChanged, To: c.Previous, Username: deref(u.Username), Language: language,
-				ContactChange: &iam.ContactChange{Field: iam.ContactEmail, NewValue: c.Current}})
+			n.contact = contactEmail
+			err = s.sendEmail(ctx, c.Previous, n)
 		case c.Type == iam.EventUserPhoneChanged && s.sms != nil:
-			err = s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessageContactChanged, To: c.Previous, UserID: userID, Language: language,
-				ContactChange: &iam.ContactChange{Field: iam.ContactPhone, NewValue: c.Current}})
+			n.contact = contactPhone
+			err = s.sendSMS(ctx, c.Previous, n)
 		}
 		s.notifyContactChanged(userID, err)
 	}

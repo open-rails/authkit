@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/open-rails/authkit/auth"
 	"github.com/open-rails/authkit/iam"
@@ -59,12 +60,12 @@ func (s *Engine) RequestPhoneChange(ctx context.Context, userID, newPhone string
 		}
 		return newChallengeHandle(), s.notifyAccountExists(ctx, "sms", trimmed)
 	}
-	return s.sendVerification(ctx, verificationChallenge{Kind: kindChangePhone, Target: trimmed, UserID: userID}, func(code, link string) error {
+	return s.sendVerification(ctx, verificationChallenge{Kind: kindChangePhone, Target: trimmed, UserID: userID}, func(code, link string, expires time.Time) error {
 		if s.sms == nil {
 			return errSMSNotConfigured
 		}
-		return s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessageVerification, To: trimmed, UserID: userID, Language: s.userLanguage(ctx, userID),
-			Code: code, Link: s.phoneVerificationURL(link), Purpose: iam.PurposeContactChange})
+		return s.sendSMS(ctx, trimmed, note{kind: iam.MessageVerification, purpose: purposeContactChange, userID: userID, username: deref(u.Username),
+			lang: s.userLanguage(ctx, userID), code: code, link: s.phoneVerificationURL(link), expires: expires})
 	})
 }
 
@@ -108,12 +109,12 @@ func (s *Engine) RequestEmailChange(ctx context.Context, userID, newEmail string
 		}
 		return newChallengeHandle(), s.notifyAccountExists(ctx, "email", trimmed)
 	}
-	return s.sendVerification(ctx, verificationChallenge{Kind: kindChangeEmail, Target: trimmed, UserID: userID}, func(code, link string) error {
+	return s.sendVerification(ctx, verificationChallenge{Kind: kindChangeEmail, Target: trimmed, UserID: userID}, func(code, link string, expires time.Time) error {
 		if s.email == nil {
 			return errEmailNotConfigured
 		}
-		return s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageVerification, To: trimmed, Username: deref(u.Username), Language: s.userLanguage(ctx, userID),
-			Code: code, Link: s.emailVerificationURL(link), Purpose: iam.PurposeContactChange})
+		return s.sendEmail(ctx, trimmed, note{kind: iam.MessageVerification, purpose: purposeContactChange, userID: userID, username: deref(u.Username),
+			lang: s.userLanguage(ctx, userID), code: code, link: s.emailVerificationURL(link), expires: expires})
 	})
 }
 

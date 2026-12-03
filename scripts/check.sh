@@ -29,6 +29,8 @@ fi
 
 if [[ "$mode" != workflows ]]; then
   scripts/check-logging.sh
+  # AuthKit sends through helpers/message alone; it requires nothing of User Intelligence.
+  if grep -q 'open-rails/user-intelligence' go.mod; then echo 'AuthKit must not require User Intelligence' >&2; exit 1; fi
   go run ./scripts/criticalcheck
   go vet ./...
   # auth-ui's e2e server builds AuthKit from this checkout: its module must

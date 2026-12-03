@@ -3,38 +3,32 @@
 // sign-in codes and links can be read from the log. Anyone reading the log
 // can then sign in as those accounts: never use it in production.
 //
-//	authkit.Deps{Email: logsender.Email{Logger: log}, SMS: logsender.SMS{Logger: log}}
+//	authkit.Deps{Email: logsender.Sender{Logger: log}, SMS: logsender.Sender{Logger: log}}
 package logsender
 
 import (
 	"context"
-
 	"log/slog"
 
-	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/logx"
+	"github.com/open-rails/helpers/message"
 )
 
-// Email logs each email at INFO on Logger (nil is slog.Default()).
-type Email struct{ Logger *slog.Logger }
+// Sender logs each message at INFO on Logger (nil is slog.Default()).
+type Sender struct{ Logger *slog.Logger }
 
-// Send logs msg.
-func (e Email) Send(ctx context.Context, msg iam.EmailMessage) error {
-	logx.Or(e.Logger).InfoContext(ctx, "authkit: email (development log sender)", "kind", msg.Kind, "to", msg.To, "code", msg.Code, "link", msg.Link)
+var _ message.Sender = Sender{}
+
+// Send logs m, its code and link included.
+func (s Sender) Send(ctx context.Context, m message.Message) error {
+	link := ""
+	if m.Link != nil {
+		link = m.Link.URL
+	}
+	logx.Or(s.Logger).InfoContext(ctx, "authkit: message (development log sender)", "category", m.Category,
+		"email", m.To.Email, "phone", m.To.Phone, "user_id", m.To.UserID, "code", m.Code(), "link", link)
 	return nil
 }
 
 // CheckHealth is always healthy.
-func (Email) CheckHealth(context.Context) error { return nil }
-
-// SMS logs each text message at INFO on Logger (nil is slog.Default()).
-type SMS struct{ Logger *slog.Logger }
-
-// Send logs msg.
-func (s SMS) Send(ctx context.Context, msg iam.SMSMessage) error {
-	logx.Or(s.Logger).InfoContext(ctx, "authkit: text message (development log sender)", "kind", msg.Kind, "to", msg.To, "code", msg.Code, "link", msg.Link)
-	return nil
-}
-
-// CheckHealth is always healthy.
-func (SMS) CheckHealth(context.Context) error { return nil }
+func (Sender) CheckHealth(context.Context) error { return nil }

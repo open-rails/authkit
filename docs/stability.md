@@ -20,7 +20,7 @@ The covered API is every exported identifier of the packages below, with its doc
 | `provider` | social sign-in providers |
 | `devicekey` | the device-key client, its signing domains and capabilities |
 | `adapters/gin` | mounting on Gin, and the middleware |
-| `adapters/smtp`, `adapters/twilio`, `adapters/captcha` | the email (SMTP) and SMS (Twilio) senders, and the bot challenge (Turnstile, hCaptcha) |
+| `adapters/captcha`, `adapters/logsender` | the bot challenge (Turnstile, hCaptcha), and the development sender that logs messages |
 | `auth`, `userinfo` | provider-neutral authentication and user-directory contracts; standard library only |
 | `auth/authtest`, `userinfo/userinfotest` | conformance checks for custom host implementations |
 | `authtest` | test helpers for hosts |
@@ -37,7 +37,7 @@ Additive, in any release:
 Breaking, only in a minor release and listed in its notes:
 
 - removing or renaming anything in `api/go.txt`, or changing a signature, a field's type or tag, or a constant's value;
-- adding a method to an interface a host implements: `EmailSender`, `SMSSender`, `keys.Source`, `keys.Signer`, `provider.Secret`, the `verify` interfaces, the adapters' `Surface`;
+- adding a method to an interface a host implements: `keys.Source`, `keys.Signer`, `provider.Secret`, the `verify` interfaces, the adapters' `Surface`;
 - changing documented behavior;
 - moving to a new major version of a module whose types the API exposes: pgx v5, go-redis v9, Gin, `github.com/open-rails/helpers`, and any release of River (`github.com/riverqueue/river`, v0) that changes `*river.Client`.
 
@@ -85,7 +85,7 @@ The only application data AuthKit keeps about an account is its public metadata,
 ## Events and hooks
 
 - `Client.ListEvents` returns committed `iam.Event` records in scoped order. Event IDs, scope boundaries, cursor/retention behavior and versioned payloads are covered. Readers own their progress; unknown additive fields and kinds may be ignored.
-- The other hooks in `Deps` (`OnPurge`, `NameAdmission`, `OAuthGrants`, `Entitlements`, `EntitlementHolders`, `ClientIP`, `Wrap`) and the senders keep their signatures and documented call semantics. Senders may receive new `iam.MessageKind` values.
+- The other hooks in `Deps` (`OnPurge`, `NameAdmission`, `OAuthGrants`, `Entitlements`, `EntitlementHolders`, `ClientIP`, `Wrap`) and the senders keep their signatures and documented call semantics. The senders are `helpers/message.Sender`s, versioned with Helpers; they may receive messages of new `iam.MessageKind` categories, and AuthKit's wording may change in any release.
 
 ## Roles
 

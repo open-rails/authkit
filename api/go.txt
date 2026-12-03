@@ -261,7 +261,7 @@ pkg authkit, type Deps struct, Captcha config.CaptchaVerifier
 pkg authkit, type Deps struct, ClientIP func(*http.Request) string
 pkg authkit, type Deps struct, ConsentRevocationCheck func(context.Context, string, string) error
 pkg authkit, type Deps struct, DeletionCheck func(context.Context, string) error
-pkg authkit, type Deps struct, Email config.EmailSender
+pkg authkit, type Deps struct, Email message.Sender
 pkg authkit, type Deps struct, EntitlementHolders func(context.Context, string) ([]string, error)
 pkg authkit, type Deps struct, Entitlements func(context.Context, []string) (map[string][]string, error)
 pkg authkit, type Deps struct, GroupName func(context.Context, string) (string, error)
@@ -280,17 +280,13 @@ pkg authkit, type Deps struct, RequestClient func(*http.Request) string
 pkg authkit, type Deps struct, RequestTenant func(*http.Request) (iam.TenantID, error)
 pkg authkit, type Deps struct, ResourceHosts func(context.Context, string) (bool, error)
 pkg authkit, type Deps struct, SCIMHandlers map[string]http.Handler
-pkg authkit, type Deps struct, SMS config.SMSSender
+pkg authkit, type Deps struct, SMS message.Sender
 pkg authkit, type Deps struct, Wrap func(iam.Route, http.Handler) http.Handler
 pkg authkit, type DirectoryPerms = config.DirectoryPerms
 pkg authkit, type DirectoryPerms struct
 pkg authkit, type DirectoryPerms struct, Manage iam.Perm
 pkg authkit, type DirectoryPerms struct, Read iam.Perm
 pkg authkit, type DirectoryPerms struct, embedded config.Resource
-pkg authkit, type EmailSender = config.EmailSender
-pkg authkit, type EmailSender interface
-pkg authkit, type EmailSender interface, CheckHealth(context.Context) error
-pkg authkit, type EmailSender interface, Send(context.Context, iam.EmailMessage) error
 pkg authkit, type GroupClientScope = config.GroupClientScope
 pkg authkit, type GroupClientScope struct
 pkg authkit, type GroupClientScope struct, Description string `yaml:"description"`
@@ -392,10 +388,6 @@ pkg authkit, type RootDef struct
 pkg authkit, type RootDef struct, Tenants config.TenantPerms
 pkg authkit, type RootDef struct, Users config.UserPerms
 pkg authkit, type RootDef struct, embedded *config.PersonaDef
-pkg authkit, type SMSSender = config.SMSSender
-pkg authkit, type SMSSender interface
-pkg authkit, type SMSSender interface, CheckHealth(context.Context) error
-pkg authkit, type SMSSender interface, Send(context.Context, iam.SMSMessage) error
 pkg authkit, type StartOption func(*startOptions)
 pkg authkit, type Tenancy = config.Tenancy
 pkg authkit, type Tenancy uint8
@@ -448,40 +440,10 @@ pkg authkit/adapters/gin, func Use(...func(http.Handler) http.Handler) gin.Handl
 pkg authkit/adapters/gin, type Surface interface
 pkg authkit/adapters/gin, type Surface interface, Handler() http.Handler
 pkg authkit/adapters/gin, type Surface interface, Routes() []iam.Route
-pkg authkit/adapters/logsender, method (Email) CheckHealth(context.Context) error
-pkg authkit/adapters/logsender, method (Email) Send(context.Context, iam.EmailMessage) error
-pkg authkit/adapters/logsender, method (SMS) CheckHealth(context.Context) error
-pkg authkit/adapters/logsender, method (SMS) Send(context.Context, iam.SMSMessage) error
-pkg authkit/adapters/logsender, type Email struct
-pkg authkit/adapters/logsender, type Email struct, Logger *slog.Logger
-pkg authkit/adapters/logsender, type SMS struct
-pkg authkit/adapters/logsender, type SMS struct, Logger *slog.Logger
-pkg authkit/adapters/smtp, func New(Config) (*Email, error)
-pkg authkit/adapters/smtp, method (*Email) CheckHealth(context.Context) error
-pkg authkit/adapters/smtp, method (*Email) Send(context.Context, iam.EmailMessage) error
-pkg authkit/adapters/smtp, type Config struct
-pkg authkit/adapters/smtp, type Config struct, AppName string
-pkg authkit/adapters/smtp, type Config struct, Render func(context.Context, iam.EmailMessage) (Content, bool)
-pkg authkit/adapters/smtp, type Config struct, Server Server
-pkg authkit/adapters/smtp, type Content struct
-pkg authkit/adapters/smtp, type Content struct, HTML string
-pkg authkit/adapters/smtp, type Content struct, Subject string
-pkg authkit/adapters/smtp, type Content struct, Text string
-pkg authkit/adapters/smtp, type Email struct
-pkg authkit/adapters/smtp, type Server = smtp.Config
-pkg authkit/adapters/twilio, func NewSMS(SMSConfig) (*SMS, error)
-pkg authkit/adapters/twilio, method (*SMS) CheckHealth(context.Context) error
-pkg authkit/adapters/twilio, method (*SMS) Send(context.Context, iam.SMSMessage) error
-pkg authkit/adapters/twilio, type SMS struct
-pkg authkit/adapters/twilio, type SMSConfig struct
-pkg authkit/adapters/twilio, type SMSConfig struct, AccountSID string
-pkg authkit/adapters/twilio, type SMSConfig struct, AppName string
-pkg authkit/adapters/twilio, type SMSConfig struct, AuthToken string
-pkg authkit/adapters/twilio, type SMSConfig struct, Client *http.Client
-pkg authkit/adapters/twilio, type SMSConfig struct, DeliveryPollInterval time.Duration
-pkg authkit/adapters/twilio, type SMSConfig struct, Logger *slog.Logger
-pkg authkit/adapters/twilio, type SMSConfig struct, MessagingServiceSID string
-pkg authkit/adapters/twilio, type SMSConfig struct, Render func(context.Context, iam.SMSMessage) (string, bool)
+pkg authkit/adapters/logsender, method (Sender) CheckHealth(context.Context) error
+pkg authkit/adapters/logsender, method (Sender) Send(context.Context, message.Message) error
+pkg authkit/adapters/logsender, type Sender struct
+pkg authkit/adapters/logsender, type Sender struct, Logger *slog.Logger
 pkg authkit/auth, const CredentialAPIKey CredentialKind = "api_key"
 pkg authkit/auth, const CredentialAccessToken CredentialKind = "access_token"
 pkg authkit/auth, const CredentialDeviceKey CredentialKind = "device_key"
@@ -623,10 +585,10 @@ pkg authkit/authtest, method (*GrantAuthorizer) Last(iam.OAuthGrantKind) (iam.OA
 pkg authkit/authtest, method (*GrantAuthorizer) Requests() []iam.OAuthGrantRequest
 pkg authkit/authtest, method (*IdP) Provider(string, ...provider.Option) provider.Provider
 pkg authkit/authtest, method (*IdP) SignIn(testing.TB, string, provider.Identity) url.Values
-pkg authkit/authtest, method (*Outbox) Email() config.EmailSender
+pkg authkit/authtest, method (*Outbox) Email() message.Sender
 pkg authkit/authtest, method (*Outbox) Last(testing.TB, iam.MessageKind, string) testoutbox.Message
 pkg authkit/authtest, method (*Outbox) Messages(iam.MessageKind, string) []testoutbox.Message
-pkg authkit/authtest, method (*Outbox) SMS() config.SMSSender
+pkg authkit/authtest, method (*Outbox) SMS() message.Sender
 pkg authkit/authtest, method (*Outbox) SetEmailHealth(error)
 pkg authkit/authtest, method (*Outbox) SetSMSHealth(error)
 pkg authkit/authtest, method (*TOTP) Code(testing.TB) string
@@ -683,13 +645,11 @@ pkg authkit/authtest, type Message struct
 pkg authkit/authtest, type Message struct, At time.Time `json:"at"`
 pkg authkit/authtest, type Message struct, Channel string `json:"channel"`
 pkg authkit/authtest, type Message struct, Code string `json:"code,omitempty"`
-pkg authkit/authtest, type Message struct, ContactChange *iam.ContactChange `json:"contact_change,omitempty"`
-pkg authkit/authtest, type Message struct, DeviceKey *iam.DeviceKeyNotice `json:"device_key,omitempty"`
-pkg authkit/authtest, type Message struct, Domain string `json:"domain,omitempty"`
 pkg authkit/authtest, type Message struct, Kind iam.MessageKind `json:"kind"`
 pkg authkit/authtest, type Message struct, Language string `json:"language"`
 pkg authkit/authtest, type Message struct, Link string `json:"link,omitempty"`
-pkg authkit/authtest, type Message struct, Purpose iam.VerificationPurpose `json:"purpose,omitempty"`
+pkg authkit/authtest, type Message struct, Sensitive bool `json:"sensitive"`
+pkg authkit/authtest, type Message struct, Sent message.Message `json:"-"`
 pkg authkit/authtest, type Message struct, To string `json:"to"`
 pkg authkit/authtest, type Message struct, Token string `json:"token,omitempty"`
 pkg authkit/authtest, type Message struct, UserID string `json:"user_id,omitempty"`
@@ -778,8 +738,6 @@ pkg authkit/iam, const AuthPublic RouteAuthTier = "public"
 pkg authkit/iam, const AuthRequired RouteAuthTier = "required"
 pkg authkit/iam, const AuthSession RouteAuthTier = "session"
 pkg authkit/iam, const AuthorizationServerMetadataPath untyped string = "/.well-known/oauth-authorization-server"
-pkg authkit/iam, const ContactEmail ContactField = "email"
-pkg authkit/iam, const ContactPhone ContactField = "phone"
 pkg authkit/iam, const CredentialSystem auth.CredentialKind = "system"
 pkg authkit/iam, const DefaultPageLimit untyped int = 50
 pkg authkit/iam, const EventGroupCreated EventKind = "group.created"
@@ -853,12 +811,16 @@ pkg authkit/iam, const MaxGroupRoles untyped int = 100
 pkg authkit/iam, const MaxPageLimit untyped int = 500
 pkg authkit/iam, const MessageAccountExists MessageKind = "account_exists"
 pkg authkit/iam, const MessageContactChanged MessageKind = "contact_changed"
+pkg authkit/iam, const MessageDeletionRequested MessageKind = "deletion_requested"
 pkg authkit/iam, const MessageDeviceKeyEnrolled MessageKind = "device_key_enrolled"
 pkg authkit/iam, const MessageInvite MessageKind = "invite"
 pkg authkit/iam, const MessageLoginCode MessageKind = "login_code"
 pkg authkit/iam, const MessageMFAReset MessageKind = "mfa_reset"
 pkg authkit/iam, const MessageNewDeviceCode MessageKind = "new_device_code"
+pkg authkit/iam, const MessageNewSignIn MessageKind = "new_sign_in"
+pkg authkit/iam, const MessagePasswordChanged MessageKind = "password_changed"
 pkg authkit/iam, const MessagePasswordReset MessageKind = "password_reset"
+pkg authkit/iam, const MessageTwoFactorDisabled MessageKind = "two_factor_disabled"
 pkg authkit/iam, const MessageVerification MessageKind = "verification"
 pkg authkit/iam, const MessageWelcome MessageKind = "welcome"
 pkg authkit/iam, const NameCreate NameOperation = "create"
@@ -874,12 +836,6 @@ pkg authkit/iam, const OAuthTokenPath untyped string = "/oauth2/token"
 pkg authkit/iam, const OAuthUserInfoPath untyped string = "/oauth2/userinfo"
 pkg authkit/iam, const OpenIDConfigurationPath untyped string = "/.well-known/openid-configuration"
 pkg authkit/iam, const PermWildcard untyped string = "*"
-pkg authkit/iam, const PurposeContactChange VerificationPurpose = "contact_change"
-pkg authkit/iam, const PurposeContactVerify VerificationPurpose = "contact_verify"
-pkg authkit/iam, const PurposeDeviceKeyEnrollment VerificationPurpose = "device_key_enrollment"
-pkg authkit/iam, const PurposePasswordlessLogin VerificationPurpose = "passwordless_login"
-pkg authkit/iam, const PurposeSignup VerificationPurpose = "signup"
-pkg authkit/iam, const PurposeTwoFactorSetup VerificationPurpose = "2fa_setup"
 pkg authkit/iam, const RegistrationModeClosed RegistrationMode = "closed"
 pkg authkit/iam, const RegistrationModeInviteOnly RegistrationMode = "invite_only"
 pkg authkit/iam, const RegistrationModeOpen RegistrationMode = "open"
@@ -960,7 +916,6 @@ pkg authkit/iam, func PinnedTo(auth.Identity, string) auth.Identity
 pkg authkit/iam, func PublicDisplayName(map[string]PublicUser, string) string
 pkg authkit/iam, func RefuseConsentRevocation(string) error
 pkg authkit/iam, func RefuseDeletion(string) error
-pkg authkit/iam, func RefuseSMSDestination(string) error
 pkg authkit/iam, func RemoteApplicationSubject(string) Subject
 pkg authkit/iam, func RootGroup() GroupRef
 pkg authkit/iam, func RootPersona() Persona
@@ -1007,6 +962,7 @@ pkg authkit/iam, method (GroupRef) IsRoot() bool
 pkg authkit/iam, method (GroupRef) IsZero() bool
 pkg authkit/iam, method (GroupRef) String() string
 pkg authkit/iam, method (ListPage[T]) MarshalJSON() ([]byte, error)
+pkg authkit/iam, method (MessageKind) Category() string
 pkg authkit/iam, method (OpResult) MarshalJSON() ([]byte, error)
 pkg authkit/iam, method (PageRequest) PageLimit() int
 pkg authkit/iam, method (Perm) IsZero() bool
@@ -1027,7 +983,6 @@ pkg authkit/iam, method (Role) Name() string
 pkg authkit/iam, method (Role) Persona() Persona
 pkg authkit/iam, method (Role) String() string
 pkg authkit/iam, method (Route) Pattern() string
-pkg authkit/iam, method (SMSMessage) OriginBoundLine() string
 pkg authkit/iam, method (SessionRef) IsZero() bool
 pkg authkit/iam, method (TenantID) IsZero() bool
 pkg authkit/iam, method (TenantID) MarshalText() ([]byte, error)
@@ -1129,10 +1084,6 @@ pkg authkit/iam, type BootstrapUserPassword struct, embedded PasswordHash
 pkg authkit/iam, type CaptchaWidget struct
 pkg authkit/iam, type CaptchaWidget struct, Provider string `json:"provider"`
 pkg authkit/iam, type CaptchaWidget struct, SiteKey string `json:"site_key"`
-pkg authkit/iam, type ContactChange struct
-pkg authkit/iam, type ContactChange struct, Field ContactField
-pkg authkit/iam, type ContactChange struct, NewValue string
-pkg authkit/iam, type ContactField string
 pkg authkit/iam, type CredentialState struct
 pkg authkit/iam, type DeviceKey struct
 pkg authkit/iam, type DeviceKey struct, CreatedAt time.Time `json:"created_at"`
@@ -1142,19 +1093,6 @@ pkg authkit/iam, type DeviceKey struct, Label *string `json:"label"`
 pkg authkit/iam, type DeviceKey struct, LastUsedAt *time.Time `json:"last_used_at"`
 pkg authkit/iam, type DeviceKey struct, PublicKey ed25519.PublicKey `json:"public_key"`
 pkg authkit/iam, type DeviceKey struct, RevokedAt *time.Time `json:"revoked_at"`
-pkg authkit/iam, type DeviceKeyNotice struct
-pkg authkit/iam, type DeviceKeyNotice struct, CreatedAt time.Time
-pkg authkit/iam, type DeviceKeyNotice struct, Label string
-pkg authkit/iam, type EmailMessage struct
-pkg authkit/iam, type EmailMessage struct, Code string
-pkg authkit/iam, type EmailMessage struct, ContactChange *ContactChange
-pkg authkit/iam, type EmailMessage struct, DeviceKey *DeviceKeyNotice
-pkg authkit/iam, type EmailMessage struct, Kind MessageKind
-pkg authkit/iam, type EmailMessage struct, Language string
-pkg authkit/iam, type EmailMessage struct, Link string
-pkg authkit/iam, type EmailMessage struct, Purpose VerificationPurpose
-pkg authkit/iam, type EmailMessage struct, To string
-pkg authkit/iam, type EmailMessage struct, Username string
 pkg authkit/iam, type Error interface
 pkg authkit/iam, type Error interface, Code() string
 pkg authkit/iam, type Error interface, Error() string
@@ -1607,16 +1545,6 @@ pkg authkit/iam, type Route struct, Path string
 pkg authkit/iam, type Route struct, Permission string
 pkg authkit/iam, type RouteAuthTier string
 pkg authkit/iam, type RouteGroup string
-pkg authkit/iam, type SMSMessage struct
-pkg authkit/iam, type SMSMessage struct, Code string
-pkg authkit/iam, type SMSMessage struct, ContactChange *ContactChange
-pkg authkit/iam, type SMSMessage struct, Domain string
-pkg authkit/iam, type SMSMessage struct, Kind MessageKind
-pkg authkit/iam, type SMSMessage struct, Language string
-pkg authkit/iam, type SMSMessage struct, Link string
-pkg authkit/iam, type SMSMessage struct, Purpose VerificationPurpose
-pkg authkit/iam, type SMSMessage struct, To string
-pkg authkit/iam, type SMSMessage struct, UserID string
 pkg authkit/iam, type Session struct
 pkg authkit/iam, type Session struct, CreatedAt time.Time `json:"created_at"`
 pkg authkit/iam, type Session struct, Current bool `json:"current"`
@@ -1735,7 +1663,6 @@ pkg authkit/iam, type UserUpdate struct, Phone *string
 pkg authkit/iam, type UserUpdate struct, PhoneVerified *bool
 pkg authkit/iam, type UserUpdate struct, PreferredLanguage *string
 pkg authkit/iam, type UserUpdate struct, Username *string
-pkg authkit/iam, type VerificationPurpose string
 pkg authkit/iam, var ErrAPIKeyExpired Error
 pkg authkit/iam, var ErrAPIKeyInvalid Error
 pkg authkit/iam, var ErrAPIKeyNotFound Error

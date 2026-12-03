@@ -241,5 +241,7 @@
   "AK-J53-C01": "each account notice (password changed, reset or set by the host; two-factor turned off) goes once to the account's email, else its phone, with no code, link or token; a sender that refuses it leaves the change committed",
   "AK-J53-C02": "a contact change by the account, the host or staff tells the replaced address, and so does a phone removal",
   "AK-J53-C03": "a sign-in from a browser the account has not used tells the account when, from which address and user agent; the registering browser, a known one, a cookieless client and an imported account's first browser tell nobody",
-  "AK-J53-C04": "deleting an account tells it when it will be erased and whether signing in restores it; a repeated deletion tells nobody"
+  "AK-J53-C04": "deleting an account tells it when it will be erased and whether signing in restores it; a repeated deletion tells nobody",
+  "AK-J54-C01": "a password reset, by email or SMS, is one Sensitive message to the account's address or number on file, whatever case the request typed, naming the account, with the reset link and no code",
+  "AK-J54-C02": "every message carrying a code or a link that grants access is Sensitive and names its account; a contact-change notice carries neither and is not Sensitive"
 }

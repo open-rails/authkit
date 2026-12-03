@@ -308,7 +308,7 @@ func (s *Engine) UpdateUser(ctx context.Context, a auth.Identity, userID string,
 	s.logRevokedSessions(ctx, userID, revoked.password, string(authflow.SessionRevokeReasonAdminSetPassword))
 	s.notifyContactChanges(ctx, target, changes)
 	if u.Password != nil || u.PasswordHash != nil {
-		s.notifyUser(ctx, target, accountNotice{kind: iam.MessagePasswordChanged})
+		s.notifyUser(ctx, target, note{kind: iam.MessagePasswordChanged})
 	}
 	return s.User(ctx, iam.UserByID(userID), ops.IncludeDeleted())
 }
@@ -672,8 +672,7 @@ func (s *Engine) deleteUser(ctx context.Context, a auth.Identity, userID string)
 	}
 	s.logRevokedSessions(ctx, userID, revoked, string(authflow.SessionRevokeReasonSoftDeleted))
 	if deletion != nil {
-		s.notifyUser(ctx, deletion.UserID, accountNotice{kind: iam.MessageDeletionRequested,
-			deletion: &iam.DeletionNotice{PurgeAt: deletion.PurgeAt, SignInRestores: selfDeleted(*deletion)}})
+		s.notifyUser(ctx, deletion.UserID, note{kind: iam.MessageDeletionRequested, at: deletion.PurgeAt, restores: selfDeleted(*deletion)})
 	}
 	return nil
 }
@@ -896,7 +895,7 @@ func (s *Engine) notifyMFAReset(ctx context.Context, userID string) {
 	if err != nil || u == nil || u.Email == nil {
 		return
 	}
-	if err := s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageMFAReset, To: *u.Email, Username: deref(u.Username), Language: s.userLanguage(ctx, userID)}); err != nil {
+	if err := s.sendEmail(ctx, *u.Email, note{kind: iam.MessageMFAReset, userID: userID, username: deref(u.Username), lang: s.userLanguage(ctx, userID)}); err != nil {
 		s.log.ErrorContext(ctx, "authkit: MFA reset notice failed", "user_id", userID, "error", err)
 	}
 }

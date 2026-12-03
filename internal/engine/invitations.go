@@ -161,7 +161,7 @@ func (s *Engine) createEmailInvitation(ctx context.Context, a auth.Identity, ref
 	if err := s.rememberProofRoute(ctx, "invitation", secret.Hash(out.Code), time.Until(expiresAt)); err != nil {
 		return iam.InvitationCreated{}, err
 	}
-	if !s.sendAccountRegistrationInviteEmail(ctx, email, out.URL) {
+	if !s.sendAccountRegistrationInviteEmail(ctx, email, out.URL, expiresAt) {
 		return out, nil
 	}
 	// Recorded only once sent: the code then went to email alone, and

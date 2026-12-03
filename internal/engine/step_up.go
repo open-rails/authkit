@@ -141,11 +141,12 @@ func (s *Engine) SendStepUpCode(ctx context.Context, userID, sessionID, channel 
 	if err := s.storeTwoFactorCode(ctx, stepUpCodeKey(userID, sessionID), twoFactorData{CodeHash: secret.Hash(code), Method: channel, Destination: to}); err != nil {
 		return err
 	}
-	language := s.messageLanguage(ctx, deref(u.PreferredLanguage))
+	n := note{kind: iam.MessageLoginCode, userID: userID, username: deref(u.Username), lang: s.messageLanguage(ctx, deref(u.PreferredLanguage)),
+		code: code, expires: time.Now().Add(twoFactorCodeTTL)}
 	if channel == passwordlessChannelSMS {
-		return s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessageLoginCode, To: to, UserID: userID, Language: language, Code: code})
+		return s.sendSMS(ctx, to, n)
 	}
-	return s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageLoginCode, To: to, Username: deref(u.Username), Language: language, Code: code})
+	return s.sendEmail(ctx, to, n)
 }
 
 // StepUpWithCode re-authenticates the session with the code SendStepUpCode

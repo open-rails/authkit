@@ -12,6 +12,7 @@ import (
 	"github.com/open-rails/authkit/keys"
 	"github.com/open-rails/authkit/provider"
 	"github.com/open-rails/authkit/verify"
+	"github.com/open-rails/helpers/message"
 )
 
 // Deps is everything AuthKit reaches outside the process through: the store,
@@ -51,14 +52,21 @@ type Deps struct {
 	// Apple, Discord and GitHub, or provider.OIDC and OAuth2 for any other.
 	Providers []provider.Provider
 
-	// Email delivers email; adapters/logsender's logs it, for development.
-	// Nil means no email: flows that need one answer email_unavailable. Start
-	// runs its CheckHealth now and every five minutes; after two failed
-	// checks in a row, email flows are unavailable until a check passes
+	// Email delivers AuthKit's email: one message.Message per send, addressed
+	// to To.Email alone, and Sensitive when it carries a code or a link that
+	// grants access. helpers/message/email sends it through SMTP; a host may
+	// pass its own sender, such as a queue that records what it sends. Nil
+	// means no email: flows that need one answer email_unavailable. Start runs
+	// its CheckHealth now and every five minutes; after two failed checks in a
+	// row, email flows are unavailable until a check passes
 	// (Client.EmailAvailable).
-	Email EmailSender
-	// SMS delivers text messages, like Email (Client.SMSAvailable).
-	SMS SMSSender
+	Email message.Sender
+	// SMS delivers text messages, like Email, each addressed to To.Phone alone
+	// (Client.SMSAvailable): helpers/message/twilio, whose Domain should be
+	// FrontendURL's host so a browser offers a code only there. A number it
+	// will not text is message.Refuse: phone_number_not_allowed, that number's
+	// answer, not the sender's health.
+	SMS message.Sender
 	// Captcha checks the bot challenge a browser solves before a start that
 	// texts or emails a code to an address it names (/passwordless/start,
 	// /register): adapters/captcha.New. Nil asks for none.
@@ -156,28 +164,9 @@ type Deps struct {
 	// migrators' included. Nil is slog.Default(), read once by New; AuthKit
 	// never changes the default. What the host builds, and the functions that
 	// need no Client, take their own: keys.Watch, provider.WithLogger,
-	// verify.WithLogger, twilio.SMSConfig.Logger, MigrationOptions.Logger,
-	// EnsureGroups and ParseBootstrapManifestYAML.
+	// verify.WithLogger, MigrationOptions.Logger, EnsureGroups and
+	// ParseBootstrapManifestYAML.
 	Logger *slog.Logger
-}
-
-// EmailSender delivers email; adapters/smtp.New returns one.
-type EmailSender interface {
-	Send(ctx context.Context, msg iam.EmailMessage) error
-	// CheckHealth reports, without sending, whether email can be delivered
-	// now: nil when healthy, or when the provider can't tell.
-	CheckHealth(ctx context.Context) error
-}
-
-// SMSSender delivers text messages; adapters/twilio.NewSMS returns one.
-type SMSSender interface {
-	// Send delivers msg. A number it or its provider will not text is
-	// iam.RefuseSMSDestination: that number's answer, not the sender's
-	// health.
-	Send(ctx context.Context, msg iam.SMSMessage) error
-	// CheckHealth reports, without sending, whether messages can be delivered
-	// now: nil when healthy, or when the provider can't tell.
-	CheckHealth(ctx context.Context) error
 }
 
 // CaptchaVerifier checks bot challenges; adapters/captcha.New returns one.

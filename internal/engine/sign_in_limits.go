@@ -328,11 +328,12 @@ func (s *Engine) sendDeviceCode(ctx context.Context, u *db.User, nonceHash, chan
 	if err := s.storeTwoFactorCode(ctx, deviceCodeKey(u.ID, nonceHash), twoFactorData{CodeHash: secret.Hash(code), Method: channel, Destination: to}); err != nil {
 		return "", err
 	}
-	language := s.messageLanguage(ctx, deref(u.PreferredLanguage))
+	n := note{kind: iam.MessageNewDeviceCode, userID: u.ID, username: deref(u.Username), lang: s.messageLanguage(ctx, deref(u.PreferredLanguage)),
+		code: code, expires: time.Now().Add(twoFactorCodeTTL)}
 	if channel == passwordlessChannelSMS {
-		return to, s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessageNewDeviceCode, To: to, UserID: u.ID, Language: language, Code: code})
+		return to, s.sendSMS(ctx, to, n)
 	}
-	return to, s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageNewDeviceCode, To: to, Username: deref(u.Username), Language: language, Code: code})
+	return to, s.sendEmail(ctx, to, n)
 }
 
 // loadDeviceProof is the account's current proof while it waits on a device

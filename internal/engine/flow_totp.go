@@ -261,7 +261,8 @@ func (s *Engine) sendPhone2FASetupCode(ctx context.Context, userID, phone, code 
 	}
 
 	if s.sms != nil {
-		return s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessageVerification, To: phone, UserID: userID, Language: s.userLanguage(ctx, userID), Code: code, Purpose: iam.PurposeTwoFactorSetup})
+		return s.sendSMS(ctx, phone, note{kind: iam.MessageVerification, purpose: purposeTwoFactorSetup, userID: userID, username: s.username(ctx, userID),
+			lang: s.userLanguage(ctx, userID), code: code, expires: time.Now().Add(phone2FASetupTTL)})
 	}
 	return errSMSNotConfigured
 }
@@ -328,8 +329,8 @@ func (s *Engine) sendEmail2FASetupCode(ctx context.Context, userID string) (stri
 	if s.email == nil {
 		return "", errEmailNotConfigured
 	}
-	return email, s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageVerification, To: email, Username: deref(user.Username),
-		Language: s.userLanguage(ctx, userID), Code: code, Purpose: iam.PurposeTwoFactorSetup})
+	return email, s.sendEmail(ctx, email, note{kind: iam.MessageVerification, purpose: purposeTwoFactorSetup, userID: userID, username: deref(user.Username),
+		lang: s.userLanguage(ctx, userID), code: code, expires: time.Now().Add(email2FASetupTTL)})
 }
 
 // verifyEmail2FASetupCode returns the address the code proved ("" on a miss).

@@ -412,14 +412,13 @@ func (s *Engine) createPasswordlessUser(ctx context.Context, rec passwordlessCha
 }
 
 func (s *Engine) sendPasswordlessChallenge(ctx context.Context, rec passwordlessChallenge, code, linkURL string) error {
-	language := s.messageLanguage(ctx, rec.PreferredLanguage)
+	n := note{kind: iam.MessageVerification, purpose: purposePasswordlessLogin, userID: rec.UserID, username: rec.GeneratedUsername,
+		lang: s.messageLanguage(ctx, rec.PreferredLanguage), code: code, link: linkURL, expires: time.Now().Add(defaultPasswordlessTTL)}
 	switch rec.Channel {
 	case passwordlessChannelEmail:
-		return s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageVerification, To: rec.Identifier, Username: rec.GeneratedUsername,
-			Language: language, Code: code, Link: linkURL, Purpose: iam.PurposePasswordlessLogin})
+		return s.sendEmail(ctx, rec.Identifier, n)
 	case passwordlessChannelSMS:
-		return s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessageVerification, To: rec.Identifier, UserID: rec.UserID,
-			Language: language, Code: code, Link: linkURL, Purpose: iam.PurposePasswordlessLogin})
+		return s.sendSMS(ctx, rec.Identifier, n)
 	default:
 		return jwt.ErrTokenInvalidClaims
 	}
