@@ -4,12 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/open-rails/authkit/iam"
 )
 
 // emailCopy is the built-in wording in one language; {app}, {field},
-// {value}, {device} and {date} are filled in.
+// {value}, {device}, {date} and {ip} are filled in.
 type emailCopy struct {
 	verify, change, twoFactor, login, reset, invite, exists action
 	enroll                                                  action
@@ -18,11 +19,18 @@ type emailCopy struct {
 	ignore, footer                            string
 	welcomeSubject, welcomeBody               string
 	changedSubject, changedBody, email, phone string
+	removedBody                               string
 	enrolledSubject, enrolledBody, newDevice  string
 	mfaResetSubject, mfaResetBody             string
 	existsNote                                string
 	codeHelp, linkHelp                        string
 	securityNote                              string
+
+	passwordSubject, passwordBody          string
+	twoFactorOffSubject, twoFactorOffBody  string
+	signInSubject, signInBody, signInNote  string
+	signInBrowser, signInIP                string
+	deletedSubject, deletedSelf, deletedBy string
 }
 
 // action is a message asking for one step: its subject, the line saying what
@@ -59,6 +67,20 @@ var english = emailCopy{
 	codeHelp:        "Enter this code on the page where you requested it. If it no longer works, request a new code. Never share this code.",
 	linkHelp:        "If this link no longer works, request a new one.",
 	securityNote:    "If this was you, no further action is needed. If you do not recognize this change, open {app} directly to review your account security and contact support.",
+	removedBody:     "The {field} on your {app} account was removed.",
+
+	passwordSubject:     "Your {app} password was changed",
+	passwordBody:        "The password of your {app} account was changed.",
+	twoFactorOffSubject: "Two-step verification is off for your {app} account",
+	twoFactorOffBody:    "Your {app} account no longer asks for a second step when you sign in.",
+	signInSubject:       "New sign-in to your {app} account",
+	signInBody:          "Your {app} account was signed in to from a new browser on {date}.",
+	signInBrowser:       "Browser: {device}.",
+	signInIP:            "IP address: {ip}.",
+	signInNote:          "If this was you, no further action is needed. If it wasn't, open {app} directly, change your password and sign out of your other sessions.",
+	deletedSubject:      "Your {app} account was deleted",
+	deletedSelf:         "Your {app} account was deleted and will be erased for good on {date}. To keep it, sign in before then.",
+	deletedBy:           "Your {app} account was deleted and will be erased for good on {date}. If you think this is a mistake, contact support before then.",
 }
 
 var spanish = emailCopy{
@@ -91,6 +113,20 @@ var spanish = emailCopy{
 	codeHelp:        "Introduce este código en la página donde lo solicitaste. Si ya no funciona, solicita uno nuevo. No compartas este código.",
 	linkHelp:        "Si este enlace ya no funciona, solicita otro.",
 	securityNote:    "Si has realizado este cambio, no necesitas hacer nada más. Si no lo reconoces, abre {app} directamente para revisar la seguridad de tu cuenta y contacta con soporte.",
+	removedBody:     "Se eliminó el {field} de tu cuenta de {app}.",
+
+	passwordSubject:     "Se cambió tu contraseña de {app}",
+	passwordBody:        "Se cambió la contraseña de tu cuenta de {app}.",
+	twoFactorOffSubject: "La verificación en dos pasos está desactivada en tu cuenta de {app}",
+	twoFactorOffBody:    "Tu cuenta de {app} ya no pide un segundo paso al iniciar sesión.",
+	signInSubject:       "Nuevo inicio de sesión en tu cuenta de {app}",
+	signInBody:          "Se inició sesión en tu cuenta de {app} desde un navegador nuevo el {date}.",
+	signInBrowser:       "Navegador: {device}.",
+	signInIP:            "Dirección IP: {ip}.",
+	signInNote:          "Si fuiste tú, no necesitas hacer nada más. Si no, abre {app} directamente, cambia tu contraseña y cierra tus otras sesiones.",
+	deletedSubject:      "Se eliminó tu cuenta de {app}",
+	deletedSelf:         "Tu cuenta de {app} se eliminó y se borrará definitivamente el {date}. Para conservarla, inicia sesión antes de esa fecha.",
+	deletedBy:           "Tu cuenta de {app} se eliminó y se borrará definitivamente el {date}. Si crees que es un error, contacta con soporte antes de esa fecha.",
 }
 
 // email is one message before layout: a line saying what it is for, an
@@ -143,6 +179,9 @@ func emailTemplate(app string, msg iam.EmailMessage) (Content, error) {
 		}
 		vars = append(vars, "{field}", field, "{value}", ch.NewValue)
 		e = email{subject: c.changedSubject, intro: c.changedBody, note: c.securityNote}
+		if ch.NewValue == "" {
+			e.intro = c.removedBody
+		}
 	case iam.MessageDeviceKeyEnrolled:
 		key := msg.DeviceKey
 		if key == nil {
@@ -152,10 +191,37 @@ func emailTemplate(app string, msg iam.EmailMessage) (Content, error) {
 		if device == "" {
 			device = c.newDevice
 		}
-		vars = append(vars, "{device}", device, "{date}", key.CreatedAt.UTC().Format("2006-01-02 15:04 UTC"))
+		vars = append(vars, "{device}", device, "{date}", noticeDate(key.CreatedAt))
 		e = email{subject: c.enrolledSubject, intro: c.enrolledBody, note: c.securityNote}
 	case iam.MessageMFAReset:
 		e = email{subject: c.mfaResetSubject, intro: c.mfaResetBody}
+	case iam.MessagePasswordChanged:
+		e = email{subject: c.passwordSubject, intro: c.passwordBody, note: c.securityNote}
+	case iam.MessageTwoFactorDisabled:
+		e = email{subject: c.twoFactorOffSubject, intro: c.twoFactorOffBody, note: c.securityNote}
+	case iam.MessageNewSignIn:
+		in := msg.SignIn
+		if in == nil {
+			return Content{}, errors.New("new_sign_in email needs a SignIn")
+		}
+		vars = append(vars, "{date}", noticeDate(in.At), "{device}", strings.TrimSpace(in.UserAgent), "{ip}", strings.TrimSpace(in.IP))
+		e = email{subject: c.signInSubject, intro: c.signInBody, note: c.signInNote}
+		if strings.TrimSpace(in.UserAgent) != "" {
+			e.intro += " " + c.signInBrowser
+		}
+		if strings.TrimSpace(in.IP) != "" {
+			e.intro += " " + c.signInIP
+		}
+	case iam.MessageDeletionRequested:
+		d := msg.Deletion
+		if d == nil {
+			return Content{}, errors.New("deletion_requested email needs a Deletion")
+		}
+		vars = append(vars, "{date}", noticeDate(d.PurgeAt))
+		e = email{subject: c.deletedSubject, intro: c.deletedBy}
+		if d.SignInRestores {
+			e.intro = c.deletedSelf
+		}
 	default:
 		return Content{}, fmt.Errorf("smtp: no built-in template for message kind %q", msg.Kind)
 	}
@@ -168,6 +234,9 @@ func emailTemplate(app string, msg iam.EmailMessage) (Content, error) {
 	e.subject, e.intro, e.note, e.button = fill(e.subject), fill(e.intro), fill(e.note), fill(e.button)
 	return e.render(lang, app, fill(c.footer)), nil
 }
+
+// noticeDate is how a notice names an instant.
+func noticeDate(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") }
 
 const (
 	fontStack   = `-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif`

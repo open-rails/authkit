@@ -23,11 +23,11 @@ import (
 const deviceCookieMaxAge = 400 * 24 * time.Hour
 
 // countsDevices reports whether sign-ins need their device: a sign-in limit
-// is on, or phone-only accounts can exist (an SMS sender), whose every new
-// device proves the phone again.
+// is on, or a sender can tell an account of a new browser (and phone-only
+// accounts, with an SMS sender, prove the phone again on every new device).
 func (s *Service) countsDevices() bool {
 	c := config.Tuned(s.cfg)
-	return c.AccountsPerDevice > 0 || c.AccountsPerAddress > 0 || c.NewDevicesPerAccount > 0 || s.smsSender
+	return c.AccountsPerDevice > 0 || c.AccountsPerAddress > 0 || c.NewDevicesPerAccount > 0 || s.emailSender || s.smsSender
 }
 
 // signsIn reports whether the route signs in (it answers an AuthResult) or

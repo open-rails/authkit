@@ -121,9 +121,12 @@ func (s *Engine) RequestEmailChange(ctx context.Context, userID, newEmail string
 // the account's own included. It is refused (ErrCannotRemoveLastContact)
 // unless a proven email remains, so the account keeps an address to sign in
 // and recover with, and an MFA holder keeps a proven contact. An account
-// without a phone is unchanged.
+// without a phone is unchanged. The removed number is told.
 func (s *Engine) RemovePhone(ctx context.Context, a auth.Identity, userID string) error {
-	return s.withAccountMutation(ctx, a, userID, ident.RootUsersManage, selfAllowed, func(at accountTx) error {
+	var target string
+	var changes []iam.Event
+	err := s.withAccountMutation(ctx, a, userID, ident.RootUsersManage, selfAllowed, func(at accountTx) error {
+		target = at.userID
 		if _, err := contactStateForUpdate(ctx, at.tx, at.userID); err != nil {
 			return err
 		}
@@ -144,10 +147,14 @@ func (s *Engine) RemovePhone(ctx context.Context, a auth.Identity, userID string
 		if err := at.q.UserSetPhone(ctx, db.UserSetPhoneParams{ID: at.userID}); err != nil {
 			return err
 		}
-		changes, err := identityChanges(ctx, at.tx, at.userID, before)
-		if err != nil {
+		if changes, err = identityChanges(ctx, at.tx, at.userID, before); err != nil {
 			return err
 		}
 		return at.st.record(ctx, changes...)
 	})
+	if err != nil {
+		return err
+	}
+	s.notifyContactChanges(ctx, target, changes)
+	return nil
 }

@@ -192,7 +192,8 @@ func (s *Engine) markEnrollingSessionTx(ctx context.Context, q *db.Queries, user
 	return n > 0, err
 }
 
-// Disable2FA removes every second factor unless current policy requires one.
+// Disable2FA removes every second factor unless current policy requires one,
+// and tells the account when it had one.
 func (s *Engine) Disable2FA(ctx context.Context, userID string) error {
 	if s.pg == nil {
 		return fmt.Errorf("postgres not configured")
@@ -220,18 +221,28 @@ func (s *Engine) Disable2FA(ctx context.Context, userID string) error {
 			return iam.ErrTwoFARequiredByPolicy
 		}
 	}
+	factors, err := qtx.MFAListFactorsByUser(ctx, userID)
+	if err != nil {
+		return err
+	}
 	if err := qtx.MFADeleteAllFactors(ctx, userID); err != nil {
 		return err
 	}
 	if err := s.pruneRecoveryCodes(ctx, qtx, userID); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if len(factors) > 0 {
+		s.notifyUser(ctx, userID, accountNotice{kind: iam.MessageTwoFactorDisabled})
+	}
+	return nil
 }
 
 // Disable2FAFactor removes one second factor; the last one disables MFA as
-// Disable2FA does, and a removed default passes to another factor. A factor
-// the account does not hold is not_found.
+// Disable2FA does, telling the account, and a removed default passes to
+// another factor. A factor the account does not hold is not_found.
 func (s *Engine) Disable2FAFactor(ctx context.Context, userID, factorID string) error {
 	if s.pg == nil {
 		return fmt.Errorf("postgres not configured")
@@ -277,7 +288,11 @@ func (s *Engine) Disable2FAFactor(ctx context.Context, userID, factorID string) 
 		if err := s.pruneRecoveryCodes(ctx, qtx, userID); err != nil {
 			return err
 		}
-		return tx.Commit(ctx)
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
+		s.notifyUser(ctx, userID, accountNotice{kind: iam.MessageTwoFactorDisabled})
+		return nil
 	}
 	if !slices.ContainsFunc(factors, func(f db.MfaFactor) bool { return f.IsDefault }) {
 		if _, err := qtx.MFASetDefaultFactor(ctx, db.MFASetDefaultFactorParams{UserID: userID, ID: factors[0].ID}); err != nil {

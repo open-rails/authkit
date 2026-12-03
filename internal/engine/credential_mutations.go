@@ -114,6 +114,7 @@ func (s *Engine) changePassword(ctx context.Context, userID, new string, keepSes
 		sessionID = *keepSessionID
 	}
 	s.logPasswordChanged(ctx, userID, sessionID, nil, nil)
+	s.notifyUser(ctx, userID, accountNotice{kind: iam.MessagePasswordChanged})
 	return nil
 }
 

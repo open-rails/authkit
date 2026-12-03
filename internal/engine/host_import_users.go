@@ -407,7 +407,7 @@ func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool
 	for _, p := range fresh {
 		if inserted[p.id] && p.deletedAt != nil {
 			// As the system's DeleteUsers would have: deleted_by stays NULL.
-			if err = s.createAccountDeletion(ctx, tx, client, p.id, nil); err != nil {
+			if _, err = s.createAccountDeletion(ctx, tx, client, p.id, nil); err != nil {
 				return err
 			}
 		}
@@ -638,7 +638,8 @@ func (s *Engine) mergeImportDeletion(ctx context.Context, st *permissionGroupSto
 	if err := st.record(ctx, deleted); err != nil {
 		return err
 	}
-	return s.createAccountDeletion(ctx, tx, client, userID, nil)
+	_, err := s.createAccountDeletion(ctx, tx, client, userID, nil)
+	return err
 }
 
 // revokeMergedCredentials retires the account's sessions, device keys and

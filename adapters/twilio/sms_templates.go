@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/open-rails/authkit/iam"
 )
@@ -72,7 +73,59 @@ func smsBody(app string, msg iam.SMSMessage) (string, error) {
 		if ch == nil {
 			return "", errors.New("contact_changed SMS needs a ContactChange")
 		}
+		field := "correo"
+		if ch.Field == iam.ContactPhone {
+			field = "telefono"
+		}
+		switch {
+		case es && ch.NewValue == "":
+			return fmt.Sprintf("%s: se elimino el %s de tu cuenta. Si no fuiste tu, protege tu cuenta ahora.", app, field), nil
+		case es:
+			return fmt.Sprintf("%s: el %s de tu cuenta se cambio a %s. Si no fuiste tu, protege tu cuenta ahora.", app, field, ch.NewValue), nil
+		case ch.NewValue == "":
+			return fmt.Sprintf("%s: the %s on your account was removed. If this was not you, secure your account now.", app, ch.Field), nil
+		}
 		return fmt.Sprintf("%s: the %s on your account was changed to %s. If this was not you, secure your account now.", app, ch.Field, ch.NewValue), nil
+	case iam.MessagePasswordChanged:
+		if es {
+			return fmt.Sprintf("%s: se cambio la contrasena de tu cuenta. Si no fuiste tu, protege tu cuenta ahora.", app), nil
+		}
+		return fmt.Sprintf("%s: your password was changed. If this was not you, secure your account now.", app), nil
+	case iam.MessageTwoFactorDisabled:
+		if es {
+			return fmt.Sprintf("%s: la verificacion en dos pasos esta desactivada en tu cuenta. Si no fuiste tu, protege tu cuenta ahora.", app), nil
+		}
+		return fmt.Sprintf("%s: two-step verification is off for your account. If this was not you, secure your account now.", app), nil
+	case iam.MessageNewSignIn:
+		in := msg.SignIn
+		if in == nil {
+			return "", errors.New("new_sign_in SMS needs a SignIn")
+		}
+		when, from := noticeDate(in.At), ""
+		if ip := strings.TrimSpace(in.IP); ip != "" {
+			from = " (" + ip + ")"
+		}
+		if es {
+			return fmt.Sprintf("%s: nuevo inicio de sesion en tu cuenta el %s%s. Si no fuiste tu, cambia tu contrasena ahora.", app, when, from), nil
+		}
+		return fmt.Sprintf("%s: new sign-in to your account on %s%s. If this was not you, change your password now.", app, when, from), nil
+	case iam.MessageDeletionRequested:
+		d := msg.Deletion
+		if d == nil {
+			return "", errors.New("deletion_requested SMS needs a Deletion")
+		}
+		switch {
+		case es && d.SignInRestores:
+			return fmt.Sprintf("%s: tu cuenta se elimino y se borrara el %s. Inicia sesion antes para conservarla.", app, noticeDate(d.PurgeAt)), nil
+		case es:
+			return fmt.Sprintf("%s: tu cuenta se elimino y se borrara el %s. Si es un error, contacta con soporte antes.", app, noticeDate(d.PurgeAt)), nil
+		case d.SignInRestores:
+			return fmt.Sprintf("%s: your account was deleted and will be erased on %s. Sign in before then to keep it.", app, noticeDate(d.PurgeAt)), nil
+		}
+		return fmt.Sprintf("%s: your account was deleted and will be erased on %s. If this is a mistake, contact support before then.", app, noticeDate(d.PurgeAt)), nil
 	}
 	return "", fmt.Errorf("twilio SMS: no built-in template for message kind %q", msg.Kind)
 }
+
+// noticeDate is how a notice names an instant.
+func noticeDate(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") }
