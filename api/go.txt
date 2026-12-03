@@ -436,19 +436,6 @@ pkg authkit/adapters/captcha, type Config struct, SiteKey string
 pkg authkit/adapters/captcha, type Config struct, VerifyURL string
 pkg authkit/adapters/captcha, type Provider string
 pkg authkit/adapters/captcha, type Verifier struct
-pkg authkit/adapters/fiber, const RouteNamePrefix untyped string = "authkit."
-pkg authkit/adapters/fiber, func Mount(*fiber.App, Surface) error
-pkg authkit/adapters/fiber, func Optional(verify.Authenticator) fiber.Handler
-pkg authkit/adapters/fiber, func RequirePermission(verify.Authority, iam.Perm) fiber.Handler
-pkg authkit/adapters/fiber, func RequirePermissionOn(verify.Authority, iam.GroupRef, iam.Perm) fiber.Handler
-pkg authkit/adapters/fiber, func RequireSession(verify.Authority) fiber.Handler
-pkg authkit/adapters/fiber, func Required(verify.Authenticator) fiber.Handler
-pkg authkit/adapters/fiber, func Sensitive(verify.Authority) fiber.Handler
-pkg authkit/adapters/fiber, func SetGroup(fiber.Ctx, iam.GroupRef)
-pkg authkit/adapters/fiber, func Use(...func(http.Handler) http.Handler) fiber.Handler
-pkg authkit/adapters/fiber, type Surface interface
-pkg authkit/adapters/fiber, type Surface interface, Handler() http.Handler
-pkg authkit/adapters/fiber, type Surface interface, Routes() []iam.Route
 pkg authkit/adapters/gin, func Mount(*gin.Engine, Surface) error
 pkg authkit/adapters/gin, func Optional(verify.Authenticator) gin.HandlerFunc
 pkg authkit/adapters/gin, func RequirePermission(verify.Authority, iam.Perm) gin.HandlerFunc
@@ -858,7 +845,6 @@ pkg authkit/iam, const ImportSkipped ImportStatus = "skipped"
 pkg authkit/iam, const ImportUnboundMatch ImportReason = "unbound_match"
 pkg authkit/iam, const ImportUserHasDifferentAddress ImportReason = "user_has_different_address"
 pkg authkit/iam, const ImportUsernameUnavailable ImportReason = "username_unavailable"
-pkg authkit/iam, const InsecureRefreshCookieName untyped string = "authkit_rt"
 pkg authkit/iam, const JWKSPath untyped string = "/.well-known/jwks.json"
 pkg authkit/iam, const MaxBatch untyped int = 500
 pkg authkit/iam, const MaxGroupAccessTokenTTL time.Duration = 900000000000
@@ -894,7 +880,6 @@ pkg authkit/iam, const PurposeDeviceKeyEnrollment VerificationPurpose = "device_
 pkg authkit/iam, const PurposePasswordlessLogin VerificationPurpose = "passwordless_login"
 pkg authkit/iam, const PurposeSignup VerificationPurpose = "signup"
 pkg authkit/iam, const PurposeTwoFactorSetup VerificationPurpose = "2fa_setup"
-pkg authkit/iam, const RefreshCookieName untyped string = "__Host-authkit_rt"
 pkg authkit/iam, const RegistrationModeClosed RegistrationMode = "closed"
 pkg authkit/iam, const RegistrationModeInviteOnly RegistrationMode = "invite_only"
 pkg authkit/iam, const RegistrationModeOpen RegistrationMode = "open"
@@ -992,7 +977,6 @@ pkg authkit/iam, func UserSubject(string) Subject
 pkg authkit/iam, func ValidateTenantSlug(string) error
 pkg authkit/iam, func Within(auth.Identity, ...Perm) auth.Identity
 pkg authkit/iam, func WriteError(http.ResponseWriter, error)
-pkg authkit/iam, method (*Event) UnmarshalJSON([]byte) error
 pkg authkit/iam, method (*ListPage[T]) UnmarshalJSON([]byte) error
 pkg authkit/iam, method (*OpResult) UnmarshalJSON([]byte) error
 pkg authkit/iam, method (*Perm) UnmarshalText([]byte) error
@@ -1018,7 +1002,6 @@ pkg authkit/iam, method (CredentialState) String() string
 pkg authkit/iam, method (CredentialState) SubjectKind() auth.SubjectKind
 pkg authkit/iam, method (CredentialState) TenantID() TenantID
 pkg authkit/iam, method (CredentialState) ValidUntil() time.Time
-pkg authkit/iam, method (Event) MarshalJSON() ([]byte, error)
 pkg authkit/iam, method (GroupRef) ID() string
 pkg authkit/iam, method (GroupRef) IsRoot() bool
 pkg authkit/iam, method (GroupRef) IsZero() bool
@@ -1197,7 +1180,6 @@ pkg authkit/iam, type Event struct, GroupID string `json:"group_id"`
 pkg authkit/iam, type Event struct, ID string `json:"id"`
 pkg authkit/iam, type Event struct, InvokerID string `json:"invoker_id"`
 pkg authkit/iam, type Event struct, InvokerIssuer string `json:"invoker_issuer"`
-pkg authkit/iam, type Event struct, Kind EventKind `json:"kind"`
 pkg authkit/iam, type Event struct, OccurredAt time.Time `json:"occurred_at"`
 pkg authkit/iam, type Event struct, Persona Persona `json:"persona"`
 pkg authkit/iam, type Event struct, Previous string `json:"previous"`
@@ -1220,7 +1202,6 @@ pkg authkit/iam, type EventPage struct, RetentionSeconds int64 `json:"retention_
 pkg authkit/iam, type EventQuery struct
 pkg authkit/iam, type EventQuery struct, After string
 pkg authkit/iam, type EventQuery struct, Authority bool
-pkg authkit/iam, type EventQuery struct, Kinds []EventKind
 pkg authkit/iam, type EventQuery struct, Limit int
 pkg authkit/iam, type EventQuery struct, Types []string
 pkg authkit/iam, type Grant interface
@@ -1811,7 +1792,6 @@ pkg authkit/iam, var ErrSessionRevoked Error
 pkg authkit/iam, var ErrSetupLinkInvalid Error
 pkg authkit/iam, var ErrSigningNotConfigured Error
 pkg authkit/iam, var ErrSingleTenant Error
-pkg authkit/iam, var ErrSubjectMFARequired Error
 pkg authkit/iam, var ErrTenantConflict Error
 pkg authkit/iam, var ErrTenantMismatch error
 pkg authkit/iam, var ErrTenantNameTaken Error

@@ -1,4 +1,4 @@
-AuthKit's critical suite exercises the public embedded Go client, the mounted HTTP server, real Gin/Fiber adapters, PostgreSQL, Redis, and River. Email/SMS delivery is captured at the external sender boundary. External issuer failures use local TLS servers; storage outages cut a real owned TCP connection. No AuthKit service or authorization result is mocked.
+AuthKit's critical suite exercises the public embedded Go client, the mounted HTTP server, the real Gin adapter, PostgreSQL, Redis, and River. Email/SMS delivery is captured at the external sender boundary. External issuer failures use local TLS servers; storage outages cut a real owned TCP connection. No AuthKit service or authorization result is mocked.
 
 The four J36 configured-group cases exercise `EnsureGroups` with a one-connection
 caller pool and no runtime configuration, preserving memberships and create

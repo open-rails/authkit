@@ -843,8 +843,6 @@ export const es: AuthUiMessageBundle = {
     role_not_found: "No se encontró el rol.",
     sender_proof_required: "El token requiere una prueba del remitente.",
     server_busy: "El servidor está ocupado. Inténtalo de nuevo en un momento.",
-    subject_mfa_required:
-      "La cuenta debe configurar la autenticación en dos pasos antes de poder tener este rol.",
     tenant_conflict: "Un tenant con este ID ya tiene otro nombre.",
     tenant_name_taken: "Ese nombre de tenant ya está en uso.",
     token_not_yet_valid: "El token todavía no es válido.",

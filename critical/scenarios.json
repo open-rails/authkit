@@ -132,7 +132,7 @@
   "AK-J26-C06": "retention boundary and retry without source mutation",
   "AK-J26-C07": "an event names its type only as type, over HTTP and in Go; an event stored before 2026-10-22, whose payload names it only as kind, still reads with its type",
   "AK-J31-C01": "every mounted route, by the tier Routes() declares, refuses missing, malformed, expired, revoked and unprivileged credentials; SCIM routes with their protocol envelope",
-  "AK-J31-C02": "representative required/optional/session/permission/step-up routes throughGinandFiber",
+  "AK-J31-C02": "representative required/optional/session/permission/step-up routes through Gin",
   "AK-J31-C03": "custom base path, HEAD and three explicit OPTIONS routes",
   "AK-J31-C04": "bad JSON/content-type/body/query/path inputs",
   "AK-J31-C05": "cookie origin/CSRF, CORS and proxy spoofing",

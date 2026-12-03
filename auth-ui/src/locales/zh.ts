@@ -752,7 +752,6 @@ export const zh: AuthUiMessageBundle = {
     sms_delivery_failed: "验证短信发送失败。请改用邮箱验证，或联系客服。",
     sms_unavailable: "短信服务当前不可用。请改用邮箱。",
     step_up_required: "请确认是你本人以继续。",
-    subject_mfa_required: "该账户必须先设置双重验证，才能担任此角色。",
     tenant_conflict: "具有此 ID 的租户已使用其他名称。",
     tenant_name_taken: "该租户名称已被使用。",
     token_expired: "会话已过期，请重新登录。",

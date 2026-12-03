@@ -803,8 +803,6 @@ export const ko: AuthUiMessageBundle = {
     role_not_found: "역할을 찾을 수 없습니다.",
     sender_proof_required: "이 토큰에는 발신자 증명이 필요합니다.",
     server_busy: "서버가 사용 중입니다. 잠시 후 다시 시도해주세요.",
-    subject_mfa_required:
-      "이 역할을 가지려면 계정에 2단계 인증을 등록해야 합니다.",
     tenant_conflict: "이 ID의 테넌트는 이미 다른 이름을 사용하고 있습니다.",
     tenant_name_taken: "이미 사용 중인 테넌트 이름입니다.",
     token_not_yet_valid: "토큰이 아직 유효하지 않습니다.",

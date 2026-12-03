@@ -34,7 +34,7 @@ This page covers the credentials AuthKit issues, how long each lasts, and when a
 An access token is a signed JWT, so it outlives its session unless something checks the session:
 
 - The live gates check the session on every request:
-  - `verify.RequireSession`, `RequirePermission` and `Sensitive`, and their Gin and Fiber versions;
+  - `verify.RequireSession`, `RequirePermission` and `Sensitive`, and their Gin versions;
   - `Client.Can`, and every operation that takes an identity;
   - every AuthKit route that changes state, except sign-out.
 

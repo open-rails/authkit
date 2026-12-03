@@ -337,11 +337,9 @@ func (s *Engine) ConsumeOIDCState(ctx context.Context, state string) (oidcstate.
 	if err != nil || !ok {
 		return d, false, err
 	}
-	legacy := d.TenantID.IsZero() && d.Issuer == "" && id == s.cfg.DefaultTenantID
-	if !legacy && (d.TenantID != id || d.Issuer != s.cfg.Issuer) {
+	if d.TenantID != id || d.Issuer != s.cfg.Issuer {
 		return d, false, nil
 	}
-	d.TenantID = id
 	if err := s.claimProof(ctx, keyOIDCState+state, raw); err != nil {
 		return d, false, err
 	}

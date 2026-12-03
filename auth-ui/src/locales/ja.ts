@@ -818,8 +818,6 @@ export const ja: AuthUiMessageBundle = {
     sender_proof_required: "このトークンには送信者の証明が必要です。",
     server_busy:
       "サーバーが混み合っています。しばらくしてからもう一度お試しください。",
-    subject_mfa_required:
-      "このロールを付与するには、アカウントで二要素認証を設定する必要があります。",
     tenant_conflict: "このIDのテナントには、すでに別の名前が付いています。",
     tenant_name_taken: "そのテナント名はすでに使用されています。",
     token_not_yet_valid: "トークンはまだ有効ではありません。",

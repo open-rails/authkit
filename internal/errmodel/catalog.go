@@ -156,7 +156,6 @@ var (
 	CodeSMSDeliveryFailed               = def("sms_delivery_failed", 502, "We couldn't deliver the text message. Please try again, or contact support.")
 	CodeSMSUnavailable                  = def("sms_unavailable", 503, "SMS is currently unavailable. Please use email instead.")
 	CodeStepUpRequired                  = def("step_up_required", 401, "Please confirm it's you to continue.")
-	CodeSubjectMFARequired              = def("subject_mfa_required", 409, "The account must enroll two-factor authentication before it can hold this role.")
 	CodeTenantConflict                  = def("tenant_conflict", 409, "A tenant with this ID already has another name.")
 	CodeTenantNameTaken                 = defParam("tenant_name_taken", 409, "slug", "That tenant name is taken.")
 	CodeTokenExpired                    = def("token_expired", 401, "Your session has expired. Please sign in again.")

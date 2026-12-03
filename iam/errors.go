@@ -50,9 +50,6 @@ var (
 	ErrCannotTargetSelf           Error = errmodel.E(errmodel.CodeCannotTargetSelf)
 	ErrTwoFAEnrollmentRequired    Error = errmodel.E(errmodel.CodeTwoFAEnrollmentRequired)
 	ErrTwoFARequiredByPolicy      Error = errmodel.E(errmodel.CodeTwoFARequiredByPolicy)
-	// ErrSubjectMFARequired is the legacy pre-enrollment assignment refusal.
-	// Deprecated: human role grants now defer enrollment to authentication.
-	ErrSubjectMFARequired Error = errmodel.E(errmodel.CodeSubjectMFARequired)
 	// ErrSessionRevoked refuses an identity bound to a session or device key
 	// (InSession) that was revoked or expired, as logout, revoke-all, a
 	// password change, a ban and deletion all do.

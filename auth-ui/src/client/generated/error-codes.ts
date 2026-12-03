@@ -154,7 +154,6 @@ export type AuthErrorCode =
   | "sms_delivery_failed"
   | "sms_unavailable"
   | "step_up_required"
-  | "subject_mfa_required"
   | "tenant_conflict"
   | "tenant_name_taken"
   | "token_expired"
@@ -336,7 +335,6 @@ export const AUTH_ERROR_STATUS: Readonly<Record<AuthErrorCode, number>> = {
   sms_delivery_failed: 502,
   sms_unavailable: 503,
   step_up_required: 401,
-  subject_mfa_required: 409,
   tenant_conflict: 409,
   tenant_name_taken: 409,
   token_expired: 401,
@@ -519,7 +517,6 @@ export const AUTH_ERROR_MESSAGES = {
   sms_delivery_failed: "We couldn't deliver the text message. Please try again, or contact support.",
   sms_unavailable: "SMS is currently unavailable. Please use email instead.",
   step_up_required: "Please confirm it's you to continue.",
-  subject_mfa_required: "The account must enroll two-factor authentication before it can hold this role.",
   tenant_conflict: "A tenant with this ID already has another name.",
   tenant_name_taken: "That tenant name is taken.",
   token_expired: "Your session has expired. Please sign in again.",
