@@ -1,13 +1,7 @@
 package engine
 
 import (
-	"crypto"
-	"crypto/mldsa"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,6 +12,7 @@ import (
 	"time"
 
 	"github.com/open-rails/authkit/internal/config"
+	"github.com/open-rails/authkit/internal/keyfile"
 	"github.com/open-rails/authkit/keys"
 )
 
@@ -62,25 +57,14 @@ func signingKeys(dev *developmentKeys, log *slog.Logger) (*keys.FileSource, erro
 // first, AuthKit's default, then an RSA key, so a client naming no algorithm
 // gets OIDC's RS256 ID tokens.
 func developmentKeysJSON() ([]byte, error) {
-	pqKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
-	if err != nil {
-		return nil, fmt.Errorf("authkit: generate development signing key: %w", err)
-	}
-	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return nil, fmt.Errorf("authkit: generate development signing key: %w", err)
-	}
 	stamp := time.Now().Unix()
-	var signing []map[string]string
-	for _, k := range []struct {
-		kid string
-		key crypto.Signer
-	}{{fmt.Sprintf("dev-mldsa65-%d", stamp), pqKey}, {fmt.Sprintf("dev-rs256-%d", stamp), rsaKey}} {
-		der, err := x509.MarshalPKCS8PrivateKey(k.key)
+	var signing []keyfile.SigningEntry
+	for _, alg := range []string{"ML-DSA-65", "RS256"} {
+		e, err := keyfile.NewSigningEntry(fmt.Sprintf("dev-%s-%d", strings.ToLower(alg), stamp), alg)
 		if err != nil {
-			return nil, fmt.Errorf("authkit: encode development signing key: %w", err)
+			return nil, fmt.Errorf("authkit: development signing key: %w", err)
 		}
-		signing = append(signing, map[string]string{"kid": k.kid, "private_key_pem": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))})
+		signing = append(signing, e)
 	}
 	return json.Marshal(map[string]any{"development": true, "signing_keys": signing, "verify_keys": []any{}})
 }

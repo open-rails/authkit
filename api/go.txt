@@ -1392,7 +1392,7 @@ pkg authkit/iam, type OAuthClient struct, CreatedAt time.Time `json:"created_at"
 pkg authkit/iam, type OAuthClient struct, Disabled bool `json:"disabled"`
 pkg authkit/iam, type OAuthClient struct, DisabledAt *time.Time `json:"disabled_at"`
 pkg authkit/iam, type OAuthClient struct, GroupID string `json:"group_id"`
-pkg authkit/iam, type OAuthClient struct, IDTokenSignedResponseAlg string `json:"id_token_signed_response_alg"`
+pkg authkit/iam, type OAuthClient struct, IDTokenSignedResponseAlg *string `json:"id_token_signed_response_alg"`
 pkg authkit/iam, type OAuthClient struct, JWKSURI *string `json:"jwks_uri"`
 pkg authkit/iam, type OAuthClient struct, LogoURI *string `json:"logo_uri"`
 pkg authkit/iam, type OAuthClient struct, PolicyURI *string `json:"policy_uri"`

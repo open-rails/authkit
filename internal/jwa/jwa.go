@@ -26,7 +26,12 @@ type Algorithm struct {
 	accepts func(pub crypto.PublicKey) bool
 	sign    func(key crypto.Signer, input []byte) ([]byte, error)
 	verify  func(pub crypto.PublicKey, input, sig []byte) bool
+	newKey  func() (crypto.Signer, error)
 }
+
+// rsaGenerateBits sizes the RSA keys GenerateKey makes (NIST SP 800-57's
+// 128-bit level).
+const rsaGenerateBits = 3072
 
 var table = []Algorithm{
 	rsaPKCS1("RS256", crypto.SHA256),
@@ -88,6 +93,15 @@ func (a Algorithm) Sign(key crypto.Signer, input []byte) ([]byte, error) {
 	return a.sign(key, input)
 }
 
+// GenerateKey makes a new private key for a: RSA of 3072 bits, the
+// algorithm's curve, Ed25519, or the algorithm's ML-DSA parameter set.
+func (a Algorithm) GenerateKey() (crypto.Signer, error) {
+	if a.newKey == nil {
+		return nil, fmt.Errorf("jwa: unknown algorithm %q", a.Name)
+	}
+	return a.newKey()
+}
+
 // Verify reports whether sig is a's signature over input by pub. A key of
 // another type or parameters never verifies.
 func (a Algorithm) Verify(pub crypto.PublicKey, input, sig []byte) bool {
@@ -112,10 +126,13 @@ func isRSA(pub crypto.PublicKey) bool {
 	return ok && k != nil
 }
 
+func newRSAKey() (crypto.Signer, error) { return rsa.GenerateKey(rand.Reader, rsaGenerateBits) }
+
 func rsaPKCS1(name string, h crypto.Hash) Algorithm {
 	return Algorithm{
 		Name:    name,
 		accepts: isRSA,
+		newKey:  newRSAKey,
 		sign: func(key crypto.Signer, input []byte) ([]byte, error) {
 			return key.Sign(rand.Reader, digest(h, input), h)
 		},
@@ -131,6 +148,7 @@ func rsaPSS(name string, h crypto.Hash) Algorithm {
 	return Algorithm{
 		Name:    name,
 		accepts: isRSA,
+		newKey:  newRSAKey,
 		sign: func(key crypto.Signer, input []byte) ([]byte, error) {
 			return key.Sign(rand.Reader, digest(h, input), &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash, Hash: h})
 		},
@@ -150,6 +168,7 @@ func ecdsaP(name string, curve elliptic.Curve, h crypto.Hash) Algorithm {
 			k, ok := pub.(*ecdsa.PublicKey)
 			return ok && k != nil && k.Curve == curve
 		},
+		newKey: func() (crypto.Signer, error) { return ecdsa.GenerateKey(curve, rand.Reader) },
 		sign: func(key crypto.Signer, input []byte) ([]byte, error) {
 			der, err := key.Sign(rand.Reader, digest(h, input), h)
 			if err != nil {
@@ -182,6 +201,10 @@ func eddsa() Algorithm {
 			k, ok := pub.(ed25519.PublicKey)
 			return ok && len(k) == ed25519.PublicKeySize
 		},
+		newKey: func() (crypto.Signer, error) {
+			_, key, err := ed25519.GenerateKey(rand.Reader)
+			return key, err
+		},
 		sign: func(key crypto.Signer, input []byte) ([]byte, error) {
 			return key.Sign(rand.Reader, input, crypto.Hash(0))
 		},
@@ -200,6 +223,7 @@ func mldsaP(name string, params mldsa.Parameters) Algorithm {
 			k, ok := pub.(*mldsa.PublicKey)
 			return ok && k != nil && k.Parameters() == params
 		},
+		newKey: func() (crypto.Signer, error) { return mldsa.GenerateKey(params) },
 		sign: func(key crypto.Signer, input []byte) ([]byte, error) {
 			return key.Sign(rand.Reader, input, &mldsa.Options{})
 		},

@@ -27,7 +27,7 @@ AuthKit marks what it generates: `"development": true` in `keys.json`, and a `de
 ```
 
 - Each key has one algorithm, `alg`, or its type's default: an ML-DSA key signs its own parameter set (ML-DSA-44, ML-DSA-65 or ML-DSA-87), RSA (2048–8192 bits) RS256, P-256/384/521 ES256/384/512, and Ed25519 EdDSA. An RSA key may name RS384, RS512 or PS256/384/512 instead. No key appears twice, under any `kid` or algorithm.
-- Keys are PEM: PKCS #8 (`PRIVATE KEY`) for every type, PKCS #1 or SEC 1 for RSA and EC; an ML-DSA private key is the seed-only PKCS #8 form (RFC 9881's `seed`), which Go's `x509.MarshalPKCS8PrivateKey` writes. OpenSSL 3.5 writes the seed and the expanded key by default; `openssl pkey -provparam ml-dsa.output_formats=seed-only` converts one. Public halves are SPKI (`PUBLIC KEY`).
+- Keys are PEM: PKCS #8 (`PRIVATE KEY`) for every type, PKCS #1 or SEC 1 for RSA and EC; an ML-DSA private key is the seed-only PKCS #8 form (RFC 9881's `seed`), which [`keygen`](#making-keys) writes. OpenSSL 3.5 writes the seed and the expanded key by default; `openssl pkey -provparam ml-dsa.output_formats=seed-only` converts one. Public halves are SPKI (`PUBLIC KEY`).
 - ML-DSA-65 is AuthKit's default: put an ML-DSA-65 key first ([post-quantum signing](#post-quantum-signing)).
 - `signing_keys` sign, at most one per algorithm and at least one. The first is the default: it signs AuthKit's own access tokens and the tokens of any recipient that names no algorithm. Switching the default algorithm is moving another key first.
 - A client's ID and logout tokens use its `id_token_signed_response_alg`, a resource's access tokens its `access_token_signing_alg` ([authorization server](authorization-server.md#signing-algorithms)). `New` refuses a declared client or resource whose algorithm no signing key has, and so does a group client's registration.
@@ -61,10 +61,21 @@ ML-DSA (FIPS 204) signs as pure ML-DSA with an empty context, and JWKS publishes
 
 Across replicas, a new key reaches each one within 10 seconds. In that window, a replica that hasn't reloaded yet rejects tokens signed with the new key. Clients retry, and the next poll closes the gap.
 
+## Making keys
+
+`keygen` prints one `keys.json` entry, for any algorithm above, with Go alone:
+
+```sh
+go run github.com/open-rails/authkit/cmd/keygen@<version> -alg ML-DSA-65 -kid mldsa65-2026-12   # a signing_keys entry
+jq '.signing_keys[0]' keys.json | go run github.com/open-rails/authkit/cmd/keygen@<version> -verify   # its verify_keys entry
+```
+
+`-alg` defaults to ML-DSA-65; an RSA key is 3,072 bits. Development keys come from the same code.
+
 ## Routine rotation
 
-1. Generate a key pair with a new `kid`.
-2. In the secret behind `keys.json`, put the new key in `signing_keys` in the old one's place and move the old key's public half, with its `kid` and `alg`, into `verify_keys`.
+1. Make a key with a new `kid` (`keygen`).
+2. In the secret behind `keys.json`, put the new key in `signing_keys` in the old one's place and move the old key's public half, with its `kid` and `alg`, into `verify_keys` (`keygen -verify`).
 3. Save. Within 10 seconds every replica signs with the new key, and tokens signed with the old one keep verifying.
 4. Once every old token has expired (the access-token lifetime, 15 minutes; a day is a safe margin), remove the old key from `verify_keys`.
 

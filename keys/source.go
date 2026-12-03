@@ -335,17 +335,9 @@ func ParseJSON(data []byte) (Static, error) {
 
 func parseJSON(data []byte) (Static, bool, error) {
 	var doc struct {
-		SigningKeys []struct {
-			KID           string `json:"kid"`
-			Alg           string `json:"alg"`
-			PrivateKeyPEM string `json:"private_key_pem"`
-		} `json:"signing_keys"`
-		VerifyKeys []struct {
-			KID          string `json:"kid"`
-			Alg          string `json:"alg"`
-			PublicKeyPEM string `json:"public_key_pem"`
-		} `json:"verify_keys"`
-		Development bool `json:"development"`
+		SigningKeys []keyfile.SigningEntry `json:"signing_keys"`
+		VerifyKeys  []keyfile.VerifyEntry  `json:"verify_keys"`
+		Development bool                   `json:"development"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()

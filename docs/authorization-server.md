@@ -171,7 +171,7 @@ In tests, `authtest.EnrollDeviceKey` enrolls a device key, `DeviceKey.Capability
 
 Every token is signed by one of the [signing keys](keys.md), in the algorithm its recipient uses:
 
-- A client's ID and logout tokens use its `id_token_signed_response_alg` (OIDC Registration): `OAuthClientConfig.IDTokenSignedResponseAlg`, or a group client's registered one. Without one, RS256 while a signing key has it, else the first key's algorithm.
+- A client's ID and logout tokens use its `id_token_signed_response_alg` (OIDC Registration): `OAuthClientConfig.IDTokenSignedResponseAlg`, or a group client's registered one. Without one, RS256 while a signing key has it, else the first key's algorithm. A group client that registered none reads back `null`, so saving it unchanged keeps it following the default; `""` in an update returns it to the default.
 - A resource's access tokens use its `ResourceServerConfig.AccessTokenSigningAlg`, else the first key's.
 - AuthKit's own access tokens, and those for userinfo, use the first key.
 - `New` refuses a declared client or resource naming an algorithm no signing key has; registering or updating a group client to one is `invalid_oauth_client`. A key removed later fails that recipient's tokens, and `Ready` reports it.

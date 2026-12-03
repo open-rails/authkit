@@ -9977,7 +9977,14 @@
             ]
           },
           "id_token_signed_response_alg": {
-            "type": "string"
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "disabled": {
             "type": "boolean"
@@ -10122,7 +10129,14 @@
             ]
           },
           "id_token_signed_response_alg": {
-            "type": "string"
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "disabled": {
             "type": "boolean"

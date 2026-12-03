@@ -178,16 +178,14 @@ func clientEvent(kind iam.EventKind, g groupTarget, clientID string) iam.Event {
 	return e
 }
 
-// publicClient is row as its group sees it, with the algorithm its ID tokens
-// are signed in now: the one it registered, else the deployment's default.
-func (s *Engine) publicClient(row db.GroupOauthClient) iam.OAuthClient {
+func publicClient(row db.GroupOauthClient) iam.OAuthClient {
 	return iam.OAuthClient{
 		ClientID: row.ClientID, GroupID: row.PermissionGroupID, ClientName: row.ClientName,
 		LogoURI: row.LogoUri, ClientURI: row.ClientUri, PolicyURI: row.PolicyUri, TOSURI: row.TosUri,
 		RedirectURIs: row.RedirectUris, PostLogoutRedirectURIs: row.PostLogoutRedirectUris,
 		TokenEndpointAuthMethod: iam.OAuthClientAuthMethod(row.TokenEndpointAuthMethod), JWKSURI: row.JwksUri,
 		Scope: strings.Join(row.Scopes, " "), BackchannelLogoutURI: row.BackchannelLogoutUri,
-		IDTokenSignedResponseAlg: new(s.idTokenAlg(deref(row.IDTokenSignedResponseAlg))),
+		IDTokenSignedResponseAlg: row.IDTokenSignedResponseAlg,
 		Disabled:                 row.DisabledAt != nil, DisabledAt: row.DisabledAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }
@@ -236,7 +234,7 @@ func (s *Engine) CreateGroupOAuthClient(ctx context.Context, who auth.Identity, 
 		if err != nil {
 			return err
 		}
-		out = iam.OAuthClientCreated{OAuthClient: s.publicClient(row)}
+		out = iam.OAuthClientCreated{OAuthClient: publicClient(row)}
 		if plain != "" {
 			out.ClientSecret = &plain
 		}
@@ -261,7 +259,7 @@ func (s *Engine) GroupOAuthClients(ctx context.Context, ref iam.GroupRef) ([]iam
 	}
 	out := make([]iam.OAuthClient, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, s.publicClient(r))
+		out = append(out, publicClient(r))
 	}
 	return out, nil
 }
@@ -282,7 +280,7 @@ func (s *Engine) GroupOAuthClient(ctx context.Context, ref iam.GroupRef, clientI
 	if err != nil {
 		return iam.OAuthClient{}, err
 	}
-	return s.publicClient(row), nil
+	return publicClient(row), nil
 }
 
 // UpdateGroupOAuthClient changes a client of ref under CAP
@@ -355,7 +353,7 @@ func (s *Engine) UpdateGroupOAuthClient(ctx context.Context, who auth.Identity, 
 		if err != nil {
 			return err
 		}
-		out = s.publicClient(updated)
+		out = publicClient(updated)
 		return st.record(ctx, clientEvent(iam.EventOAuthClientUpdated, g, row.ClientID))
 	})
 	return out, err
