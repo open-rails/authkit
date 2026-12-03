@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/open-rails/authkit/iam"
@@ -352,7 +351,7 @@ func (s *Engine) lockAuthenticationAccount(ctx context.Context, q *db.Queries, u
 		return nil, errmodel.ErrUserBanned
 	}
 	if expectedVersion > 0 && account.CredentialVersion != expectedVersion {
-		return nil, jwt.ErrTokenUnverifiable
+		return nil, authflow.ErrProofUnverifiable
 	}
 	row, err := q.TenantUserByID(ctx, db.TenantUserByIDParams{TenantID: s.tenantKey(ctx), ID: userID})
 	if err != nil {
@@ -370,7 +369,7 @@ func (s *Engine) SessionFreshness(ctx context.Context, userID, sessionID string,
 	userID = strings.TrimSpace(userID)
 	sessionID = strings.TrimSpace(sessionID)
 	if userID == "" || sessionID == "" {
-		return authflow.SessionFreshness{}, jwt.ErrTokenInvalidClaims
+		return authflow.SessionFreshness{}, authflow.ErrProofMismatch
 	}
 	if now.IsZero() {
 		now = time.Now()
@@ -556,7 +555,7 @@ func (s *Engine) MarkSessionAuthenticatedWithMethods(ctx context.Context, userID
 	userID = strings.TrimSpace(userID)
 	sessionID = strings.TrimSpace(sessionID)
 	if userID == "" || sessionID == "" {
-		return jwt.ErrTokenInvalidClaims
+		return authflow.ErrProofMismatch
 	}
 	n, err := s.q.SessionMarkAuthenticated(ctx, db.SessionMarkAuthenticatedParams{
 		SessionID:   sessionID,
@@ -568,7 +567,7 @@ func (s *Engine) MarkSessionAuthenticatedWithMethods(ctx context.Context, userID
 		return err
 	}
 	if n == 0 {
-		return jwt.ErrTokenInvalidClaims
+		return authflow.ErrProofMismatch
 	}
 	return nil
 }

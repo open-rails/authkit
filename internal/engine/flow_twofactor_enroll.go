@@ -11,8 +11,6 @@ import (
 	"fmt"
 	"strings"
 
-	jwt "github.com/golang-jwt/jwt/v5"
-
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/secret"
@@ -153,7 +151,7 @@ func (s *Engine) startPhoneTwoFactorSetup(ctx context.Context, userID, phone str
 // Only a rejected proof is an invalid code. Store and persistence failures must
 // retain their cause so the transport reports and logs an operational failure.
 func enrollmentProofError(stage string, err error) error {
-	if errors.Is(err, jwt.ErrTokenUnverifiable) || errors.Is(err, jwt.ErrTokenInvalidClaims) {
+	if errors.Is(err, authflow.ErrProofUnverifiable) || errors.Is(err, authflow.ErrProofMismatch) {
 		return errmodel.ErrInvalidCode
 	}
 	if known := errmodel.As(err); known != nil && known.Status() < 500 {

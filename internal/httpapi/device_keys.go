@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
@@ -35,7 +34,7 @@ func (s *Service) handleDeviceKeyEnrollBeginPOST(w http.ResponseWriter, r *http.
 	}
 	result, err := s.svc.BeginDeviceKeyEnrollment(r.Context(), email, req.PublicKey, req.Label)
 	if err != nil {
-		if errors.Is(err, jwt.ErrTokenUnverifiable) {
+		if errors.Is(err, authflow.ErrProofUnverifiable) {
 			s.fail(w, errmodel.CodeInvalidRequest)
 			return
 		}
@@ -71,7 +70,7 @@ func (s *Service) handleDeviceKeyEnrollFinishPOST(w http.ResponseWriter, r *http
 			// Email code and key proof are valid; the ceremony stays live for a
 			// retry that carries the second factor in code_2fa.
 			s.fail(w, errmodel.CodeTwoFARequired, errmodel.WithParam("code_2fa"), errmodel.WithDetails(TwoFactorRequired{Method: secondFactor.Method}))
-		case errors.Is(err, jwt.ErrTokenUnverifiable), errors.Is(err, jwt.ErrTokenInvalidClaims):
+		case errors.Is(err, authflow.ErrProofUnverifiable), errors.Is(err, authflow.ErrProofMismatch):
 			s.svc.RecordFailedDeviceKeyEnrollment(r.Context(), req.EnrollmentID)
 			s.fail(w, errmodel.CodeInvalidCode)
 		default:
@@ -97,7 +96,7 @@ func (s *Service) handleDeviceKeyLoginBeginPOST(w http.ResponseWriter, r *http.R
 	}
 	result, err := s.svc.BeginDeviceKeyLogin(r.Context(), req.DeviceKeyID)
 	if err != nil {
-		if errors.Is(err, jwt.ErrTokenUnverifiable) {
+		if errors.Is(err, authflow.ErrProofUnverifiable) {
 			s.fail(w, errmodel.CodeInvalidRequest)
 			return
 		}
@@ -127,7 +126,7 @@ func (s *Service) handleDeviceKeyLoginFinishPOST(w http.ResponseWriter, r *http.
 			s.fail(w, errmodel.CodeDeviceKeysDisabled)
 		// An unknown, revoked or banned key, or a challenge that is spent or
 		// badly signed: one refusal for all. No password was asked for.
-		case errors.Is(err, jwt.ErrTokenUnverifiable), errors.Is(err, jwt.ErrTokenInvalidClaims), errors.Is(err, errmodel.ErrUserBanned):
+		case errors.Is(err, authflow.ErrProofUnverifiable), errors.Is(err, authflow.ErrProofMismatch), errors.Is(err, errmodel.ErrUserBanned):
 			s.fail(w, errmodel.CodeAuthenticationFailed)
 		// A second factor the key never proved (re-enroll it with code_2fa), or a
 		// proof that could not be checked: a logged 5xx the client retries.

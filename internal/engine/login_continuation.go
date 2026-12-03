@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
@@ -51,7 +50,7 @@ func (s *Engine) loadLoginProof(ctx context.Context, userID, nonce string) (logi
 		return proof, err
 	}
 	if !ok || nonce == "" || proof.Version <= 0 || proof.Input.UserID != userID || proof.Issuer != s.cfg.Issuer || !secret.Equal(proof.NonceHash, secret.Hash(nonce)) || proof.AuthenticatedAt.IsZero() || proof.AuthenticatedAt.After(time.Now().Add(time.Minute)) || time.Since(proof.AuthenticatedAt) > 10*time.Minute {
-		return proof, jwt.ErrTokenUnverifiable
+		return proof, authflow.ErrProofUnverifiable
 	}
 	proof.expected = raw
 	proof.nonce = nonce
@@ -77,7 +76,7 @@ func (s *Engine) loginFactors(proof loginProof, settings *authflow.TwoFactorSett
 
 func (s *Engine) finishFirstFactor(ctx context.Context, proof loginProof) (authflow.LoginOutcome, error) {
 	if proof.Version <= 0 || len(proof.Input.AuthMethods) == 0 {
-		return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 	}
 	tx, err := s.pg.Begin(ctx)
 	if err != nil {
@@ -91,7 +90,7 @@ func (s *Engine) finishFirstFactor(ctx context.Context, proof loginProof) (authf
 // lock; claiming the pending proof and committing the session remain one flow.
 func (s *Engine) finishFirstFactorTx(ctx context.Context, tx pgx.Tx, proof loginProof) (authflow.LoginOutcome, error) {
 	if proof.Version <= 0 || len(proof.Input.AuthMethods) == 0 {
-		return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 	}
 	q := s.qtx(tx)
 	user, err := s.lockAuthenticationAccount(ctx, q, proof.Input.UserID, proof.Version, proof.SessionID == "")
@@ -301,7 +300,7 @@ func (s *Engine) ResendLoginChallenge(ctx context.Context, userID, nonce, factor
 	}
 	proof, err := s.loadLoginProof(ctx, userID, nonce)
 	if err != nil || proof.Enrollment || proof.DeviceCode {
-		return nil, jwt.ErrTokenUnverifiable
+		return nil, authflow.ErrProofUnverifiable
 	}
 	tx, err := s.pg.Begin(ctx)
 	if err != nil {
@@ -346,7 +345,7 @@ func (s *Engine) CompleteLoginChallenge(ctx context.Context, in authflow.LoginCh
 	}
 	proof, err := s.loadLoginProof(ctx, in.UserID, in.Challenge)
 	if err != nil || proof.Enrollment || proof.DeviceCode {
-		return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 	}
 	if err := s.chargeLoginProofAttempt(ctx, proof); err != nil {
 		return authflow.LoginOutcome{}, err
@@ -454,14 +453,14 @@ func (s *Engine) authorizeLoginEnrollment(ctx context.Context, in authflow.TwoFa
 	}
 	proof, err := s.loadLoginProof(ctx, in.UserID, in.LoginChallenge)
 	if err != nil || !proof.Enrollment {
-		return ctx, jwt.ErrTokenUnverifiable
+		return ctx, authflow.ErrProofUnverifiable
 	}
 	version, err := s.q.UserCredentialVersion(ctx, in.UserID)
 	if err != nil {
 		return ctx, err
 	}
 	if version.CredentialVersion != proof.Version {
-		return ctx, jwt.ErrTokenUnverifiable
+		return ctx, authflow.ErrProofUnverifiable
 	}
 	if err := s.validateLoginProofSource(ctx, s.pg, proof); err != nil {
 		return ctx, err
@@ -497,11 +496,11 @@ func (s *Engine) validateLoginProofSource(ctx context.Context, source db.DBTX, p
 	q := db.New(source)
 	if proof.ProviderIssuer != "" {
 		if proof.ProviderID == "" {
-			return jwt.ErrTokenUnverifiable
+			return authflow.ErrProofUnverifiable
 		}
 		_, err := q.UserProviderProofSource(ctx, db.UserProviderProofSourceParams{ID: proof.ProviderID, UserID: proof.Input.UserID, Issuer: proof.ProviderIssuer, Subject: proof.ProviderSubject})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return jwt.ErrTokenUnverifiable
+			return authflow.ErrProofUnverifiable
 		}
 		if err != nil {
 			return err
@@ -510,7 +509,7 @@ func (s *Engine) validateLoginProofSource(ctx context.Context, source db.DBTX, p
 	if proof.PasskeyID != "" {
 		_, err := q.PasskeyLiveForUpdate(ctx, db.PasskeyLiveForUpdateParams{ID: proof.PasskeyID, UserID: proof.Input.UserID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return jwt.ErrTokenUnverifiable
+			return authflow.ErrProofUnverifiable
 		}
 		if err != nil {
 			return err
@@ -519,7 +518,7 @@ func (s *Engine) validateLoginProofSource(ctx context.Context, source db.DBTX, p
 	if proof.SessionID != "" {
 		_, err := q.SessionFreshSinceForUpdate(ctx, db.SessionFreshSinceForUpdateParams{UserID: proof.Input.UserID, SessionID: proof.SessionID, Issuer: s.cfg.Issuer})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return jwt.ErrTokenUnverifiable
+			return authflow.ErrProofUnverifiable
 		}
 		return err
 	}
@@ -560,11 +559,11 @@ func (s *Engine) chargeLoginProofAttempt(ctx context.Context, proof loginProof) 
 	n, err := s.ephemIncr(ctx, keyLoginProofAttempts+userID+":"+proof.NonceHash, twoFactorCodeTTL)
 	if err != nil || n > maxLoginProofAttempts {
 		_ = s.claimProof(ctx, keyTwoFactorChallenge+userID, proof.expected)
-		return jwt.ErrTokenUnverifiable
+		return authflow.ErrProofUnverifiable
 	}
 	n, err = s.ephemIncr(ctx, keyUserSecondFactorTry+userID, time.Hour)
 	if err != nil || n > maxUserSecondFactorTry {
-		return jwt.ErrTokenUnverifiable
+		return authflow.ErrProofUnverifiable
 	}
 	return nil
 }

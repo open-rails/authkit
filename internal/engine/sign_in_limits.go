@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
-
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/config"
@@ -341,7 +339,7 @@ func (s *Engine) sendDeviceCode(ctx context.Context, u *db.User, nonceHash, chan
 func (s *Engine) loadDeviceProof(ctx context.Context, userID, challenge string) (loginProof, error) {
 	proof, err := s.loadLoginProof(ctx, userID, challenge)
 	if err != nil || !proof.DeviceCode {
-		return loginProof{}, jwt.ErrTokenUnverifiable
+		return loginProof{}, authflow.ErrProofUnverifiable
 	}
 	return proof, nil
 }

@@ -7,8 +7,6 @@ import (
 
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/errmodel"
-
-	jwt "github.com/golang-jwt/jwt/v5"
 )
 
 func (s *Service) handlePasswordlessStartPOST(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +55,7 @@ func (s *Service) handlePasswordlessConfirmPOST(w http.ResponseWriter, r *http.R
 	result, err := s.svc.PasswordlessLogin(r.Context(), in)
 	if err != nil {
 		switch {
-		case errors.Is(err, jwt.ErrTokenUnverifiable), errors.Is(err, jwt.ErrTokenInvalidClaims):
+		case errors.Is(err, authflow.ErrProofUnverifiable), errors.Is(err, authflow.ErrProofMismatch):
 			logLoginFailed(s, r, "", "invalid_or_expired_passwordless_code")
 			if strings.TrimSpace(req.Code) == "" && strings.TrimSpace(req.Token) != "" {
 				s.fail(w, errmodel.CodeInvalidLink)
