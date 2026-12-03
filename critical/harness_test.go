@@ -43,10 +43,6 @@ type fixture struct {
 	cfg          authkit.Config
 	deps         authkit.Deps
 	team         *authkit.PersonaDef
-	teamRead     iam.Perm
-	teamWrite    iam.Perm
-	teamReader   iam.Role
-	teamWriter   iam.Role
 	// dpop binds the sessions the fixture's requests open.
 	dpop *authtest.DPoPKey
 	t    *testing.T
@@ -68,10 +64,7 @@ func newFixture(t *testing.T, options ...authtest.Option) *fixture {
 	f.tenantReader = roles.Tenant.Role("directoryreader", roles.Tenant.Users.Read)
 	f.reader = shop.Role("reader", read)
 	f.writer = shop.Role("writer", read, write)
-	f.team = roles.Persona("team", authkit.APIKeys, authkit.CustomRoles, authkit.RemoteApplications)
-	f.teamRead, f.teamWrite = f.team.Permission("orders", "read"), f.team.Permission("orders", "write")
-	f.teamReader = f.team.Role("reader", f.teamRead)
-	f.teamWriter = f.team.Role("writer", f.teamRead, f.teamWrite)
+	f.team = roles.Persona("team")
 	var err error
 	f.pool, err = pgxpool.New(t.Context(), os.Getenv("AUTHKIT_TEST_DATABASE_URL"))
 	noError(t, err)
