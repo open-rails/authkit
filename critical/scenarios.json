@@ -8,6 +8,8 @@
   "AK-J01-C07": "a deployment logs only through Deps.Logger: its migrators, its River fleet, its key source, its Redis fallback and the verify gates over it, with nothing reaching slog.Default()",
   "AK-J01-C08": "development keys a loopback issuer generated into its key directory (an ML-DSA-65 signing key, then an RSA one) sign across restarts, refuse startup for any other issuer, which never generates; provisioned keys serve any issuer",
   "AK-J01-C09": "a schema an earlier migration chain built (every one before v1.58.0) is refused by Migrate, New and a validating start, naming the rebuild, and nothing is applied",
+  "AK-J01-C10": "a loopback issuer's development keys.json in the shape before v1.65 is rewritten at startup and logged: an ML-DSA-65 key signs first, then the old RSA key under its kid; starters at once write the same keys and verify each other's tokens, and a restart leaves the file alone",
+  "AK-J01-C11": "a keys.json in the shape before v1.65 that AuthKit did not mark as development keys refuses startup for a loopback issuer, untouched, and keys.Watch and keys.ParseJSON refuse any in that shape, naming the file, v1.65.0, keygen and deleting a development key directory",
   "AK-J02-C01": "two tenants sharing email/username; allowed public-user projection returns the scoped public identity without private contact or credential fields",
   "AK-J02-C02": "bootstrap repeat and last-owner constraints",
   "AK-J02-C03": "failed import/transaction rollback and retry",

@@ -86,7 +86,7 @@ func TestParseJSON(t *testing.T) {
 		{"a kid used twice", map[string]any{"signing_keys": []any{signing("a", "", rs)}, "verify_keys": []any{verify("a", "", es)}}, "names two keys"},
 		{"an algorithm the key cannot sign", map[string]any{"signing_keys": []any{signing("a", "ES256", rs)}}, "cannot sign ES256"},
 		{"an unknown algorithm", map[string]any{"signing_keys": []any{signing("a", "HS256", rs)}}, "unsupported signing algorithm"},
-		{"the retired single-key shape", map[string]any{"active_key_id": "a", "active_private_key_pem": rs.private}, "unknown field"},
+		{"the single-key shape before v1.65", map[string]any{"active_key_id": "a", "active_private_key_pem": rs.private}, "AuthKit v1.65.0"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
