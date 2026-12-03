@@ -84,7 +84,7 @@ func fixtureIDToken(t *testing.T, f *fixture, raw string) string {
 	c["azp"] = idTokenClient
 	c["aud"] = []string{idTokenClient}
 	c["nonce"] = "critical-expected-nonce"
-	return signJWT(t, f.deps.KeySource.ActiveSigner(), h, c)
+	return signJWT(t, keys.SignerFor(f.deps.KeySource, ""), h, c)
 }
 
 // Serial: it sets cachepolicy.IssuerKeys, which every verifier reads.
@@ -126,7 +126,7 @@ func TestCriticalTokenProfiles(t *testing.T) {
 		v := verify.NewVerifier()
 		defer v.Close()
 		noError(t, v.AddIssuer(authtest.Issuer, []string{"orders-api"}, verify.IssuerOptions{KeySource: f.deps.KeySource}))
-		resource, err := v.Verify(t.Context(), signJWT(t, f.deps.KeySource.ActiveSigner(), h, c))
+		resource, err := v.Verify(t.Context(), signJWT(t, keys.SignerFor(f.deps.KeySource, ""), h, c))
 		noError(t, err)
 		if !resource.IsResourceToken() || !resource.HasScope("orders:read") || resource.HasScope("orders:write") {
 			t.Fatal("resource profile widened or lost its explicit scope")
@@ -141,12 +141,12 @@ func TestCriticalTokenProfiles(t *testing.T) {
 			if typ == "absent" {
 				delete(h, "typ")
 			}
-			_, err := verifyToken(t, f.auth, signJWT(t, f.deps.KeySource.ActiveSigner(), h, c))
+			_, err := verifyToken(t, f.auth, signJWT(t, keys.SignerFor(f.deps.KeySource, ""), h, c))
 			expectTokenError(t, err, code)
 		}
 		// RSA/HMAC key confusion: HS256 keyed with the public key as a
 		// verifier would hold it, PEM or JWK, and an unsigned "none".
-		signer := f.deps.KeySource.ActiveSigner()
+		signer := keys.SignerFor(f.deps.KeySource, "")
 		der, err := x509.MarshalPKIXPublicKey(signer.Public())
 		noError(t, err)
 		jwk, err := json.Marshal(keys.PublicJWK(signer.Public(), signer.KID(), signer.Algorithm()))
@@ -179,7 +179,7 @@ func TestCriticalTokenProfiles(t *testing.T) {
 		}
 		h, c = jwtParts(t, raw)
 		delete(c, "sub")
-		_, err = verifyToken(t, f.auth, signJWT(t, f.deps.KeySource.ActiveSigner(), h, c))
+		_, err = verifyToken(t, f.auth, signJWT(t, keys.SignerFor(f.deps.KeySource, ""), h, c))
 		expectTokenError(t, err, "missing_sub")
 	})
 	t.Run("AK-J13-C03_issuer_audience_and_lifetime_are_not_interchangeable", func(t *testing.T) {
@@ -193,13 +193,13 @@ func TestCriticalTokenProfiles(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				h, c := jwtParts(t, raw)
 				c[tc.key] = tc.value
-				_, err := verifyToken(t, f.auth, signJWT(t, f.deps.KeySource.ActiveSigner(), h, c))
+				_, err := verifyToken(t, f.auth, signJWT(t, keys.SignerFor(f.deps.KeySource, ""), h, c))
 				expectTokenError(t, err, tc.code)
 			})
 		}
 		h, c := jwtParts(t, raw)
 		delete(c, "exp")
-		_, err := verifyToken(t, f.auth, signJWT(t, f.deps.KeySource.ActiveSigner(), h, c))
+		_, err := verifyToken(t, f.auth, signJWT(t, keys.SignerFor(f.deps.KeySource, ""), h, c))
 		expectTokenError(t, err, "missing_exp")
 	})
 	t.Run("AK-J13-C04_JWKS_rotation_and_outage_have_bounded_trust", func(t *testing.T) {
@@ -207,10 +207,10 @@ func TestCriticalTokenProfiles(t *testing.T) {
 		oldPolicy := cachepolicy.IssuerKeys
 		cachepolicy.IssuerKeys.Clock = clock
 		t.Cleanup(func() { cachepolicy.IssuerKeys = oldPolicy })
-		first := f.deps.KeySource.ActiveSigner()
+		first := keys.SignerFor(f.deps.KeySource, "")
 		private, err := rsa.GenerateKey(rand.Reader, 2048)
 		noError(t, err)
-		second, err := keys.SignerFromKey(first.KID(), private)
+		second, err := keys.SignerFromKey(first.KID(), "", private)
 		noError(t, err)
 		var mu sync.RWMutex
 		current := first
@@ -280,7 +280,7 @@ func TestCriticalTokenProfiles(t *testing.T) {
 		h, c := jwtParts(t, raw)
 		c["azp"] = "not-registered"
 		c["aud"] = []string{"not-registered"}
-		_, err = f.auth.VerifyIDToken(t.Context(), signJWT(t, f.deps.KeySource.ActiveSigner(), h, c))
+		_, err = f.auth.VerifyIDToken(t.Context(), signJWT(t, keys.SignerFor(f.deps.KeySource, ""), h, c))
 		if !errors.Is(err, iam.ErrInvalidIDToken) {
 			t.Fatalf("unregistered ID-token client accepted: %v", err)
 		}
@@ -329,7 +329,7 @@ func TestCriticalTokenProfiles(t *testing.T) {
 	t.Run("AK-J13-C11_only_host_declared_applications_fetch_from_a_private_network", func(t *testing.T) {
 		private, err := rsa.GenerateKey(rand.Reader, 2048)
 		noError(t, err)
-		signer, err := keys.SignerFromKey("in-cluster", private)
+		signer, err := keys.SignerFromKey("in-cluster", "", private)
 		noError(t, err)
 		mux := http.NewServeMux()
 		var fetched atomic.Int64
@@ -404,7 +404,7 @@ func TestCriticalTokenProfiles(t *testing.T) {
 		noError(t, err)
 		private, err := rsa.GenerateKey(rand.Reader, 2048)
 		noError(t, err)
-		signer, err := keys.SignerFromKey("discovered", private)
+		signer, err := keys.SignerFromKey("discovered", "", private)
 		noError(t, err)
 		now := time.Now()
 		token := signJWT(t, signer, map[string]any{"alg": signer.Algorithm(), "kid": signer.KID(), "typ": "at+jwt"},

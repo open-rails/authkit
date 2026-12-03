@@ -26,6 +26,7 @@ import (
 	"github.com/open-rails/authkit/internal/ident"
 	"github.com/open-rails/authkit/internal/ops"
 	"github.com/open-rails/authkit/internal/secret"
+	"github.com/open-rails/authkit/keys"
 )
 
 // standardScopes are the OpenID scopes a group client may ask for.
@@ -49,6 +50,10 @@ type clientMetadata struct {
 	jwksURI                       string
 	scopes                        []string
 	backchannel                   string
+	// idTokenAlg is the registered id_token_signed_response_alg; "" follows
+	// the deployment's default. setAlg checks a signing key has it.
+	idTokenAlg string
+	setAlg     bool
 }
 
 func (m clientMetadata) params(clientID, groupID string, secretHash *string) db.GroupOAuthClientInsertParams {
@@ -57,7 +62,7 @@ func (m clientMetadata) params(clientID, groupID string, secretHash *string) db.
 		LogoUri: nullable(m.logo), ClientUri: nullable(m.site), PolicyUri: nullable(m.policy), TosUri: nullable(m.tos),
 		RedirectUris: m.redirects, PostLogoutRedirectUris: m.logoutRedirects,
 		TokenEndpointAuthMethod: string(m.method), SecretHash: secretHash, JwksUri: nullable(m.jwksURI),
-		Scopes: m.scopes, BackchannelLogoutUri: nullable(m.backchannel),
+		Scopes: m.scopes, BackchannelLogoutUri: nullable(m.backchannel), IDTokenSignedResponseAlg: nullable(m.idTokenAlg),
 	}
 }
 
@@ -143,6 +148,14 @@ func (s *Engine) validateClient(m *clientMetadata) error {
 	}
 	slices.Sort(scopes)
 	m.scopes = scopes
+	if m.idTokenAlg = strings.TrimSpace(m.idTokenAlg); m.idTokenAlg != "" {
+		if err := config.SigningAlgorithm(m.idTokenAlg); err != nil {
+			return invalidClient("id_token_signed_response_alg", err)
+		}
+		if m.setAlg && keys.SignerFor(s.keys, m.idTokenAlg) == nil {
+			return invalidClient("id_token_signed_response_alg", fmt.Errorf("no signing key signs %s (signing keys: %s)", m.idTokenAlg, strings.Join(keys.Algorithms(s.keys), ", ")))
+		}
+	}
 	return nil
 }
 
@@ -172,7 +185,8 @@ func publicClient(row db.GroupOauthClient) iam.OAuthClient {
 		RedirectURIs: row.RedirectUris, PostLogoutRedirectURIs: row.PostLogoutRedirectUris,
 		TokenEndpointAuthMethod: iam.OAuthClientAuthMethod(row.TokenEndpointAuthMethod), JWKSURI: row.JwksUri,
 		Scope: strings.Join(row.Scopes, " "), BackchannelLogoutURI: row.BackchannelLogoutUri,
-		Disabled: row.DisabledAt != nil, DisabledAt: row.DisabledAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		IDTokenSignedResponseAlg: row.IDTokenSignedResponseAlg,
+		Disabled:                 row.DisabledAt != nil, DisabledAt: row.DisabledAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }
 
@@ -191,6 +205,7 @@ func (s *Engine) CreateGroupOAuthClient(ctx context.Context, who auth.Identity, 
 		name: n.ClientName, logo: n.LogoURI, site: n.ClientURI, policy: n.PolicyURI, tos: n.TOSURI,
 		redirects: n.RedirectURIs, logoutRedirects: n.PostLogoutRedirectURIs, method: n.TokenEndpointAuthMethod,
 		jwksURI: n.JWKSURI, scopes: strings.Fields(n.Scope), backchannel: n.BackchannelLogoutURI,
+		idTokenAlg: n.IDTokenSignedResponseAlg, setAlg: true,
 	}
 	if err := s.validateClient(&m); err != nil {
 		return iam.OAuthClientCreated{}, err
@@ -296,6 +311,7 @@ func (s *Engine) UpdateGroupOAuthClient(ctx context.Context, who auth.Identity, 
 			name: row.ClientName, logo: deref(row.LogoUri), site: deref(row.ClientUri), policy: deref(row.PolicyUri), tos: deref(row.TosUri),
 			redirects: row.RedirectUris, logoutRedirects: row.PostLogoutRedirectUris, method: iam.OAuthClientAuthMethod(row.TokenEndpointAuthMethod),
 			jwksURI: deref(row.JwksUri), scopes: row.Scopes, backchannel: deref(row.BackchannelLogoutUri),
+			idTokenAlg: deref(row.IDTokenSignedResponseAlg),
 		}
 		set := func(dst *string, v *string) {
 			if v != nil {
@@ -318,6 +334,9 @@ func (s *Engine) UpdateGroupOAuthClient(ctx context.Context, who auth.Identity, 
 		if u.Scope != nil {
 			m.scopes = strings.Fields(*u.Scope)
 		}
+		if u.IDTokenSignedResponseAlg != nil {
+			m.idTokenAlg, m.setAlg = *u.IDTokenSignedResponseAlg, true
+		}
 		if err := s.validateClient(&m); err != nil {
 			return err
 		}
@@ -329,7 +348,7 @@ func (s *Engine) UpdateGroupOAuthClient(ctx context.Context, who auth.Identity, 
 		updated, err := q.GroupOAuthClientUpdate(ctx, db.GroupOAuthClientUpdateParams{
 			ClientID: row.ClientID, GroupID: g.ID, ClientName: p.ClientName, LogoUri: p.LogoUri, ClientUri: p.ClientUri,
 			PolicyUri: p.PolicyUri, TosUri: p.TosUri, RedirectUris: p.RedirectUris, PostLogoutRedirectUris: p.PostLogoutRedirectUris,
-			JwksUri: p.JwksUri, Scopes: p.Scopes, BackchannelLogoutUri: p.BackchannelLogoutUri, Disabled: disabled,
+			JwksUri: p.JwksUri, Scopes: p.Scopes, BackchannelLogoutUri: p.BackchannelLogoutUri, IDTokenSignedResponseAlg: p.IDTokenSignedResponseAlg, Disabled: disabled,
 		})
 		if err != nil {
 			return err
@@ -426,7 +445,7 @@ func (s *Engine) groupClient(row db.GroupOauthClient) authflow.OAuthClient {
 	c := config.OAuthClientConfig{
 		ID: row.ClientID, Name: row.ClientName, RedirectURIs: row.RedirectUris, PostLogoutRedirectURIs: row.PostLogoutRedirectUris,
 		GrantTypes: []config.OAuthGrantType{config.GrantAuthorizationCode, config.GrantRefreshToken},
-		Agreements: config.GroupClientAgreements(s.cfg),
+		Agreements: config.GroupClientAgreements(s.cfg), IDTokenSignedResponseAlg: deref(row.IDTokenSignedResponseAlg),
 	}
 	if row.SecretHash != nil {
 		c.SecretSHA256 = *row.SecretHash

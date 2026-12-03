@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/config"
@@ -100,7 +99,7 @@ func (s *Engine) enableTOTP2FA(ctx context.Context, in totpEnrollment, provenSes
 		return authflow.TwoFactorEnrollOutcome{}, err
 	}
 	if !ok || len(pending.SealedSecret) == 0 {
-		return authflow.TwoFactorEnrollOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.TwoFactorEnrollOutcome{}, authflow.ErrProofUnverifiable
 	}
 	secret, err := s.decryptTOTPSecret(pending.SealedSecret)
 	if err != nil {
@@ -111,7 +110,7 @@ func (s *Engine) enableTOTP2FA(ctx context.Context, in totpEnrollment, provenSes
 		return authflow.TwoFactorEnrollOutcome{}, err
 	}
 	if !validStep {
-		return authflow.TwoFactorEnrollOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.TwoFactorEnrollOutcome{}, authflow.ErrProofUnverifiable
 	}
 	if err := s.claimProof(ctx, keyTOTPEnrollment+userID, raw); err != nil {
 		return authflow.TwoFactorEnrollOutcome{}, err
@@ -232,12 +231,12 @@ func (s *Engine) decryptTOTPSecret(data []byte) (string, error) {
 	// Strip and verify the version prefix; an unknown version means a future
 	// keyring stored it and this build cannot decrypt it.
 	if len(data) < 1 || data[0] != totpKeyVersion {
-		return "", jwt.ErrTokenUnverifiable
+		return "", authflow.ErrProofUnverifiable
 	}
 	aad := data[:1]
 	data = data[1:]
 	if len(data) < gcm.NonceSize() {
-		return "", jwt.ErrTokenUnverifiable
+		return "", authflow.ErrProofUnverifiable
 	}
 	nonce, ciphertext := data[:gcm.NonceSize()], data[gcm.NonceSize():]
 	plain, err := gcm.Open(nil, nonce, ciphertext, aad)
@@ -276,9 +275,9 @@ func (s *Engine) verifyPhone2FASetupCode(ctx context.Context, userID, phone, cod
 	}
 	uid, err := s.consumePhoneVerification(ctx, "2fa_setup", phone, secret.Hash(code))
 	if err == nil && uid != userID {
-		err = jwt.ErrTokenUnverifiable
+		err = authflow.ErrProofUnverifiable
 	}
-	if errors.Is(err, jwt.ErrTokenUnverifiable) {
+	if errors.Is(err, authflow.ErrProofUnverifiable) {
 		if s.recordFailedAttempt(ctx, keyPhone2FASetupAttempts+userID, phone2FASetupTTL, maxPhone2FASetupAttempts) {
 			s.deletePhoneVerification(ctx, phoneVerificationKey("2fa_setup", phone))
 			return false, errmodel.ErrCodeExpired

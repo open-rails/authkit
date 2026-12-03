@@ -13,7 +13,6 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/open-rails/authkit/iam"
@@ -270,7 +269,7 @@ func (s *Engine) finishDiscoverableAssertion(ctx context.Context, purpose string
 		return verifiedPasskey{}, err
 	}
 	if data.Purpose != purpose {
-		return verifiedPasskey{}, jwt.ErrTokenUnverifiable
+		return verifiedPasskey{}, authflow.ErrProofUnverifiable
 	}
 	wa, err := s.webAuthnFor(ctx, parsed.Response.CollectedClientData)
 	if err != nil {

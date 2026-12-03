@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
@@ -102,7 +102,7 @@ func (s *Engine) getUserByID(ctx context.Context, id string) (*db.User, error) {
 // force.
 func (s *Engine) ensureUserAccess(_ context.Context, u *db.User) error {
 	if u == nil {
-		return jwt.ErrTokenInvalidClaims
+		return authflow.ErrProofMismatch
 	}
 	if u.DeletedAt != nil || banInForce(u.Banned, u.BannedUntil, time.Now()) {
 		return errmodel.ErrUserBanned

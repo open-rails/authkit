@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/password"
@@ -17,7 +16,7 @@ import (
 // It mints nothing — PasswordLogin issues the session from its outcome.
 func (s *Engine) authenticatePassword(ctx context.Context, u *db.User, pass string) (int64, error) {
 	if s.pg == nil || u == nil {
-		return 0, jwt.ErrTokenUnverifiable
+		return 0, authflow.ErrProofUnverifiable
 	}
 	version, err := s.q.UserCredentialVersion(ctx, u.ID)
 	if err != nil {
@@ -51,7 +50,7 @@ func errOrUnauthorized(err error) error {
 	if err != nil {
 		return err
 	}
-	return jwt.ErrTokenInvalidClaims
+	return authflow.ErrProofMismatch
 }
 
 // CheckUserPassword is the error-returning form of VerifyUserPassword: nil on

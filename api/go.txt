@@ -318,6 +318,7 @@ pkg authkit, type OAuthClientConfig struct, Agreements []string `yaml:"agreement
 pkg authkit, type OAuthClientConfig struct, AuthorizationDetailsTypes []string `yaml:"authorization_details_types"`
 pkg authkit, type OAuthClientConfig struct, GrantTypes []config.OAuthGrantType `yaml:"grant_types"`
 pkg authkit, type OAuthClientConfig struct, ID string `yaml:"id"`
+pkg authkit, type OAuthClientConfig struct, IDTokenSignedResponseAlg string `yaml:"id_token_signed_response_alg"`
 pkg authkit, type OAuthClientConfig struct, Name string `yaml:"name"`
 pkg authkit, type OAuthClientConfig struct, Origins []string `yaml:"origins"`
 pkg authkit, type OAuthClientConfig struct, Permissions []string `yaml:"permissions"`
@@ -371,6 +372,7 @@ pkg authkit, type ResourceConfig struct, ID string `yaml:"id"`
 pkg authkit, type ResourceConfig struct, Scopes map[string][]string `yaml:"scopes"`
 pkg authkit, type ResourceServerConfig = config.ResourceServerConfig
 pkg authkit, type ResourceServerConfig struct
+pkg authkit, type ResourceServerConfig struct, AccessTokenSigningAlg string `yaml:"access_token_signing_alg"`
 pkg authkit, type ResourceServerConfig struct, ID string `yaml:"id"`
 pkg authkit, type ResourceServerConfig struct, Permissions []string `yaml:"permissions"`
 pkg authkit, type ResourceServerConfig struct, Scopes []string `yaml:"scopes"`
@@ -1297,6 +1299,7 @@ pkg authkit/iam, type JWK struct, E string `json:"e,omitempty"`
 pkg authkit/iam, type JWK struct, Kid string `json:"kid,omitempty"`
 pkg authkit/iam, type JWK struct, Kty string `json:"kty"`
 pkg authkit/iam, type JWK struct, N string `json:"n,omitempty"`
+pkg authkit/iam, type JWK struct, Pub string `json:"pub,omitempty"`
 pkg authkit/iam, type JWK struct, Use string `json:"use,omitempty"`
 pkg authkit/iam, type JWK struct, X string `json:"x,omitempty"`
 pkg authkit/iam, type JWK struct, Y string `json:"y,omitempty"`
@@ -1347,6 +1350,7 @@ pkg authkit/iam, type NewOAuthClient struct
 pkg authkit/iam, type NewOAuthClient struct, BackchannelLogoutURI string `json:"backchannel_logout_uri"`
 pkg authkit/iam, type NewOAuthClient struct, ClientName string `json:"client_name"`
 pkg authkit/iam, type NewOAuthClient struct, ClientURI string `json:"client_uri"`
+pkg authkit/iam, type NewOAuthClient struct, IDTokenSignedResponseAlg string `json:"id_token_signed_response_alg"`
 pkg authkit/iam, type NewOAuthClient struct, JWKSURI string `json:"jwks_uri"`
 pkg authkit/iam, type NewOAuthClient struct, LogoURI string `json:"logo_uri"`
 pkg authkit/iam, type NewOAuthClient struct, PolicyURI string `json:"policy_uri"`
@@ -1388,6 +1392,7 @@ pkg authkit/iam, type OAuthClient struct, CreatedAt time.Time `json:"created_at"
 pkg authkit/iam, type OAuthClient struct, Disabled bool `json:"disabled"`
 pkg authkit/iam, type OAuthClient struct, DisabledAt *time.Time `json:"disabled_at"`
 pkg authkit/iam, type OAuthClient struct, GroupID string `json:"group_id"`
+pkg authkit/iam, type OAuthClient struct, IDTokenSignedResponseAlg *string `json:"id_token_signed_response_alg"`
 pkg authkit/iam, type OAuthClient struct, JWKSURI *string `json:"jwks_uri"`
 pkg authkit/iam, type OAuthClient struct, LogoURI *string `json:"logo_uri"`
 pkg authkit/iam, type OAuthClient struct, PolicyURI *string `json:"policy_uri"`
@@ -1406,6 +1411,7 @@ pkg authkit/iam, type OAuthClientUpdate struct, BackchannelLogoutURI *string `js
 pkg authkit/iam, type OAuthClientUpdate struct, ClientName *string `json:"client_name"`
 pkg authkit/iam, type OAuthClientUpdate struct, ClientURI *string `json:"client_uri"`
 pkg authkit/iam, type OAuthClientUpdate struct, Disabled *bool `json:"disabled"`
+pkg authkit/iam, type OAuthClientUpdate struct, IDTokenSignedResponseAlg *string `json:"id_token_signed_response_alg"`
 pkg authkit/iam, type OAuthClientUpdate struct, JWKSURI *string `json:"jwks_uri"`
 pkg authkit/iam, type OAuthClientUpdate struct, LogoURI *string `json:"logo_uri"`
 pkg authkit/iam, type OAuthClientUpdate struct, PolicyURI *string `json:"policy_uri"`
@@ -1733,43 +1739,51 @@ pkg authkit/iam, var ErrUnknownGroupPersona Error
 pkg authkit/iam, var ErrUnknownPermission error
 pkg authkit/iam, var ErrUserNotFound Error
 pkg authkit/iam, var ErrUsernameInUse Error
-pkg authkit/keys, func ParsePublicJWK(JWK) (crypto.PublicKey, error)
+pkg authkit/keys, func Algorithms(Source) []string
+pkg authkit/keys, func ParseJSON([]byte) (Static, error)
+pkg authkit/keys, func ParseJWKS(JWKS) (map[string]PublicKey, error)
+pkg authkit/keys, func ParsePublicJWK(JWK) (PublicKey, error)
 pkg authkit/keys, func ParsePublicPEM([]byte) (crypto.PublicKey, error)
 pkg authkit/keys, func PublicJWK(crypto.PublicKey, string, string) JWK
-pkg authkit/keys, func PublicKeys(JWKS) (map[string]crypto.PublicKey, error)
-pkg authkit/keys, func SignerFromKey(string, crypto.Signer) (Signer, error)
-pkg authkit/keys, func SignerFromPEM(string, []byte) (Signer, error)
-pkg authkit/keys, func StaticFromPEM(string, string, map[string]string) (Static, error)
+pkg authkit/keys, func SignerFor(Source, string) Signer
+pkg authkit/keys, func SignerFromKey(string, string, crypto.Signer) (Signer, error)
+pkg authkit/keys, func SignerFromPEM(string, string, []byte) (Signer, error)
+pkg authkit/keys, func Validate(Source) error
+pkg authkit/keys, func VerificationKeys(Source) map[string]PublicKey
 pkg authkit/keys, func Watch(string, *slog.Logger) (*FileSource, error)
-pkg authkit/keys, method (*FileSource) ActiveSigner() Signer
 pkg authkit/keys, method (*FileSource) Close()
 pkg authkit/keys, method (*FileSource) Development() bool
-pkg authkit/keys, method (*FileSource) PublicKeys() map[string]crypto.PublicKey
+pkg authkit/keys, method (*FileSource) Guard(func(Source) error) func()
 pkg authkit/keys, method (*FileSource) Reload() error
+pkg authkit/keys, method (*FileSource) Signers() []Signer
 pkg authkit/keys, method (*FileSource) TOTPKey() []byte
-pkg authkit/keys, method (Static) ActiveSigner() Signer
-pkg authkit/keys, method (Static) PublicKeys() map[string]crypto.PublicKey
+pkg authkit/keys, method (*FileSource) VerifyKeys() map[string]PublicKey
+pkg authkit/keys, method (Static) Signers() []Signer
 pkg authkit/keys, method (Static) TOTPKey() []byte
+pkg authkit/keys, method (Static) VerifyKeys() map[string]PublicKey
 pkg authkit/keys, type FileSource struct
 pkg authkit/keys, type JWK = iam.JWK
 pkg authkit/keys, type JWKS struct
 pkg authkit/keys, type JWKS struct, Keys []JWK `json:"keys"`
+pkg authkit/keys, type PublicKey struct
+pkg authkit/keys, type PublicKey struct, Alg string
+pkg authkit/keys, type PublicKey struct, Key crypto.PublicKey
 pkg authkit/keys, type Signer interface
 pkg authkit/keys, type Signer interface, Algorithm() string
 pkg authkit/keys, type Signer interface, KID() string
 pkg authkit/keys, type Signer interface, Public() crypto.PublicKey
 pkg authkit/keys, type Signer interface, Sign(context.Context, []byte) ([]byte, error)
 pkg authkit/keys, type Source interface
-pkg authkit/keys, type Source interface, ActiveSigner() Signer
-pkg authkit/keys, type Source interface, PublicKeys() map[string]crypto.PublicKey
+pkg authkit/keys, type Source interface, Signers() []Signer
+pkg authkit/keys, type Source interface, VerifyKeys() map[string]PublicKey
 pkg authkit/keys, type Static struct
-pkg authkit/keys, type Static struct, Active Signer
-pkg authkit/keys, type Static struct, Public map[string]crypto.PublicKey
+pkg authkit/keys, type Static struct, Signing []Signer
 pkg authkit/keys, type Static struct, TOTP []byte
+pkg authkit/keys, type Static struct, Verify map[string]PublicKey
 pkg authkit/keys, type TOTPSource interface
-pkg authkit/keys, type TOTPSource interface, ActiveSigner() Signer
-pkg authkit/keys, type TOTPSource interface, PublicKeys() map[string]crypto.PublicKey
+pkg authkit/keys, type TOTPSource interface, Signers() []Signer
 pkg authkit/keys, type TOTPSource interface, TOTPKey() []byte
+pkg authkit/keys, type TOTPSource interface, VerifyKeys() map[string]PublicKey
 pkg authkit/naming, const FormerNameReservation time.Duration = 7776000000000000
 pkg authkit/naming, const RenameCooldown time.Duration = 259200000000000
 pkg authkit/naming, func FormerNameExpiry(time.Time) time.Time

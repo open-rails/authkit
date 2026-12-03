@@ -45,15 +45,13 @@ func writeKeyFile(t *testing.T, dir, name string, data []byte, mode os.FileMode)
 	noError(t, os.Chmod(path, mode))
 }
 
-// keysJSON is a keys.json whose active key is a fresh RSA key named kid.
+// keysJSON is a keys.json whose one signing key is a fresh RSA key named kid.
 func keysJSON(t *testing.T, kid string) []byte {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	noError(t, err)
 	data, err := json.Marshal(map[string]any{
-		"active_key_id":          kid,
-		"active_private_key_pem": string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
-		"public_keys":            map[string]string{},
+		"signing_keys": []map[string]string{{"kid": kid, "private_key_pem": string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))}},
 	})
 	noError(t, err)
 	return data
@@ -248,12 +246,12 @@ func TestCriticalRuntime(t *testing.T) {
 		noError(t, err)
 		t.Cleanup(src.Close)
 		writeKeyFile(t, dir, "keys.json", keysJSON(t, "second"), 0o660)
-		if err := src.Reload(); err == nil || src.ActiveSigner().KID() != "first" {
-			t.Fatalf("writable keys.json was swapped in: %v, active %s", err, src.ActiveSigner().KID())
+		if err := src.Reload(); err == nil || keys.SignerFor(src, "").KID() != "first" {
+			t.Fatalf("writable keys.json was swapped in: %v, active %s", err, keys.SignerFor(src, "").KID())
 		}
 		noError(t, os.Chmod(filepath.Join(dir, "keys.json"), 0o600))
 		noError(t, src.Reload())
-		if src.ActiveSigner().KID() != "second" {
+		if keys.SignerFor(src, "").KID() != "second" {
 			t.Fatal("corrected keys.json was not loaded")
 		}
 	})
@@ -369,9 +367,14 @@ func TestCriticalRuntime(t *testing.T) {
 			signed = keyFile
 		}
 
+		// Development signs with ML-DSA-65 first, then an RSA key for OIDC's RS256.
+		deps.KeySource = watchKeys(t, dir)
+		if algs := keys.Algorithms(deps.KeySource); !slices.Equal(algs, []string{"ML-DSA-65", "RS256"}) {
+			t.Fatalf("development keys sign %v, want ML-DSA-65 then RS256", algs)
+		}
+
 		// The same keys under a real issuer refuse to boot.
 		production := f.cfg
-		deps.KeySource = watchKeys(t, dir)
 		startRefused(t, production, deps, "development keys cannot sign for "+production.Issuer+": provision real keys")
 
 		// A real issuer never generates, and provisioned keys serve any issuer.

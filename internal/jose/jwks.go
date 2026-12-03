@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -46,26 +47,13 @@ func etagMatches(ifNoneMatch, etag string) bool {
 	return false
 }
 
-// JWKS publishes a key source's public keys, sorted by kid; the active key
-// carries its signer's alg.
+// JWKS publishes a key source's keys, sorted by kid: each signing key and
+// each verify-only key, with the alg it is bound to.
 func JWKS(src keys.Source) keys.JWKS {
-	activeKID, activeAlg := "", ""
-	if active := src.ActiveSigner(); active != nil {
-		activeKID, activeAlg = active.KID(), active.Algorithm()
-	}
-	pubs := src.PublicKeys()
-	kids := make([]string, 0, len(pubs))
-	for kid := range pubs {
-		kids = append(kids, kid)
-	}
-	slices.Sort(kids)
-	ks := keys.JWKS{Keys: make([]keys.JWK, 0, len(kids))}
-	for _, kid := range kids {
-		alg := ""
-		if kid == activeKID {
-			alg = activeAlg
-		}
-		ks.Keys = append(ks.Keys, keys.PublicJWK(pubs[kid], kid, alg))
+	pubs := keys.VerificationKeys(src)
+	ks := keys.JWKS{Keys: make([]keys.JWK, 0, len(pubs))}
+	for _, kid := range slices.Sorted(maps.Keys(pubs)) {
+		ks.Keys = append(ks.Keys, keys.PublicJWK(pubs[kid].Key, kid, pubs[kid].Alg))
 	}
 	return ks
 }

@@ -6,8 +6,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
-
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/db"
@@ -106,7 +104,7 @@ func (s *Engine) passkeyEnrollmentProof(ctx context.Context, in authflow.TwoFact
 	in.Method = "passkey"
 	authorized, err := s.authorizeLoginEnrollment(ctx, in)
 	if err != nil {
-		if errors.Is(err, jwt.ErrTokenUnverifiable) || errors.Is(err, jwt.ErrTokenInvalidClaims) {
+		if errors.Is(err, authflow.ErrProofUnverifiable) || errors.Is(err, authflow.ErrProofMismatch) {
 			return ctx, loginProof{}, errmodel.E(errmodel.CodeInvalidChallenge)
 		}
 		return ctx, loginProof{}, err

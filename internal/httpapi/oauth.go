@@ -78,19 +78,15 @@ func (s *Service) handleOAuthMetadata(w http.ResponseWriter, _ *http.Request) {
 	var assertionAlgs []string
 	if groups {
 		authMethods = append(authMethods, "private_key_jwt")
-		assertionAlgs = []string{"RS256", "ES256", "EdDSA"}
+		assertionAlgs = jose.Algorithms()
 		for _, g := range []config.OAuthGrantType{config.GrantAuthorizationCode, config.GrantRefreshToken} {
 			if !slices.Contains(grants, string(g)) {
 				grants = append(grants, string(g))
 			}
 		}
 	}
-	algs := []string{}
-	for _, k := range s.svc.JWKS().Keys {
-		if k.Alg != "" && !slices.Contains(algs, k.Alg) {
-			algs = append(algs, k.Alg)
-		}
-	}
+	// What the signing keys sign now; verify-only keys sign nothing.
+	algs := s.svc.SigningAlgorithms()
 	subjectTypes := []string{"public"}
 	if groups && s.cfg.AuthorizationServer.GroupClients.PairwiseSubjects {
 		subjectTypes = append(subjectTypes, "pairwise")

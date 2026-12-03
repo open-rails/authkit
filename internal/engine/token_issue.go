@@ -235,7 +235,7 @@ func (s *Engine) mintAccessTokenForUserWithAssurance(ctx context.Context, q *db.
 			claims[k] = v
 		}
 	}
-	signer := s.keys.ActiveSigner()
+	signer := s.signer("")
 	if signer == nil {
 		return "", time.Time{}, iam.ErrSigningNotConfigured // #87: a verify-only engine cannot mint
 	}

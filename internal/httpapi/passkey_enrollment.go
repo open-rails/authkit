@@ -3,8 +3,6 @@ package httpapi
 import (
 	"net/http"
 
-	jwt "github.com/golang-jwt/jwt/v5"
-
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/verify"
@@ -27,7 +25,7 @@ func (s *Service) handlePasskeyMFAEnrollBeginPOST(w http.ResponseWriter, r *http
 	}
 	creation, err := s.svc.BeginPasskeyMFAEnrollment(r.Context(), in)
 	if err != nil {
-		s.writeError(w, remap(err, map[error]errmodel.Code{jwt.ErrTokenUnverifiable: errmodel.CodeInvalidChallenge, jwt.ErrTokenInvalidClaims: errmodel.CodeInvalidChallenge}))
+		s.writeError(w, remap(err, map[error]errmodel.Code{authflow.ErrProofUnverifiable: errmodel.CodeInvalidChallenge, authflow.ErrProofMismatch: errmodel.CodeInvalidChallenge}))
 		return
 	}
 	writeJSON(w, http.StatusOK, creation)
@@ -45,7 +43,7 @@ func (s *Service) handlePasskeyMFAEnrollFinishPOST(w http.ResponseWriter, r *htt
 	}
 	out, err := s.svc.FinishPasskeyMFAEnrollment(r.Context(), in, body)
 	if err != nil {
-		s.writeError(w, remap(err, map[error]errmodel.Code{jwt.ErrTokenUnverifiable: errmodel.CodeInvalidChallenge, jwt.ErrTokenInvalidClaims: errmodel.CodeInvalidChallenge}))
+		s.writeError(w, remap(err, map[error]errmodel.Code{authflow.ErrProofUnverifiable: errmodel.CodeInvalidChallenge, authflow.ErrProofMismatch: errmodel.CodeInvalidChallenge}))
 		return
 	}
 	s.writeAuthResult(w, r, out, authExtras{})

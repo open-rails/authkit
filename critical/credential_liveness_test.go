@@ -176,7 +176,7 @@ func TestCriticalCredentialLiveness(t *testing.T) {
 						delete(body, "cnf") // a bearer resource token
 						body["aud"], body["client_id"] = waitingResource, "waiting-client"
 					}
-					verified, _ := liveProofRequest(t, profile.provider, signJWT(t, f.deps.KeySource.ActiveSigner(), header, body), nil)
+					verified, _ := liveProofRequest(t, profile.provider, signJWT(t, keys.SignerFor(f.deps.KeySource, ""), header, body), nil)
 					credentialExpiresAfterDatabaseWait(t, f, liveChecker(t, verified), deadline)
 				})
 			}
@@ -191,7 +191,7 @@ func TestCriticalCredentialLiveness(t *testing.T) {
 			group, _, _ := f.ownedGroup(t)
 			_, private, err := ed25519.GenerateKey(rand.Reader)
 			noError(t, err)
-			signer, err := keys.SignerFromKey("merchant-proof", private)
+			signer, err := keys.SignerFromKey("merchant-proof", "", private)
 			noError(t, err)
 			jwk := keys.PublicJWK(signer.Public(), signer.KID(), signer.Algorithm())
 			registration := iam.RemoteApplication{Issuer: "https://merchant-" + uuid.NewString() + ".example", Enabled: true, Mode: iam.RemoteApplicationModeStatic, PublicKeys: []iam.RemoteApplicationKey{{KID: signer.KID(), JWK: &jwk}}}
@@ -276,7 +276,7 @@ func TestCriticalCredentialLiveness(t *testing.T) {
 			header["typ"] = "at+jwt"
 			delete(claims, "cnf") // a bearer resource token
 			claims["aud"], claims["client_id"], claims["scope"] = resource, client.ClientID, "customer:self"
-			resourceToken := signJWT(t, f.deps.KeySource.ActiveSigner(), header, claims)
+			resourceToken := signJWT(t, keys.SignerFor(f.deps.KeySource, ""), header, claims)
 			resourceVerified, _ := liveProofRequest(t, f.auth.Authenticator(), resourceToken, nil)
 			if resourceVerified.(auth.Bound).BoundScope().ID != group.ID {
 				t.Fatal("registered resource client lost its controlling group")
@@ -284,7 +284,7 @@ func TestCriticalCredentialLiveness(t *testing.T) {
 			noError(t, liveChecker(t, resourceVerified).CheckCredential(t.Context()))
 			header, claims = jwtParts(t, session.AccessToken)
 			claims["group_id"] = group.ID
-			native, _ := liveProofRequest(t, f.auth.Authenticator(), signJWT(t, f.deps.KeySource.ActiveSigner(), header, claims), nil)
+			native, _ := liveProofRequest(t, f.auth.Authenticator(), signJWT(t, keys.SignerFor(f.deps.KeySource, ""), header, claims), nil)
 			noError(t, liveChecker(t, native).CheckCredential(t.Context()))
 			noError(t, f.auth.DeleteGroupOAuthClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), client.ClientID))
 			requireRevokedCredential(t, liveChecker(t, resourceVerified))

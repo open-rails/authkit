@@ -8,7 +8,6 @@ import (
 
 	"github.com/open-rails/authkit/iam"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/config"
@@ -71,7 +70,7 @@ func (s *Engine) StartPasswordless(ctx context.Context, req authflow.Passwordles
 		return authflow.PasswordlessStartResult{}, s.requirePG()
 	}
 	if !s.useEphemeralStore() {
-		return authflow.PasswordlessStartResult{}, jwt.ErrTokenUnverifiable
+		return authflow.PasswordlessStartResult{}, authflow.ErrProofUnverifiable
 	}
 	channel, identifier, err := normalizePasswordlessIdentifier(req.Identifier)
 	if err != nil {
@@ -125,7 +124,7 @@ func (s *Engine) StartPasswordless(ctx context.Context, req authflow.Passwordles
 			contact = version.PhoneNumber
 		}
 		if contact == nil || *contact != identifier {
-			return authflow.PasswordlessStartResult{}, jwt.ErrTokenUnverifiable
+			return authflow.PasswordlessStartResult{}, authflow.ErrProofUnverifiable
 		}
 		rec.Version = version.CredentialVersion
 		rec.UserID = user.ID
@@ -189,7 +188,7 @@ func (s *Engine) PasswordlessLogin(ctx context.Context, in authflow.Passwordless
 		return authflow.LoginOutcome{}, errmodel.ErrPasswordlessDisabled
 	}
 	if !s.useEphemeralStore() {
-		return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 	}
 	var rec passwordlessChallenge
 	var ok bool
@@ -206,17 +205,17 @@ func (s *Engine) PasswordlessLogin(ctx context.Context, in authflow.Passwordless
 			return authflow.LoginOutcome{}, lookupErr
 		}
 		if !found {
-			return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+			return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 		}
 		rec, ok, err = s.loadPasswordlessChallenge(ctx, handle)
 		if err != nil {
 			return authflow.LoginOutcome{}, err
 		}
 		if !ok || !secret.Equal(rec.LinkHash, hash) {
-			return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+			return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 		}
 		if in.Identifier != "" && !rec.names(in.Identifier) {
-			return authflow.LoginOutcome{}, jwt.ErrTokenInvalidClaims
+			return authflow.LoginOutcome{}, authflow.ErrProofMismatch
 		}
 	case in.Token == "" && in.Challenge != "" && in.Code != "":
 		rec, ok, err = s.loadPasswordlessChallenge(ctx, in.Challenge)
@@ -224,16 +223,16 @@ func (s *Engine) PasswordlessLogin(ctx context.Context, in authflow.Passwordless
 			return authflow.LoginOutcome{}, err
 		}
 		if !ok {
-			return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+			return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 		}
 		if rec.CodeHash == "" || !secret.Equal(rec.CodeHash, secret.Hash(in.Code)) || in.Identifier != "" && !rec.names(in.Identifier) {
 			if s.recordFailedAttempt(ctx, keyPasswordlessFailures+rec.handle, defaultPasswordlessTTL, maxChallengeFailures) {
 				s.deletePasswordlessChallenge(ctx, rec)
 			}
-			return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+			return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 		}
 	default:
-		return authflow.LoginOutcome{}, jwt.ErrTokenInvalidClaims
+		return authflow.LoginOutcome{}, authflow.ErrProofMismatch
 	}
 	// A sign-up accepts its agreements before the code is spent, so the
 	// retry that accepts them reuses it.
@@ -312,7 +311,7 @@ func (s *Engine) consumePasswordlessChallenge(ctx context.Context, rec passwordl
 	s.deletePasswordlessChallenge(ctx, rec)
 	if rec.UserID == "" {
 		if !s.passwordlessAutoRegistrationAllowed() {
-			return registeredAccount{}, jwt.ErrTokenUnverifiable
+			return registeredAccount{}, authflow.ErrProofUnverifiable
 		}
 		return s.createPasswordlessUser(ctx, rec, signup)
 	}
@@ -330,7 +329,7 @@ func (s *Engine) verifyContactProof(ctx context.Context, userID string, version 
 // none); see retirePreProofCredentials.
 func (s *Engine) verifyContactProofWithRecovery(ctx context.Context, userID string, version int64, channel, identifier string, allowRecovery bool, keepSessionID *string, passwordVersion int64) (registeredAccount, error) {
 	if version <= 0 {
-		return registeredAccount{}, jwt.ErrTokenUnverifiable
+		return registeredAccount{}, authflow.ErrProofUnverifiable
 	}
 	tx, err := s.pg.Begin(ctx)
 	if err != nil {
@@ -345,14 +344,14 @@ func (s *Engine) verifyContactProofWithRecovery(ctx context.Context, userID stri
 	switch channel {
 	case passwordlessChannelEmail:
 		if u.Email == nil || *u.Email != identifier {
-			return registeredAccount{}, jwt.ErrTokenUnverifiable
+			return registeredAccount{}, authflow.ErrProofUnverifiable
 		}
 	case passwordlessChannelSMS:
 		if u.PhoneNumber == nil || *u.PhoneNumber != identifier {
-			return registeredAccount{}, jwt.ErrTokenUnverifiable
+			return registeredAccount{}, authflow.ErrProofUnverifiable
 		}
 	default:
-		return registeredAccount{}, jwt.ErrTokenInvalidClaims
+		return registeredAccount{}, authflow.ErrProofMismatch
 	}
 	p := proofOn(channel)
 	// The proof held for this password: no credential change since it.
@@ -399,7 +398,7 @@ func (s *Engine) createPasswordlessUser(ctx context.Context, rec passwordlessCha
 		in.PhoneNumber = rec.Identifier
 		in.PhoneVerified = true
 	default:
-		return registeredAccount{}, jwt.ErrTokenInvalidClaims
+		return registeredAccount{}, authflow.ErrProofMismatch
 	}
 	// A signup proof stays a signup: a uniqueness race never changes it into
 	// an existing-account login that skips its invitation/admission checks.
@@ -420,7 +419,7 @@ func (s *Engine) sendPasswordlessChallenge(ctx context.Context, rec passwordless
 	case passwordlessChannelSMS:
 		return s.sendSMS(ctx, rec.Identifier, n)
 	default:
-		return jwt.ErrTokenInvalidClaims
+		return authflow.ErrProofMismatch
 	}
 }
 
@@ -433,7 +432,7 @@ func (s *Engine) passwordlessAutoRegistrationAllowed() bool {
 func normalizePasswordlessIdentifier(identifier string) (channel, normalized string, err error) {
 	identifier = strings.TrimSpace(identifier)
 	if identifier == "" {
-		return "", "", jwt.ErrTokenInvalidClaims
+		return "", "", authflow.ErrProofMismatch
 	}
 	if strings.Contains(identifier, "@") {
 		normalized = contact.NormalizeEmail(identifier)

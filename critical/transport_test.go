@@ -120,10 +120,10 @@ func TestCriticalTransport(t *testing.T) {
 		jwks.want(t, 200, "")
 		var published keys.JWKS
 		decode(t, jwks.body, &published)
-		public, err := keys.PublicKeys(published)
+		public, err := keys.ParseJWKS(published)
 		noError(t, err)
-		signer := f.deps.KeySource.ActiveSigner()
-		if !reflect.DeepEqual(public[signer.KID()], signer.Public()) {
+		signer := keys.SignerFor(f.deps.KeySource, "")
+		if !reflect.DeepEqual(public[signer.KID()], keys.PublicKey{Key: signer.Public(), Alg: signer.Algorithm()}) {
 			t.Fatal("published JWKS cannot identify the configured signing key")
 		}
 		var raw struct {

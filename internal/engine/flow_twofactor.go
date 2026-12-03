@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
@@ -507,7 +506,7 @@ func (s *Engine) send2FACodeForUser(ctx context.Context, user *db.User, scope st
 // (its default factor when empty); an authenticator app needs none.
 func (s *Engine) Send2FAStepUpCode(ctx context.Context, userID, sessionID, factorID string) error {
 	if strings.TrimSpace(sessionID) == "" {
-		return jwt.ErrTokenInvalidClaims
+		return authflow.ErrProofMismatch
 	}
 	factor, err := s.stepUpFactor(ctx, userID, factorID)
 	if err != nil {
@@ -521,7 +520,7 @@ func (s *Engine) Send2FAStepUpCode(ctx context.Context, userID, sessionID, facto
 // factorID (its default factor when empty).
 func (s *Engine) Verify2FAStepUpCode(ctx context.Context, userID, sessionID, factorID, code string) (bool, error) {
 	if strings.TrimSpace(sessionID) == "" {
-		return false, jwt.ErrTokenInvalidClaims
+		return false, authflow.ErrProofMismatch
 	}
 	factor, err := s.stepUpFactor(ctx, userID, factorID)
 	if err != nil {

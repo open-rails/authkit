@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
@@ -67,7 +66,7 @@ func (s *Engine) RequestPasswordReset(ctx context.Context, email string, ttl tim
 // ConfirmPasswordReset verifies token and sets a new password.
 func (s *Engine) ConfirmPasswordReset(ctx context.Context, token, newPassword string) (string, error) {
 	if s.pg == nil {
-		return "", jwt.ErrTokenUnverifiable
+		return "", authflow.ErrProofUnverifiable
 	}
 	var err error
 	ctx, err = s.proofContext(ctx, "password-reset", secret.Hash(token))

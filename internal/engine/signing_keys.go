@@ -1,18 +1,19 @@
 package engine
 
 import (
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
+	"context"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/open-rails/authkit/internal/config"
+	"github.com/open-rails/authkit/internal/keyfile"
 	"github.com/open-rails/authkit/keys"
 )
 
@@ -53,15 +54,124 @@ func signingKeys(dev *developmentKeys, log *slog.Logger) (*keys.FileSource, erro
 	return src, nil
 }
 
+// developmentKeysJSON is a loopback issuer's keys.json: an ML-DSA-65 key
+// first, AuthKit's default, then an RSA key, so a client naming no algorithm
+// gets OIDC's RS256 ID tokens.
 func developmentKeysJSON() ([]byte, error) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return nil, fmt.Errorf("authkit: generate development signing key: %w", err)
+	stamp := time.Now().Unix()
+	var signing []keyfile.SigningEntry
+	for _, alg := range []string{"ML-DSA-65", "RS256"} {
+		e, err := keyfile.NewSigningEntry(fmt.Sprintf("dev-%s-%d", strings.ToLower(alg), stamp), alg)
+		if err != nil {
+			return nil, fmt.Errorf("authkit: development signing key: %w", err)
+		}
+		signing = append(signing, e)
 	}
-	return json.Marshal(map[string]any{
-		"development":            true,
-		"active_key_id":          fmt.Sprintf("dev-%d", time.Now().Unix()),
-		"active_private_key_pem": string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
-		"public_keys":            map[string]string{},
-	})
+	return json.Marshal(map[string]any{"development": true, "signing_keys": signing, "verify_keys": []any{}})
+}
+
+// signer is the signing key for alg, "" the first; nil when there is none,
+// logged when a recipient's algorithm lost its key since New checked it.
+func (s *Engine) signer(alg string) keys.Signer {
+	signer := keys.SignerFor(s.keys, alg)
+	if signer == nil && alg != "" {
+		s.log.Error("authkit: no signing key for a recipient's algorithm; its tokens are refused until keys.json has one", "alg", alg)
+	}
+	return signer
+}
+
+// resourceSigner signs a resource's access tokens: in its
+// AccessTokenSigningAlg, else with the first key, as for a resource the
+// authorization server does not declare (userinfo, this deployment's own).
+func (s *Engine) resourceSigner(resource string) keys.Signer {
+	r, _ := config.FindResourceServer(s.cfg.AuthorizationServer, resource)
+	return s.signer(r.AccessTokenSigningAlg)
+}
+
+// idTokenAlg is the algorithm of a client's ID and logout tokens: the one it
+// registered, else RS256 (OIDC Registration's default) when a signing key
+// has it, else the first signing key's.
+func (s *Engine) idTokenAlg(registered string) string {
+	if registered != "" {
+		return registered
+	}
+	algs := keys.Algorithms(s.keys)
+	if slices.Contains(algs, config.DefaultIDTokenAlg) || len(algs) == 0 {
+		return config.DefaultIDTokenAlg
+	}
+	return algs[0]
+}
+
+// idTokenSigner signs a client's ID and logout tokens (idTokenAlg).
+func (s *Engine) idTokenSigner(registered string) keys.Signer {
+	return s.signer(s.idTokenAlg(registered))
+}
+
+// missingSigningAlgorithm refuses a declared client or resource whose
+// algorithm no signing key has. A source without signing keys mints
+// nothing, so it has none to miss.
+func missingSigningAlgorithm(cfg config.Config, src keys.Source, signs bool) error {
+	if !signs {
+		return nil
+	}
+	have := keys.Algorithms(src)
+	for _, c := range cfg.AuthorizationServer.Clients {
+		if c.IDTokenSignedResponseAlg != "" && !slices.Contains(have, c.IDTokenSignedResponseAlg) {
+			return fmt.Errorf("authkit: AuthorizationServer client %q: id_token_signed_response_alg %s: no signing key signs it (signing keys: %s)", c.ID, c.IDTokenSignedResponseAlg, strings.Join(have, ", "))
+		}
+	}
+	for _, r := range cfg.AuthorizationServer.Resources {
+		if r.AccessTokenSigningAlg != "" && !slices.Contains(have, r.AccessTokenSigningAlg) {
+			return fmt.Errorf("authkit: AuthorizationServer resource %q: access_token_signing_alg %s: no signing key signs it (signing keys: %s)", r.ID, r.AccessTokenSigningAlg, strings.Join(have, ", "))
+		}
+	}
+	return nil
+}
+
+// guardKeyReload refuses a keys.json reload that drops an algorithm a
+// declared client or resource, or a group client, names: the last good keys
+// stay, and authkit_signing_keys reports it until a reload passes.
+func (s *Engine) guardKeyReload(next keys.Source) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := s.missingRecipientAlgorithm(ctx, next)
+	if err != nil {
+		refused := fmt.Errorf("authkit: keys.json reload refused, keeping the last good keys: %w", err)
+		s.keysRefused.Store(&refused)
+		return err
+	}
+	s.keysRefused.Store(nil)
+	return nil
+}
+
+// missingRecipientAlgorithm is missingSigningAlgorithm with the algorithms
+// group clients registered, read from the store.
+func (s *Engine) missingRecipientAlgorithm(ctx context.Context, src keys.Source) error {
+	if err := missingSigningAlgorithm(s.cfg, src, true); err != nil {
+		return err
+	}
+	if !config.GroupClientsEnabled(s.cfg.AuthorizationServer) || s.pg == nil {
+		return nil
+	}
+	registered, err := s.q.GroupOAuthClientSigningAlgs(ctx)
+	if err != nil {
+		return fmt.Errorf("authkit: read the algorithms group clients registered: %w", err)
+	}
+	have := keys.Algorithms(src)
+	for _, alg := range registered {
+		if !slices.Contains(have, alg) {
+			return fmt.Errorf("authkit: a group OAuth client registered id_token_signed_response_alg %s: no signing key signs it (signing keys: %s)", alg, strings.Join(have, ", "))
+		}
+	}
+	return nil
+}
+
+// signingKeysProblem is the authkit_signing_keys probe: a refused reload, or
+// a declared client or resource whose algorithm the current keys lack (a
+// host's own source, which no guard holds).
+func (s *Engine) signingKeysProblem(context.Context) error {
+	if refused := s.keysRefused.Load(); refused != nil {
+		return *refused
+	}
+	return missingSigningAlgorithm(s.cfg, s.keys, s.signs)
 }
