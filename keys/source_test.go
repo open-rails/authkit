@@ -1,6 +1,10 @@
 package keys_test
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -8,41 +12,30 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/open-rails/authkit/keys"
 )
 
-func TestStaticFromPEMActiveKID(t *testing.T) {
-	active, other := rsaPEM(t), rsaPEM(t)
-	cases := []struct {
-		name   string
-		public map[string]string
-		ok     bool
-	}{
-		{"active key alone", nil, true},
-		{"active kid with its own public key", map[string]string{"active": active.public}, true},
-		{"retired kid", map[string]string{"retired": other.public}, true},
-		{"active kid with another key", map[string]string{"active": other.public}, false},
+type pemPair struct{ private, public string }
+
+func pemOf(t *testing.T, key crypto.Signer) pemPair {
+	t.Helper()
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			s, err := keys.StaticFromPEM("active", active.private, c.public)
-			if (err == nil) != c.ok {
-				t.Fatalf("err = %v, want ok %v", err, c.ok)
-			}
-			if err != nil {
-				return
-			}
-			pub, ok := s.PublicKeys()["active"].(*rsa.PublicKey)
-			if !ok || !pub.Equal(s.ActiveSigner().Public()) {
-				t.Fatal("JWKS does not publish the active signer's own key")
-			}
-		})
+	pub, err := x509.MarshalPKIXPublicKey(key.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pemPair{
+		private: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
+		public:  string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub})),
 	}
 }
-
-type pemPair struct{ private, public string }
 
 func rsaPEM(t *testing.T) pemPair {
 	t.Helper()
@@ -50,13 +43,76 @@ func rsaPEM(t *testing.T) pemPair {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	return pemOf(t, key)
+}
+
+func ecPEM(t *testing.T) pemPair {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pemPair{
-		private: string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
-		public:  string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub})),
+	return pemOf(t, key)
+}
+
+func edPEM(t *testing.T) pemPair {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pemOf(t, key)
+}
+
+func TestParseJSON(t *testing.T) {
+	rs, rs2, es, ed := rsaPEM(t), rsaPEM(t), ecPEM(t), edPEM(t)
+	signing := func(kid, alg string, p pemPair) map[string]string {
+		return map[string]string{"kid": kid, "alg": alg, "private_key_pem": p.private}
+	}
+	verify := func(kid, alg string, p pemPair) map[string]string {
+		return map[string]string{"kid": kid, "alg": alg, "public_key_pem": p.public}
+	}
+	cases := []struct {
+		name   string
+		doc    map[string]any
+		refuse string
+	}{
+		{"several algorithms, defaults derived", map[string]any{"signing_keys": []any{signing("es", "", es), signing("rs", "", rs), signing("ed", "", ed), signing("ps", "PS256", rs2)}, "verify_keys": []any{verify("old", "", rsaPEM(t))}}, ""},
+		{"no signing key", map[string]any{"verify_keys": []any{verify("old", "", rs)}}, "at least one signing key"},
+		{"two keys for one algorithm", map[string]any{"signing_keys": []any{signing("a", "", rs), signing("b", "RS256", rs2)}}, "one key per algorithm"},
+		{"one key under two algorithms", map[string]any{"signing_keys": []any{signing("a", "RS256", rs), signing("b", "PS256", rs)}}, "one algorithm"},
+		{"a verify-only copy of a signing key", map[string]any{"signing_keys": []any{signing("a", "", rs)}, "verify_keys": []any{verify("b", "PS256", rs)}}, "one algorithm"},
+		{"a kid used twice", map[string]any{"signing_keys": []any{signing("a", "", rs)}, "verify_keys": []any{verify("a", "", es)}}, "names two keys"},
+		{"an algorithm the key cannot sign", map[string]any{"signing_keys": []any{signing("a", "ES256", rs)}}, "cannot sign ES256"},
+		{"an unknown algorithm", map[string]any{"signing_keys": []any{signing("a", "HS256", rs)}}, "unsupported signing algorithm"},
+		{"the retired single-key shape", map[string]any{"active_key_id": "a", "active_private_key_pem": rs.private}, "unknown field"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			data, err := json.Marshal(c.doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ks, err := keys.ParseJSON(data)
+			if c.refuse != "" {
+				if err == nil || !strings.Contains(err.Error(), c.refuse) {
+					t.Fatalf("ParseJSON = %v, want a refusal naming %q", err, c.refuse)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if algs := keys.Algorithms(ks); !slices.Equal(algs, []string{"ES256", "RS256", "EdDSA", "PS256"}) {
+				t.Fatalf("signing algorithms %v", algs)
+			}
+			if keys.SignerFor(ks, "").KID() != "es" || keys.SignerFor(ks, "PS256").KID() != "ps" || keys.SignerFor(ks, "RS512") != nil {
+				t.Fatal("SignerFor picked the wrong key")
+			}
+			if old := keys.VerificationKeys(ks)["old"]; old.Alg != "RS256" {
+				t.Fatalf("verify-only key bound to %q, want its default RS256", old.Alg)
+			}
+		})
 	}
 }
 
@@ -64,7 +120,7 @@ func TestReloadNeverSwapsDevelopmentKeysForProvisioned(t *testing.T) {
 	dir := t.TempDir()
 	write := func(kid string, development bool) {
 		t.Helper()
-		data, err := json.Marshal(map[string]any{"active_key_id": kid, "active_private_key_pem": rsaPEM(t).private, "development": development})
+		data, err := json.Marshal(map[string]any{"signing_keys": []any{map[string]string{"kid": kid, "private_key_pem": rsaPEM(t).private}}, "development": development})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,6 +128,7 @@ func TestReloadNeverSwapsDevelopmentKeysForProvisioned(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	first := func(src keys.Source) string { return keys.SignerFor(src, "").KID() }
 	write("provisioned", false)
 	src, err := keys.Watch(dir, nil)
 	if err != nil {
@@ -82,7 +139,7 @@ func TestReloadNeverSwapsDevelopmentKeysForProvisioned(t *testing.T) {
 		t.Fatal("unmarked keys.json reported as development")
 	}
 	write("development", true)
-	if err := src.Reload(); err == nil || src.ActiveSigner().KID() != "provisioned" || src.Development() {
+	if err := src.Reload(); err == nil || first(src) != "provisioned" || src.Development() {
 		t.Fatalf("development keys replaced provisioned ones: %v", err)
 	}
 
@@ -96,7 +153,7 @@ func TestReloadNeverSwapsDevelopmentKeysForProvisioned(t *testing.T) {
 		t.Fatal("marked keys.json not reported as development")
 	}
 	write("provisioned", false)
-	if err := dev.Reload(); err != nil || dev.Development() || dev.ActiveSigner().KID() != "provisioned" {
+	if err := dev.Reload(); err != nil || dev.Development() || first(dev) != "provisioned" {
 		t.Fatalf("provisioned keys did not replace development ones: %v", err)
 	}
 }

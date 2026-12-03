@@ -58,7 +58,7 @@ Additive: new routes, optional request members, response members, error codes an
 
 ## Tokens
 
-Other services verify AuthKit's JWTs, so these are covered: each token's `typ` header, its claim names and meanings, the signature algorithms (RS256, ES256, ES384, ES512, EdDSA), and JWKS at the issuer plus `/.well-known/jwks.json`.
+Other services verify AuthKit's JWTs, so these are covered: each token's `typ` header, its claim names and meanings, the signature algorithms (RS256/384/512, PS256/384/512, ES256/384/512, EdDSA), and JWKS at the issuer plus `/.well-known/jwks.json`.
 
 | `typ` | Minted by | Claims |
 |---|---|---|
@@ -72,7 +72,7 @@ New claims may be added, so verifiers ignore claims they don't know; `verify` al
 - `Config` and `Deps` are Go values without serialization tags, and AuthKit reads no config file or environment variable. Their field names, types and documented defaults are part of the Go API.
 - Rate-limit bucket names (`x-authkit-rate-limit` in the OpenAPI) are covered. Their values are not.
 - The bootstrap manifest's YAML and JSON keys (`iam.BootstrapManifest`, `ParseBootstrapManifestYAML`) are covered. An unknown key is a warning, never an error.
-- The key directory `keys.Watch` serves holds `keys.json` (`active_key_id`, `active_private_key_pem`, `public_keys`, `development`) and `totp.key` (with its `development:` prefix). Both formats are covered; see [keys](keys.md).
+- The key directory `keys.Watch` serves holds `keys.json` (`signing_keys` and `verify_keys`, each a list of `kid`, `alg` and a PEM, and `development`) and `totp.key` (with its `development:` prefix). Both formats are covered; see [keys](keys.md).
 
 ## Database
 

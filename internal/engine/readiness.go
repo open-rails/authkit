@@ -39,10 +39,11 @@ func (s *Engine) Ready(ctx context.Context) error {
 	if err := s.riverReady(); err != nil {
 		return err
 	}
-	if s.signs && s.keys.ActiveSigner() == nil {
-		return errors.New("authkit: signing keys: the key source has no active signing key")
+	if s.signs && len(s.keys.Signers()) == 0 {
+		return errors.New("authkit: signing keys: the key source has no signing key")
 	}
-	return nil
+	// A reload may have dropped a declared recipient's algorithm.
+	return missingSigningAlgorithm(s.cfg, s.keys, s.signs)
 }
 
 func (s *Engine) riverReady() error {

@@ -84,10 +84,8 @@ func provisionedKeysJSON(t *testing.T, development bool) []byte {
 		t.Fatal(err)
 	}
 	data, err := json.Marshal(map[string]any{
-		"active_key_id":          "provisioned",
-		"active_private_key_pem": string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
-		"public_keys":            map[string]string{},
-		"development":            development,
+		"signing_keys": []map[string]string{{"kid": "provisioned", "private_key_pem": string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))}},
+		"development":  development,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -50,7 +50,8 @@ type OAuthClient struct {
 	// user withdraws consent.
 	BackchannelLogoutURI *string `json:"backchannel_logout_uri"`
 	// IDTokenSignedResponseAlg is the JWS alg of the client's ID and logout
-	// tokens (OIDC Registration).
+	// tokens (OIDC Registration): the one it registered, else the
+	// deployment's default.
 	IDTokenSignedResponseAlg string     `json:"id_token_signed_response_alg"`
 	Disabled                 bool       `json:"disabled"`
 	CreatedAt                time.Time  `json:"created_at"`
@@ -72,8 +73,9 @@ type NewOAuthClient struct {
 	Scope                   string                `json:"scope"`
 	BackchannelLogoutURI    string                `json:"backchannel_logout_uri"`
 	// IDTokenSignedResponseAlg is the JWS alg the client's ID and logout
-	// tokens are signed with; empty is RS256. One no signing key has is
-	// refused.
+	// tokens are signed with. Empty follows the deployment: RS256 while a
+	// signing key has it, else the first signing key's. One no signing key
+	// has is refused.
 	IDTokenSignedResponseAlg string `json:"id_token_signed_response_alg"`
 }
 
@@ -92,7 +94,7 @@ type OAuthClientUpdate struct {
 	Scope                  *string   `json:"scope"`
 	BackchannelLogoutURI   *string   `json:"backchannel_logout_uri"`
 	// IDTokenSignedResponseAlg changes the alg of its ID and logout tokens;
-	// "" is RS256.
+	// "" follows the deployment's default.
 	IDTokenSignedResponseAlg *string `json:"id_token_signed_response_alg"`
 	// Disabled refuses the client's sign-ins, and every token it holds at
 	// its next use; false enables it again.

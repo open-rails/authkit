@@ -10,7 +10,6 @@ package engine
 import (
 	"cmp"
 	"context"
-	"crypto"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -32,6 +31,7 @@ import (
 	"github.com/open-rails/authkit/internal/ident"
 	"github.com/open-rails/authkit/internal/jose"
 	"github.com/open-rails/authkit/internal/secret"
+	"github.com/open-rails/authkit/keys"
 )
 
 const (
@@ -481,7 +481,7 @@ func (s *Engine) mintOAuthTokens(ctx context.Context, m oauthMint) (authflow.OAu
 	if bindingErr != nil {
 		return authflow.OAuthTokens{}, bindingErr
 	}
-	signer := s.keys.ActiveSigner()
+	signer := s.resourceSigner(m.resource)
 	if signer == nil {
 		return authflow.OAuthTokens{}, iam.ErrSigningNotConfigured
 	}
@@ -613,7 +613,11 @@ func (s *Engine) mintOAuthTokens(ctx context.Context, m oauthMint) (authflow.OAu
 		} else {
 			s.addProfileClaims(ctx, id, u, m.scopes)
 		}
-		if out.IDToken, err = jose.Sign(ctx, signer, idTokenType, id); err != nil {
+		idSigner := s.idTokenSigner(m.client.IDTokenSignedResponseAlg)
+		if idSigner == nil {
+			return authflow.OAuthTokens{}, iam.ErrSigningNotConfigured
+		}
+		if out.IDToken, err = jose.Sign(ctx, idSigner, idTokenType, id); err != nil {
 			return authflow.OAuthTokens{}, err
 		}
 	}
@@ -724,10 +728,10 @@ func (s *Engine) verifyOwnToken(token, typ string) (map[string]any, error) {
 	if token == "" || len(token) > 32<<10 {
 		return nil, jose.ErrSignature
 	}
-	gotTyp, claims, err := jose.Verify(token, func(_, kid string, _ map[string]any) (crypto.PublicKey, error) {
-		key, ok := s.keys.PublicKeys()[kid]
-		if !ok || key == nil {
-			return nil, fmt.Errorf("unknown signing key %q", kid)
+	gotTyp, claims, err := jose.Verify(token, func(_, kid string, _ map[string]any) (keys.PublicKey, error) {
+		key, ok := keys.VerificationKeys(s.keys)[kid]
+		if !ok {
+			return keys.PublicKey{}, fmt.Errorf("unknown signing key %q", kid)
 		}
 		return key, nil
 	})

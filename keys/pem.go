@@ -32,14 +32,3 @@ func ParsePublicPEM(pemBytes []byte) (crypto.PublicKey, error) {
 	}
 	return pub, nil
 }
-
-func clonePublicKeyMap(in map[string]crypto.PublicKey) map[string]crypto.PublicKey {
-	if in == nil {
-		return nil
-	}
-	out := make(map[string]crypto.PublicKey, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
-	return out
-}

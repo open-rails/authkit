@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"crypto"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -20,11 +19,9 @@ import (
 // call, so a rotation shows on the very next request (#238).
 func (s *Engine) JWKS() keys.JWKS { return jose.JWKS(s.keys) }
 
-// PublicKeysByKID returns the CURRENT public keys indexed by key ID, read
-// fresh from the KeySource on every call (#238).
-func (s *Engine) PublicKeysByKID() map[string]crypto.PublicKey {
-	return s.keys.PublicKeys()
-}
+// SigningAlgorithms are the CURRENT signing keys' algorithms, the first
+// key's first.
+func (s *Engine) SigningAlgorithms() []string { return keys.Algorithms(s.keys) }
 
 // SetClock replaces the engine clock of TTL and grace-window decisions, for
 // AuthKit's own tests (internal/testclock); call it before the engine serves.

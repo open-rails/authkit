@@ -11,6 +11,7 @@ import (
 	"github.com/open-rails/authkit/auth"
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/keys"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -76,7 +77,7 @@ func TestCriticalVerifiedCredentialExpiry(t *testing.T) {
 				if sender == nil {
 					delete(claims, "cnf") // a bearer token, verified from outside AuthKit
 				}
-				token := signJWT(t, f.deps.KeySource.ActiveSigner(), header, claims)
+				token := signJWT(t, keys.SignerFor(f.deps.KeySource, ""), header, claims)
 				request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, proofOrigin+"/stream", nil)
 				noError(t, err)
 				authorize(t, request, token)

@@ -25,7 +25,7 @@ func TestCriticalRemoteInvitations(t *testing.T) {
 		group, _, _ := f.ownedGroup(t)
 		_, private, err := ed25519.GenerateKey(rand.Reader)
 		noError(t, err)
-		signer, err := keys.SignerFromKey("remote-invites", private)
+		signer, err := keys.SignerFromKey("remote-invites", "", private)
 		noError(t, err)
 		jwk := keys.PublicJWK(signer.Public(), signer.KID(), signer.Algorithm())
 		app, err := f.auth.UpsertRemoteApplication(ctx, iam.SystemIdentity(), iam.GroupByID(group.ID), iam.RemoteApplication{

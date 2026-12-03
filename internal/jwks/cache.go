@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,7 +39,7 @@ type Issuer struct {
 type Cache struct {
 	client *http.Client
 	opts   cache.Options
-	keys   *cache.Cache[Issuer, map[string]crypto.PublicKey]
+	keys   *cache.Cache[Issuer, map[string]keys.PublicKey]
 
 	mu     sync.Mutex
 	health map[string]*health
@@ -61,7 +60,7 @@ type health struct {
 // flight is a running refetch; its keys are set when done closes.
 type flight struct {
 	done chan struct{}
-	keys map[string]crypto.PublicKey
+	keys map[string]keys.PublicKey
 }
 
 // New returns a cache fetching with client (nil: a timeout-bounded client
@@ -105,16 +104,16 @@ func (c *Cache) Drop(iss string) {
 // Key returns the key kid names from is's JWKS. A request waits only when the
 // issuer has no usable keys, and then for at most one bounded load; an
 // unknown kid on a healthy issuer forces one throttled refetch (rotation).
-func (c *Cache) Key(ctx context.Context, is Issuer, kid string) (crypto.PublicKey, error) {
+func (c *Cache) Key(ctx context.Context, is Issuer, kid string) (keys.PublicKey, error) {
 	m, err := c.keys.Get(ctx, []Issuer{is})
 	set, ok := m[is]
 	if !ok {
-		return nil, unavailable(cmp.Or(err, c.lastErr(is), errNoKeys))
+		return keys.PublicKey{}, unavailable(cmp.Or(err, c.lastErr(is), errNoKeys))
 	}
 	if len(set) == 0 {
 		// The issuer published no usable keys: fail closed until a refetch finds some.
 		if set, _ = c.refetch(ctx, is); len(set) == 0 {
-			return nil, unavailable(cmp.Or(c.lastErr(is), errNoKeys))
+			return keys.PublicKey{}, unavailable(cmp.Or(c.lastErr(is), errNoKeys))
 		}
 	}
 	key, err := Select(set, kid)
@@ -123,7 +122,7 @@ func (c *Cache) Key(ctx context.Context, is Issuer, kid string) (crypto.PublicKe
 	}
 	// While the issuer is failing, its reloads own refetching.
 	if lastErr := c.lastErr(is); lastErr != nil {
-		return nil, unavailable(lastErr)
+		return keys.PublicKey{}, unavailable(lastErr)
 	}
 	if set, ok := c.refetch(ctx, is); ok {
 		key, err = Select(set, kid)
@@ -160,7 +159,7 @@ func (c *Cache) lastErr(is Issuer) error {
 // refetch reloads is's keys at most once per IssuerKeysRefetchMin, so a storm
 // of bad kids or signatures cannot hammer the endpoint; callers arriving
 // meanwhile share it. A failed reload keeps the cached keys.
-func (c *Cache) refetch(ctx context.Context, is Issuer) (map[string]crypto.PublicKey, bool) {
+func (c *Cache) refetch(ctx context.Context, is Issuer) (map[string]keys.PublicKey, bool) {
 	c.mu.Lock()
 	h := c.health[is.Issuer]
 	switch {
@@ -197,8 +196,8 @@ func (c *Cache) refetch(ctx context.Context, is Issuer) (map[string]crypto.Publi
 // load fetches each issuer's keys. A transient failure keeps the cached keys
 // (bounded by MaxStale); an authoritative JWKS without usable keys replaces
 // them with none (fail closed).
-func (c *Cache) load(ctx context.Context, issuers []Issuer) (map[Issuer]map[string]crypto.PublicKey, error) {
-	out := make(map[Issuer]map[string]crypto.PublicKey, len(issuers))
+func (c *Cache) load(ctx context.Context, issuers []Issuer) (map[Issuer]map[string]keys.PublicKey, error) {
+	out := make(map[Issuer]map[string]keys.PublicKey, len(issuers))
 	var errs []error
 	for _, is := range issuers {
 		set, authoritative, err := c.get(ctx, is)
@@ -207,7 +206,7 @@ func (c *Cache) load(ctx context.Context, issuers []Issuer) (map[Issuer]map[stri
 		case err == nil:
 			out[is] = set
 		case authoritative:
-			out[is] = map[string]crypto.PublicKey{}
+			out[is] = map[string]keys.PublicKey{}
 		default:
 			errs = append(errs, err)
 		}
@@ -240,7 +239,7 @@ func (c *Cache) now() time.Time { return cachepolicy.Now(c.opts) }
 // is authoritative; transport errors, other statuses and bodies are
 // transient. Malformed, weak or unsupported keys are skipped; an
 // authoritative answer without usable keys is an error.
-func (c *Cache) get(ctx context.Context, is Issuer) (map[string]crypto.PublicKey, bool, error) {
+func (c *Cache) get(ctx context.Context, is Issuer) (map[string]keys.PublicKey, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, is.URL, nil)
 	if err != nil {
 		return nil, false, err
@@ -275,26 +274,26 @@ func (c *Cache) get(ctx context.Context, is Issuer) (map[string]crypto.PublicKey
 			set.Keys = append(set.Keys, j)
 		}
 	}
-	pubs, err := keys.PublicKeys(set)
+	pubs, err := keys.ParseJWKS(set)
 	return pubs, true, err
 }
 
 // Select picks kid's key; an empty kid names the only key.
-func Select(keys map[string]crypto.PublicKey, kid string) (crypto.PublicKey, error) {
-	key := keys[kid]
+func Select(set map[string]keys.PublicKey, kid string) (keys.PublicKey, error) {
+	key, ok := set[kid]
 	if kid == "" {
-		if len(keys) != 1 {
-			return nil, errmodel.E(errmodel.CodeMissingKID)
+		if len(set) != 1 {
+			return keys.PublicKey{}, errmodel.E(errmodel.CodeMissingKID)
 		}
-		for _, candidate := range keys {
-			key = candidate
+		for _, candidate := range set {
+			key, ok = candidate, true
 		}
 	}
-	if key == nil {
-		return nil, errmodel.E(errmodel.CodeUnknownKID)
+	if !ok || key.Key == nil {
+		return keys.PublicKey{}, errmodel.E(errmodel.CodeUnknownKID)
 	}
-	if err := keypolicy.Validate(key); err != nil {
-		return nil, err
+	if err := keypolicy.Validate(key.Key); err != nil {
+		return keys.PublicKey{}, err
 	}
 	return key, nil
 }

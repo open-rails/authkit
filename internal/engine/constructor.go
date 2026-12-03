@@ -43,8 +43,16 @@ func New(ctx context.Context, cfg config.Config, deps config.Deps) (_ *Engine, e
 	if err != nil {
 		return nil, err
 	}
-	// A source with no active signer only verifies.
-	signs := src.ActiveSigner() != nil
+	// A source without signing keys only verifies.
+	signs := len(src.Signers()) > 0
+	if err := keys.Validate(src); err != nil {
+		owned.Close()
+		return nil, fmt.Errorf("authkit: signing keys: %w", err)
+	}
+	if err := missingSigningAlgorithm(norm, src, signs); err != nil {
+		owned.Close()
+		return nil, err
+	}
 	totpKey, err := totpKeyOf(src)
 	if err != nil {
 		owned.Close()

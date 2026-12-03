@@ -11,7 +11,7 @@ import (
 )
 
 const groupOAuthClientByID = `-- name: GroupOAuthClientByID :one
-SELECT client_id, permission_group_id, client_name, logo_uri, client_uri, policy_uri, tos_uri, redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri, disabled_at, created_at, updated_at FROM group_oauth_clients WHERE client_id = $1
+SELECT client_id, permission_group_id, client_name, logo_uri, client_uri, policy_uri, tos_uri, redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri, disabled_at, created_at, updated_at, id_token_signed_response_alg FROM group_oauth_clients WHERE client_id = $1
 `
 
 func (q *Queries) GroupOAuthClientByID(ctx context.Context, clientID string) (GroupOauthClient, error) {
@@ -35,6 +35,7 @@ func (q *Queries) GroupOAuthClientByID(ctx context.Context, clientID string) (Gr
 		&i.DisabledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IDTokenSignedResponseAlg,
 	)
 	return i, err
 }
@@ -68,7 +69,7 @@ func (q *Queries) GroupOAuthClientDelete(ctx context.Context, arg GroupOAuthClie
 }
 
 const groupOAuthClientInGroup = `-- name: GroupOAuthClientInGroup :one
-SELECT client_id, permission_group_id, client_name, logo_uri, client_uri, policy_uri, tos_uri, redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri, disabled_at, created_at, updated_at FROM group_oauth_clients WHERE client_id = $1 AND permission_group_id = $2::uuid
+SELECT client_id, permission_group_id, client_name, logo_uri, client_uri, policy_uri, tos_uri, redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri, disabled_at, created_at, updated_at, id_token_signed_response_alg FROM group_oauth_clients WHERE client_id = $1 AND permission_group_id = $2::uuid
 `
 
 type GroupOAuthClientInGroupParams struct {
@@ -97,6 +98,7 @@ func (q *Queries) GroupOAuthClientInGroup(ctx context.Context, arg GroupOAuthCli
 		&i.DisabledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IDTokenSignedResponseAlg,
 	)
 	return i, err
 }
@@ -104,28 +106,31 @@ func (q *Queries) GroupOAuthClientInGroup(ctx context.Context, arg GroupOAuthCli
 const groupOAuthClientInsert = `-- name: GroupOAuthClientInsert :one
 
 INSERT INTO group_oauth_clients (client_id, permission_group_id, client_name, logo_uri, client_uri, policy_uri, tos_uri,
-    redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri)
+    redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri,
+    id_token_signed_response_alg)
 VALUES ($1, $2::uuid, $3, $4, $5,
     $6, $7, $8::text[], $9::text[],
-    $10, $11, $12, $13::text[], $14)
-RETURNING client_id, permission_group_id, client_name, logo_uri, client_uri, policy_uri, tos_uri, redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri, disabled_at, created_at, updated_at
+    $10, $11, $12, $13::text[], $14,
+    $15)
+RETURNING client_id, permission_group_id, client_name, logo_uri, client_uri, policy_uri, tos_uri, redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri, disabled_at, created_at, updated_at, id_token_signed_response_alg
 `
 
 type GroupOAuthClientInsertParams struct {
-	ClientID                string
-	GroupID                 string
-	ClientName              string
-	LogoUri                 *string
-	ClientUri               *string
-	PolicyUri               *string
-	TosUri                  *string
-	RedirectUris            []string
-	PostLogoutRedirectUris  []string
-	TokenEndpointAuthMethod string
-	SecretHash              *string
-	JwksUri                 *string
-	Scopes                  []string
-	BackchannelLogoutUri    *string
+	ClientID                 string
+	GroupID                  string
+	ClientName               string
+	LogoUri                  *string
+	ClientUri                *string
+	PolicyUri                *string
+	TosUri                   *string
+	RedirectUris             []string
+	PostLogoutRedirectUris   []string
+	TokenEndpointAuthMethod  string
+	SecretHash               *string
+	JwksUri                  *string
+	Scopes                   []string
+	BackchannelLogoutUri     *string
+	IDTokenSignedResponseAlg *string
 }
 
 // Group OAuth clients (#450) and users' consents to them.
@@ -145,6 +150,7 @@ func (q *Queries) GroupOAuthClientInsert(ctx context.Context, arg GroupOAuthClie
 		arg.JwksUri,
 		arg.Scopes,
 		arg.BackchannelLogoutUri,
+		arg.IDTokenSignedResponseAlg,
 	)
 	var i GroupOauthClient
 	err := row.Scan(
@@ -165,12 +171,13 @@ func (q *Queries) GroupOAuthClientInsert(ctx context.Context, arg GroupOAuthClie
 		&i.DisabledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IDTokenSignedResponseAlg,
 	)
 	return i, err
 }
 
 const groupOAuthClientLive = `-- name: GroupOAuthClientLive :one
-SELECT c.client_id, c.permission_group_id, c.client_name, c.logo_uri, c.client_uri, c.policy_uri, c.tos_uri, c.redirect_uris, c.post_logout_redirect_uris, c.token_endpoint_auth_method, c.secret_hash, c.jwks_uri, c.scopes, c.backchannel_logout_uri, c.disabled_at, c.created_at, c.updated_at FROM group_oauth_clients c
+SELECT c.client_id, c.permission_group_id, c.client_name, c.logo_uri, c.client_uri, c.policy_uri, c.tos_uri, c.redirect_uris, c.post_logout_redirect_uris, c.token_endpoint_auth_method, c.secret_hash, c.jwks_uri, c.scopes, c.backchannel_logout_uri, c.disabled_at, c.created_at, c.updated_at, c.id_token_signed_response_alg FROM group_oauth_clients c
 JOIN permission_groups g ON g.id = c.permission_group_id
 WHERE c.client_id = $1 AND c.disabled_at IS NULL AND g.deleted_at IS NULL
 `
@@ -198,6 +205,7 @@ func (q *Queries) GroupOAuthClientLive(ctx context.Context, clientID string) (Gr
 		&i.DisabledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IDTokenSignedResponseAlg,
 	)
 	return i, err
 }
@@ -247,26 +255,28 @@ UPDATE group_oauth_clients SET
     policy_uri = $4, tos_uri = $5, redirect_uris = $6::text[],
     post_logout_redirect_uris = $7::text[], jwks_uri = $8,
     scopes = $9::text[], backchannel_logout_uri = $10,
-    disabled_at = CASE WHEN $11::boolean THEN coalesce(disabled_at, now()) END,
+    id_token_signed_response_alg = $11,
+    disabled_at = CASE WHEN $12::boolean THEN coalesce(disabled_at, now()) END,
     updated_at = now()
-WHERE client_id = $12 AND permission_group_id = $13::uuid
-RETURNING client_id, permission_group_id, client_name, logo_uri, client_uri, policy_uri, tos_uri, redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri, disabled_at, created_at, updated_at
+WHERE client_id = $13 AND permission_group_id = $14::uuid
+RETURNING client_id, permission_group_id, client_name, logo_uri, client_uri, policy_uri, tos_uri, redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri, disabled_at, created_at, updated_at, id_token_signed_response_alg
 `
 
 type GroupOAuthClientUpdateParams struct {
-	ClientName             string
-	LogoUri                *string
-	ClientUri              *string
-	PolicyUri              *string
-	TosUri                 *string
-	RedirectUris           []string
-	PostLogoutRedirectUris []string
-	JwksUri                *string
-	Scopes                 []string
-	BackchannelLogoutUri   *string
-	Disabled               bool
-	ClientID               string
-	GroupID                string
+	ClientName               string
+	LogoUri                  *string
+	ClientUri                *string
+	PolicyUri                *string
+	TosUri                   *string
+	RedirectUris             []string
+	PostLogoutRedirectUris   []string
+	JwksUri                  *string
+	Scopes                   []string
+	BackchannelLogoutUri     *string
+	IDTokenSignedResponseAlg *string
+	Disabled                 bool
+	ClientID                 string
+	GroupID                  string
 }
 
 func (q *Queries) GroupOAuthClientUpdate(ctx context.Context, arg GroupOAuthClientUpdateParams) (GroupOauthClient, error) {
@@ -281,6 +291,7 @@ func (q *Queries) GroupOAuthClientUpdate(ctx context.Context, arg GroupOAuthClie
 		arg.JwksUri,
 		arg.Scopes,
 		arg.BackchannelLogoutUri,
+		arg.IDTokenSignedResponseAlg,
 		arg.Disabled,
 		arg.ClientID,
 		arg.GroupID,
@@ -304,12 +315,13 @@ func (q *Queries) GroupOAuthClientUpdate(ctx context.Context, arg GroupOAuthClie
 		&i.DisabledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IDTokenSignedResponseAlg,
 	)
 	return i, err
 }
 
 const groupOAuthClientsByGroup = `-- name: GroupOAuthClientsByGroup :many
-SELECT client_id, permission_group_id, client_name, logo_uri, client_uri, policy_uri, tos_uri, redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri, disabled_at, created_at, updated_at FROM group_oauth_clients WHERE permission_group_id = $1::uuid
+SELECT client_id, permission_group_id, client_name, logo_uri, client_uri, policy_uri, tos_uri, redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri, disabled_at, created_at, updated_at, id_token_signed_response_alg FROM group_oauth_clients WHERE permission_group_id = $1::uuid
 ORDER BY created_at, client_id
 `
 
@@ -340,6 +352,7 @@ func (q *Queries) GroupOAuthClientsByGroup(ctx context.Context, groupID string) 
 			&i.DisabledAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.IDTokenSignedResponseAlg,
 		); err != nil {
 			return nil, err
 		}

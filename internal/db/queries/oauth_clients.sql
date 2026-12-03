@@ -2,10 +2,12 @@
 
 -- name: GroupOAuthClientInsert :one
 INSERT INTO group_oauth_clients (client_id, permission_group_id, client_name, logo_uri, client_uri, policy_uri, tos_uri,
-    redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri)
+    redirect_uris, post_logout_redirect_uris, token_endpoint_auth_method, secret_hash, jwks_uri, scopes, backchannel_logout_uri,
+    id_token_signed_response_alg)
 VALUES (sqlc.arg(client_id), sqlc.arg(group_id)::uuid, sqlc.arg(client_name), sqlc.narg(logo_uri), sqlc.narg(client_uri),
     sqlc.narg(policy_uri), sqlc.narg(tos_uri), sqlc.arg(redirect_uris)::text[], sqlc.arg(post_logout_redirect_uris)::text[],
-    sqlc.arg(token_endpoint_auth_method), sqlc.narg(secret_hash), sqlc.narg(jwks_uri), sqlc.arg(scopes)::text[], sqlc.narg(backchannel_logout_uri))
+    sqlc.arg(token_endpoint_auth_method), sqlc.narg(secret_hash), sqlc.narg(jwks_uri), sqlc.arg(scopes)::text[], sqlc.narg(backchannel_logout_uri),
+    sqlc.narg(id_token_signed_response_alg))
 RETURNING *;
 
 -- name: GroupOAuthClientCount :one
@@ -31,6 +33,7 @@ UPDATE group_oauth_clients SET
     policy_uri = sqlc.narg(policy_uri), tos_uri = sqlc.narg(tos_uri), redirect_uris = sqlc.arg(redirect_uris)::text[],
     post_logout_redirect_uris = sqlc.arg(post_logout_redirect_uris)::text[], jwks_uri = sqlc.narg(jwks_uri),
     scopes = sqlc.arg(scopes)::text[], backchannel_logout_uri = sqlc.narg(backchannel_logout_uri),
+    id_token_signed_response_alg = sqlc.narg(id_token_signed_response_alg),
     disabled_at = CASE WHEN sqlc.arg(disabled)::boolean THEN coalesce(disabled_at, now()) END,
     updated_at = now()
 WHERE client_id = sqlc.arg(client_id) AND permission_group_id = sqlc.arg(group_id)::uuid
