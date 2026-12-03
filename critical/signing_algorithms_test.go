@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -18,7 +19,9 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,6 +52,12 @@ func newSigningKey(t *testing.T, kid, alg string) signingKey {
 		key, err = ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	case "EdDSA":
 		_, key, err = ed25519.GenerateKey(rand.Reader)
+	case "ML-DSA-44":
+		key, err = mldsa.GenerateKey(mldsa.MLDSA44())
+	case "ML-DSA-65":
+		key, err = mldsa.GenerateKey(mldsa.MLDSA65())
+	case "ML-DSA-87":
+		key, err = mldsa.GenerateKey(mldsa.MLDSA87())
 	default:
 		t.Fatalf("no test key for %s", alg)
 	}
@@ -83,6 +92,12 @@ func (k signingKey) sign(t *testing.T, alg string, header, claims map[string]any
 	if alg == "EdDSA" {
 		return input + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(k.private.(ed25519.PrivateKey), []byte(input)))
 	}
+	if strings.HasPrefix(alg, "ML-DSA-") {
+		// Pure ML-DSA with the empty context (RFC 9964).
+		sig, err := k.private.Sign(nil, []byte(input), &mldsa.Options{})
+		noError(t, err)
+		return input + "." + base64.RawURLEncoding.EncodeToString(sig)
+	}
 	hash := map[string]crypto.Hash{"256": crypto.SHA256, "384": crypto.SHA384, "512": crypto.SHA512}[alg[2:]]
 	h := hash.New()
 	h.Write([]byte(input))
@@ -113,7 +128,7 @@ func (k signingKey) sign(t *testing.T, alg string, header, claims map[string]any
 
 // writeSigningKeys writes dir's keys.json: signing keys in order, the first
 // the default, then verify-only keys. A key of its type's default algorithm
-// (RS256, ES256, EdDSA) names none.
+// (RS256, ES256, EdDSA, an ML-DSA key's parameter set) names none.
 func writeSigningKeys(t *testing.T, dir string, signing, verifyOnly []signingKey) {
 	t.Helper()
 	entry := func(k signingKey, member, pemText string) map[string]any {
@@ -165,6 +180,20 @@ type publishedKey struct {
 	Kid string `json:"kid"`
 	Alg string `json:"alg"`
 	Crv string `json:"crv"`
+	Pub string `json:"pub"`
+}
+
+// akpPub is an ML-DSA key's public key as an AKP JWK's pub (RFC 9964).
+func akpPub(k signingKey) string {
+	return base64.RawURLEncoding.EncodeToString(k.private.Public().(*mldsa.PublicKey).Bytes())
+}
+
+// serveJSON answers every request with v.
+func serveJSON(v any) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(v)
+	}
 }
 
 func publishedKeys(t *testing.T, as *authtest.AuthorizationServer) map[string]publishedKey {
@@ -395,6 +424,195 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		})
 		_, err := verifyToken(t, f.auth, before)
 		expectTokenError(t, err, "invalid_token")
+	})
+
+	t.Run("AK-J55-C05_an_ML_DSA_65_key_signs_AuthKits_tokens_and_JWKS_publishes_it_as_an_AKP_key", func(t *testing.T) {
+		pq, rs := newSigningKey(t, "mldsa65-2026-12", "ML-DSA-65"), newSigningKey(t, "rs-2026-12", "RS256")
+		dir := t.TempDir()
+		writeSigningKeys(t, dir, []signingKey{pq, rs}, nil)
+		f, as := algorithmFixture(t, dir, authtest.WithConfig(func(c *authkit.Config) {
+			c.AuthorizationServer.Resources = []authkit.ResourceServerConfig{{ID: api, Scopes: []string{"orders:read"}}}
+			c.AuthorizationServer.Clients = []authkit.OAuthClientConfig{
+				{ID: "pq-web", SecretSHA256: authtest.ClientSecretSHA256(secret), RedirectURIs: []string{redirect}, IDTokenSignedResponseAlg: "ML-DSA-65"},
+				{ID: "service", SecretSHA256: authtest.ClientSecretSHA256(secret), Resources: []string{api},
+					GrantTypes: []authkit.OAuthGrantType{authkit.GrantClientCredentials}},
+			}
+		}))
+		r := oauthGet(t, as, iam.JWKSPath, "")
+		r.want(t, http.StatusOK, "")
+		var set struct {
+			Keys []map[string]any `json:"keys"`
+		}
+		decode(t, r.body, &set)
+		var akp map[string]any
+		for _, k := range set.Keys {
+			if k["kid"] == pq.kid {
+				akp = k
+			}
+		}
+		if akp["kty"] != "AKP" || akp["alg"] != "ML-DSA-65" || akp["use"] != "sig" || akp["pub"] != akpPub(pq) {
+			t.Fatalf("JWKS publishes the ML-DSA-65 key as %v, want an AKP key with its alg and pub", akp)
+		}
+		for _, private := range []string{"priv", "d", "seed"} {
+			if _, ok := akp[private]; ok {
+				t.Fatalf("JWKS published private member %q", private)
+			}
+		}
+
+		u := f.user(t)
+		minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+		noError(t, err)
+		if !signedBy(t, minted.Value, pq) {
+			t.Fatal("AuthKit's access token is not signed ML-DSA-65 by the first key")
+		}
+		_, err = verifyToken(t, f.auth, minted.Value)
+		noError(t, err)
+		v := verify.NewVerifier(verify.WithHTTPClient(as.HTTPClient()))
+		defer v.Close()
+		noError(t, v.AddIssuer(as.URL, []string{api}, verify.IssuerOptions{JWKSURI: as.URL + iam.JWKSPath}))
+		resource := as.ClientCredentials(t, "service", secret, api, []string{"orders:read"}, nil)
+		if !signedBy(t, resource.AccessToken, pq) {
+			t.Error("the resource's access token is not signed ML-DSA-65")
+		}
+		if _, err := v.Verify(t.Context(), resource.AccessToken); err != nil {
+			t.Errorf("an ML-DSA-65 access token does not verify from the JWKS: %v", err)
+		}
+		signedIn := as.Authorize(t, u, authtest.CodeFlow{ClientID: "pq-web", ClientSecret: secret, RedirectURI: redirect, Scopes: []string{"openid"}})
+		if !signedBy(t, signedIn.IDToken, pq) {
+			t.Error("a client registered for ML-DSA-65 got an ID token signed otherwise")
+		}
+		if _, err := f.auth.VerifyIDToken(t.Context(), signedIn.IDToken); err != nil {
+			t.Errorf("an ML-DSA-65 ID token does not verify: %v", err)
+		}
+		t.Logf("ML-DSA-65 token sizes: access+jwt %d bytes, at+jwt %d, ID token %d", len(minted.Value), len(resource.AccessToken), len(signedIn.IDToken))
+	})
+
+	t.Run("AK-J55-C06_an_ML_DSA_signature_verifies_only_under_a_key_of_its_own_parameter_set", func(t *testing.T) {
+		k44, k65, k87 := newSigningKey(t, "mldsa44", "ML-DSA-44"), newSigningKey(t, "mldsa65", "ML-DSA-65"), newSigningKey(t, "mldsa87", "ML-DSA-87")
+		dir := t.TempDir()
+		writeSigningKeys(t, dir, []signingKey{k65, k44}, []signingKey{k87})
+		f, _ := algorithmFixture(t, dir)
+		minted, err := f.auth.MintAccessToken(t.Context(), f.user(t).ID, iam.AccessTokenOptions{})
+		noError(t, err)
+		_, claims := jwtParts(t, minted.Value)
+		header := map[string]any{"typ": "access+jwt"}
+		for _, k := range []signingKey{k44, k65, k87} {
+			if _, err := verifyToken(t, f.auth, k.sign(t, k.alg, header, claims)); err != nil {
+				t.Errorf("%s's own %s token does not verify: %v", k.kid, k.alg, err)
+			}
+		}
+		other := func(k signingKey) map[string]any { return map[string]any{"typ": "access+jwt", "kid": k.kid} }
+		altered := maps.Clone(claims)
+		altered["sub"] = "someone else"
+		spliced := strings.Split(k65.sign(t, "ML-DSA-65", header, altered), ".")
+		spliced[2] = strings.Split(k65.sign(t, "ML-DSA-65", header, claims), ".")[2]
+		for name, token := range map[string]string{
+			"ML-DSA-65 alg, signed by the ML-DSA-44 key":  k44.sign(t, "ML-DSA-65", header, claims),
+			"ML-DSA-65 signature under the ML-DSA-44 key": k65.sign(t, "ML-DSA-65", other(k44), claims),
+			"ML-DSA-44 signature under the ML-DSA-65 key": k44.sign(t, "ML-DSA-44", other(k65), claims),
+			"ML-DSA-87 alg, signed by the ML-DSA-65 key":  k65.sign(t, "ML-DSA-87", header, claims),
+			"ML-DSA-87 signature under the ML-DSA-65 key": k87.sign(t, "ML-DSA-87", other(k65), claims),
+			"another payload's ML-DSA-65 signature":       strings.Join(spliced, "."),
+		} {
+			_, err := verifyToken(t, f.auth, token)
+			if e, ok := iam.AsError(err); !ok || e.Code() != "invalid_token" {
+				t.Errorf("%s = %v, want invalid_token", name, err)
+			}
+		}
+	})
+
+	t.Run("AK-J55-C07_moving_an_ML_DSA_65_key_first_switches_new_tokens_within_the_reload_window_and_earlier_ones_still_verify", func(t *testing.T) {
+		es, pq := newSigningKey(t, "es-first", "ES256"), newSigningKey(t, "pq-second", "ML-DSA-65")
+		dir := t.TempDir()
+		writeSigningKeys(t, dir, []signingKey{es, pq}, nil)
+		f, as := algorithmFixture(t, dir, authtest.WithConfig(func(c *authkit.Config) {
+			c.AuthorizationServer.Clients = []authkit.OAuthClientConfig{{ID: "web", SecretSHA256: authtest.ClientSecretSHA256(secret), RedirectURIs: []string{redirect}}}
+		}))
+		u := f.user(t)
+		mint := func() string {
+			minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+			noError(t, err)
+			return minted.Value
+		}
+		signIn := func() string {
+			return as.Authorize(t, u, authtest.CodeFlow{ClientID: "web", ClientSecret: secret, RedirectURI: redirect, Scopes: []string{"openid"}}).IDToken
+		}
+		before, idBefore := mint(), signIn()
+		// Without an RS256 key, a client naming no algorithm follows the first key.
+		if !signedBy(t, before, es) || !signedBy(t, idBefore, es) {
+			t.Fatal("the ES256 key, first, does not sign")
+		}
+
+		writeSigningKeys(t, dir, []signingKey{pq, es}, nil)
+		var last time.Time
+		eventually(t, "the ML-DSA-65 key signing once it is first", func() bool {
+			if time.Since(last) < 250*time.Millisecond {
+				return false
+			}
+			last = time.Now()
+			return signedBy(t, mint(), pq)
+		})
+		if !signedBy(t, signIn(), pq) {
+			t.Error("a client naming no algorithm did not follow the first key to ML-DSA-65")
+		}
+		if _, err := verifyToken(t, f.auth, before); err != nil {
+			t.Errorf("an ES256 access token issued before the switch does not verify: %v", err)
+		}
+		if _, err := f.auth.VerifyIDToken(t.Context(), idBefore); err != nil {
+			t.Errorf("an ES256 ID token issued before the switch does not verify: %v", err)
+		}
+	})
+
+	t.Run("AK-J55-C08_remote_applications_and_private_key_jwt_clients_sign_with_ML_DSA_keys", func(t *testing.T) {
+		const resource = "https://pq-resource.example"
+		appKey, clientKey := newSigningKey(t, "app-key", "ML-DSA-65"), newSigningKey(t, "client-key", "ML-DSA-65")
+		akp := func(k signingKey) map[string]any {
+			return map[string]any{"keys": []map[string]any{{"kty": "AKP", "use": "sig", "alg": k.alg, "kid": k.kid, "pub": akpPub(k)}}}
+		}
+		mux := http.NewServeMux()
+		issuer := httptest.NewServer(mux)
+		t.Cleanup(issuer.Close)
+		mux.HandleFunc("GET /.well-known/oauth-authorization-server", serveJSON(map[string]string{"issuer": issuer.URL, "jwks_uri": issuer.URL + "/jwks"}))
+		mux.HandleFunc("GET /jwks", serveJSON(akp(appKey)))
+		mux.HandleFunc("GET /client-jwks", serveJSON(akp(clientKey)))
+		dir := t.TempDir()
+		writeSigningKeys(t, dir, []signingKey{newSigningKey(t, "own", "ML-DSA-65")}, nil)
+		var merchant iam.Persona
+		f, as := algorithmFixture(t, dir, authtest.WithConfig(func(c *authkit.Config) {
+			merchant = c.Roles.Persona("merchant", authkit.OAuthClients).Persona
+			c.Resource = authkit.ResourceConfig{ID: resource}
+			c.RemoteApplications = []authkit.RemoteApplicationConfig{{Issuer: issuer.URL}}
+		}))
+		now := time.Now()
+		token := appKey.sign(t, "ML-DSA-65", map[string]any{"typ": "at+jwt"}, map[string]any{"iss": issuer.URL, "sub": "customer", "aud": resource,
+			"client_id": "pq-ui", "iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "jti": "pq-remote-token"})
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, resource+"/data", nil)
+		noError(t, err)
+		authorize(t, r, token)
+		if _, err := f.auth.Authenticator().Authenticate(r); err != nil {
+			t.Errorf("a remote application's ML-DSA-65 token from its AKP JWKS = %v", err)
+		}
+
+		owner := iam.UserSubject(f.user(t).ID)
+		g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
+		noError(t, err)
+		c, err := f.auth.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.NewOAuthClient{ClientName: "PQ Shop",
+			RedirectURIs: []string{redirect}, TokenEndpointAuthMethod: iam.OAuthClientPrivateKeyJWT, JWKSURI: issuer.URL + "/client-jwks", Scope: "openid"})
+		noError(t, err)
+		session := authtest.SignIn(t, f.auth, f.user(t))
+		key, verifier := authtest.NewDPoPKey(t), randomText(t)
+		flow := authtest.CodeFlow{ClientID: c.ClientID, RedirectURI: redirect, Scopes: []string{"openid"}, DPoP: key}
+		callback, err := url.Parse(as.ApproveConsent(t, session.AccessToken, as.BeginAuthorization(t, flow, verifier, randomText(t))))
+		noError(t, err)
+		assertion := clientKey.sign(t, "ML-DSA-65", map[string]any{"typ": "JWT"}, map[string]any{"iss": c.ClientID, "sub": c.ClientID,
+			"aud": as.TokenEndpoint(), "iat": now.Unix(), "exp": now.Add(time.Minute).Unix(), "jti": randomText(t)})
+		status, body := as.Token(t, authtest.TokenRequest{ClientID: c.ClientID, DPoP: key, Params: url.Values{
+			"grant_type": {"authorization_code"}, "code": {callback.Query().Get("code")}, "redirect_uri": {redirect}, "code_verifier": {verifier},
+			"client_assertion_type": {"urn:ietf:params:oauth:client-assertion-type:jwt-bearer"}, "client_assertion": {assertion}}})
+		var answer oauthAnswer
+		if err := json.Unmarshal(body, &answer); err != nil || status != http.StatusOK || answer.IDToken == "" {
+			t.Fatalf("a private_key_jwt client's ML-DSA-65 assertion answered %d %s", status, body)
+		}
 	})
 }
 

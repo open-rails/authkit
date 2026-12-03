@@ -367,10 +367,10 @@ func TestCriticalRuntime(t *testing.T) {
 			signed = keyFile
 		}
 
-		// Development signs with two keys: RSA first, then Ed25519.
+		// Development signs with ML-DSA-65 first, then an RSA key for OIDC's RS256.
 		deps.KeySource = watchKeys(t, dir)
-		if algs := keys.Algorithms(deps.KeySource); !slices.Equal(algs, []string{"RS256", "EdDSA"}) {
-			t.Fatalf("development keys sign %v, want RS256 then EdDSA", algs)
+		if algs := keys.Algorithms(deps.KeySource); !slices.Equal(algs, []string{"ML-DSA-65", "RS256"}) {
+			t.Fatalf("development keys sign %v, want ML-DSA-65 then RS256", algs)
 		}
 
 		// The same keys under a real issuer refuse to boot.

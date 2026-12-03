@@ -6,7 +6,7 @@
   "AK-J01-C05": "a group- or world-writable keys.json or totp.key refuses startup, and a reload to a writable keys.json keeps the last good keys",
   "AK-J01-C06": "a non-URL or plain-http issuer or frontend base URL refuses startup, except http on a loopback host",
   "AK-J01-C07": "a deployment logs only through Deps.Logger: its migrators, its River fleet, its key source, its Redis fallback and the verify gates over it, with nothing reaching slog.Default()",
-  "AK-J01-C08": "development keys a loopback issuer generated into its key directory (an RSA signing key, then an Ed25519 one) sign across restarts, refuse startup for any other issuer, which never generates; provisioned keys serve any issuer",
+  "AK-J01-C08": "development keys a loopback issuer generated into its key directory (an ML-DSA-65 signing key, then an RSA one) sign across restarts, refuse startup for any other issuer, which never generates; provisioned keys serve any issuer",
   "AK-J01-C09": "a schema an earlier migration chain built (every one before v1.58.0) is refused by Migrate, New and a validating start, naming the rebuild, and nothing is applied",
   "AK-J02-C01": "two tenants sharing email/username; allowed public-user projection returns the scoped public identity without private contact or credential fields",
   "AK-J02-C02": "bootstrap repeat and last-owner constraints",
@@ -245,7 +245,11 @@
   "AK-J54-C01": "a password reset, by email or SMS, is one Sensitive message to the account's address or number on file, whatever case the request typed, naming the account, with the reset link and no code",
   "AK-J54-C02": "every message carrying a code or a link that grants access is Sensitive and names its account; a contact-change notice carries neither and is not Sensitive",
   "AK-J55-C01": "keys.json holds several signing keys, one per algorithm: JWKS publishes each with its alg and every verify-only key, discovery lists the signing keys' algorithms alone, and the first key signs AuthKit's own access tokens and the access tokens of a resource that names no algorithm; a resource naming one gets it",
-  "AK-J55-C02": "a client's ID tokens are signed in the algorithm it registered (id_token_signed_response_alg), RS256 when it names none, whichever key is first; a client or resource naming an algorithm no signing key has is refused by New, and a group client by its registration",
+  "AK-J55-C02": "a client's ID tokens are signed in the algorithm it registered (id_token_signed_response_alg), RS256 when it names none and a key has RS256, whichever key is first; a client or resource naming an algorithm no signing key has is refused by New, and a group client by its registration",
   "AK-J55-C03": "each key verifies its own algorithm alone: another algorithm's signature by the same key, a key of another type or curve, a critical header, alg none and HS256 keyed with a public key are refused invalid_token",
-  "AK-J55-C04": "a key moved from signing to verify-only in keys.json stops signing within the reload window while its tokens still verify; removed altogether, JWKS drops it and its tokens are refused"
+  "AK-J55-C04": "a key moved from signing to verify-only in keys.json stops signing within the reload window while its tokens still verify; removed altogether, JWKS drops it and its tokens are refused",
+  "AK-J55-C05": "an ML-DSA-65 signing key signs AuthKit's access tokens, a resource's and a client's ID tokens, which verify natively and from the JWKS; JWKS publishes it as an AKP key (RFC 9964) with its alg and pub and no private member",
+  "AK-J55-C06": "an ML-DSA signature verifies only under a key of its own parameter set: an ML-DSA-65 alg with an ML-DSA-44 key, the reverse, ML-DSA-87 under an ML-DSA-65 key and another payload's signature are refused invalid_token",
+  "AK-J55-C07": "moving an ML-DSA-65 key ahead of an ES256 one in keys.json switches newly issued access tokens, and the ID tokens of a client naming no algorithm when no key has RS256, within the reload window; tokens issued before still verify",
+  "AK-J55-C08": "a remote application whose JWKS publishes an AKP key has its ML-DSA-65 tokens accepted, and a private_key_jwt group client authenticates at the token endpoint with an ML-DSA-65 assertion its jwks_uri's AKP key verifies"
 }
