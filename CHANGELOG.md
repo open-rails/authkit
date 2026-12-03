@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Breaking:** AuthKit hands every email and text to its host as a Helpers `message.Message` (Helpers' `message` package; AuthKit requires Helpers at `f4e606de`, which adds field keys, until it is tagged).
+- **Breaking:** AuthKit hands every email and text to its host as a Helpers `message.Message` (Helpers' `message` package; AuthKit requires Helpers v1.24.0).
   - `Deps.Email` and `Deps.SMS` are `message.Sender`s: Helpers' `message/email` (over `helpers/smtp`) and `message/twilio`, or a sender of the host's own, such as a queue that records what it sends. `adapters/smtp` and `adapters/twilio` are gone, with `authkit.EmailSender`, `authkit.SMSSender`, `iam.EmailMessage`, `iam.SMSMessage`, `iam.ContactChange`, `iam.ContactField`, `iam.DeviceKeyNotice`, `iam.VerificationPurpose` and its `Purpose…` constants, and `iam.RefuseSMSDestination`. A sender refuses a number with `message.Refuse(reason)`, still answered `phone_number_not_allowed` with that reason.
   - AuthKit writes the words, in English or Spanish for `es`, calling the site by `Config.FrontendURL`'s host. Each message also carries its facts in `Fields` under stable keys (`code`, `purpose`, `expires_at`, `username`, `old_address`, `new_address`, `purge_at` and the rest, tabled per category in [identity](docs/identity.md)), as `FieldData` the direct senders do not show. The adapters' `Render` hooks have no successor: a host with its own templates wraps its sender, switches on `Category` (`authkit.<kind>`, `iam.MessageKind.Category()`) and reads the fields with `Message.Value(key)`.
   - Each message names one address or number, and the account in `To.UserID` when there is one. One carrying a code or a link is `Sensitive`: every link AuthKit sends grants access.
