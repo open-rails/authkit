@@ -260,7 +260,8 @@ func selfEditable(u iam.UserUpdate) bool {
 // change never leaves an account with a second factor or MFA-required roles
 // without a proven contact, since the next proof would retire its MFA, and
 // never moves its email factor, which stays bound to the address it was
-// proven for. Nothing is sent to the new address.
+// proven for. Nothing is sent to the new address; a replaced or removed one is
+// told (contact_changed), and the account of a password change.
 func (s *Engine) UpdateUser(ctx context.Context, a auth.Identity, userID string, u iam.UserUpdate, opts ...ops.Option) (iam.User, error) {
 	if err := noOptions("UpdateUser", opts); err != nil {
 		return iam.User{}, err
@@ -276,7 +277,10 @@ func (s *Engine) UpdateUser(ctx context.Context, a auth.Identity, userID string,
 		self = selfAllowed
 	}
 	var revoked userUpdateRevocations
+	var target string
+	var changes []iam.Event
 	err := s.withAccountMutation(ctx, a, userID, ident.RootUsersManage, self, func(at accountTx) error {
+		target = at.userID
 		// A verified flag set is a proof, applied first: it records the
 		// events of the addresses it drops, so the diff below starts after it.
 		var err error
@@ -292,8 +296,7 @@ func (s *Engine) UpdateUser(ctx context.Context, a auth.Identity, userID string,
 		if revoked.password, err = s.applyUserUpdate(ctx, at, strings.TrimSpace(userID), u); err != nil {
 			return err
 		}
-		changes, err := identityChanges(ctx, at.tx, at.userID, before)
-		if err != nil {
+		if changes, err = identityChanges(ctx, at.tx, at.userID, before); err != nil {
 			return err
 		}
 		return at.st.record(ctx, changes...)
@@ -303,6 +306,10 @@ func (s *Engine) UpdateUser(ctx context.Context, a auth.Identity, userID string,
 	}
 	s.logRevokedSessions(ctx, userID, revoked.proven, string(authflow.SessionRevokeReasonContactProven))
 	s.logRevokedSessions(ctx, userID, revoked.password, string(authflow.SessionRevokeReasonAdminSetPassword))
+	s.notifyContactChanges(ctx, target, changes)
+	if u.Password != nil || u.PasswordHash != nil {
+		s.notifyUser(ctx, target, note{kind: iam.MessagePasswordChanged})
+	}
 	return s.User(ctx, iam.UserByID(userID), ops.IncludeDeleted())
 }
 
@@ -654,15 +661,19 @@ func (s *Engine) deleteUser(ctx context.Context, a auth.Identity, userID string)
 		return err
 	}
 	var revoked []revokedSession
+	var deletion *db.AccountDeletion
 	err = s.withAccountMutation(ctx, a, userID, ident.RootUsersDelete, selfAllowed, func(at accountTx) error {
 		var err error
-		revoked, err = s.softDeleteTx(ctx, at, client, userID)
+		revoked, deletion, err = s.softDeleteTx(ctx, at, client, userID)
 		return err
 	})
 	if err != nil {
 		return err
 	}
 	s.logRevokedSessions(ctx, userID, revoked, string(authflow.SessionRevokeReasonSoftDeleted))
+	if deletion != nil {
+		s.notifyUser(ctx, deletion.UserID, note{kind: iam.MessageDeletionRequested, at: deletion.PurgeAt, restores: selfDeleted(*deletion)})
+	}
 	return nil
 }
 
@@ -687,35 +698,41 @@ func (s *Engine) checkSelfDeletion(ctx context.Context, a auth.Identity, userID 
 	return errmodel.Internal("deletion_check", err)
 }
 
-func (s *Engine) softDeleteTx(ctx context.Context, at accountTx, client *river.Client[pgx.Tx], userID string) ([]revokedSession, error) {
+// softDeleteTx deletes a live account and returns its new deletion; a
+// repeat returns none.
+func (s *Engine) softDeleteTx(ctx context.Context, at accountTx, client *river.Client[pgx.Tx], userID string) ([]revokedSession, *db.AccountDeletion, error) {
 	if err := s.refuseSubjectOwnerLoss(ctx, at.st, iam.UserSubject(userID)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	user, err := at.q.UserCredentialVersionForUpdate(ctx, userID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if user.DeletedAt != nil {
 		// A repeat keeps the recovery window; a repeat by anyone but the
 		// account records their deletion, which signing in never undoes (P6).
 		if !at.self {
-			return nil, at.q.AccountDeletionSetDeletedBy(ctx, db.AccountDeletionSetDeletedByParams{UserID: userID, DeletedBy: at.by})
+			return nil, nil, at.q.AccountDeletionSetDeletedBy(ctx, db.AccountDeletionSetDeletedByParams{UserID: userID, DeletedBy: at.by})
 		}
-		return nil, nil
+		return nil, nil, nil
 	}
 	revoked, err := s.revokeCredentialsTx(ctx, at.tx, userID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The invalidate_recovery_grants trigger advances credential_version when
 	// deleted_at changes, invalidating every pre-deletion proof atomically.
 	if err := at.q.UserSoftDelete(ctx, userID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := at.st.record(ctx, userEvent(iam.EventUserDeleted, at.userID)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return revoked, s.createAccountDeletion(ctx, at.tx, client, userID, at.by)
+	deletion, err := s.createAccountDeletion(ctx, at.tx, client, userID, at.by)
+	if err != nil {
+		return nil, nil, err
+	}
+	return revoked, &deletion, nil
 }
 
 // RestoreUsers restores soft-deleted accounts within their recovery window
@@ -752,7 +769,7 @@ func (s *Engine) PurgeUsers(ctx context.Context, ids []string, opts ...ops.Optio
 		var revoked []revokedSession
 		err := s.withAccountMutation(ctx, iam.SystemIdentity(), id, ident.RootUsersDelete, selfRefused, func(at accountTx) error {
 			var err error
-			if revoked, err = s.softDeleteTx(ctx, at, client, id); err != nil {
+			if revoked, _, err = s.softDeleteTx(ctx, at, client, id); err != nil {
 				return err
 			}
 			deletion, err := at.q.AccountDeletionPurgeNow(ctx, id)
@@ -878,7 +895,7 @@ func (s *Engine) notifyMFAReset(ctx context.Context, userID string) {
 	if err != nil || u == nil || u.Email == nil {
 		return
 	}
-	if err := s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageMFAReset, To: *u.Email, Username: deref(u.Username), Language: s.userLanguage(ctx, userID)}); err != nil {
+	if err := s.sendEmail(ctx, *u.Email, note{kind: iam.MessageMFAReset, userID: userID, username: deref(u.Username), lang: s.userLanguage(ctx, userID)}); err != nil {
 		s.log.ErrorContext(ctx, "authkit: MFA reset notice failed", "user_id", userID, "error", err)
 	}
 }

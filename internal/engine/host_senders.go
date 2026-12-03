@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/lang"
+	"github.com/open-rails/helpers/message"
 )
 
 // A flow that must deliver with no sender configured answers email_unavailable
@@ -20,32 +20,38 @@ var (
 	errSMSNotConfigured   = errmodel.E(errmodel.CodeSMSUnavailable, errmodel.WithCause(errors.New("no SMS sender: set Deps.SMS")))
 )
 
-// sendEmail delivers msg under the per-send timeout. While the sender is
-// unhealthy it refuses at once with ErrEmailUnavailable.
-func (s *Engine) sendEmail(ctx context.Context, msg iam.EmailMessage) error {
+// sendEmail sends n to address through Deps.Email under the per-send
+// timeout. While the sender is unhealthy it refuses at once with
+// ErrEmailUnavailable.
+func (s *Engine) sendEmail(ctx context.Context, address string, n note) error {
 	if !s.EmailAvailable() {
 		return errmodel.ErrEmailUnavailable
 	}
-	return emailDeliveryError(s.deliver(ctx, &s.emailHealth, func(ctx context.Context) error { return s.email.Send(ctx, msg) }))
+	m, err := s.message(n, message.Recipient{Email: address})
+	if err != nil {
+		return emailDeliveryError(err)
+	}
+	return emailDeliveryError(s.deliver(ctx, &s.emailHealth, func(ctx context.Context) error { return s.email.Send(ctx, m) }))
 }
 
-// sendSMS is sendEmail for text messages, within the SMS policy: an allowed
-// region, the send limits, and a code's origin.
-func (s *Engine) sendSMS(ctx context.Context, msg iam.SMSMessage) error {
+// sendSMS is sendEmail for text messages to number, within the SMS policy:
+// an allowed region and the send limits.
+func (s *Engine) sendSMS(ctx context.Context, number string, n note) error {
 	if !s.SMSAvailable() {
 		return errmodel.ErrSMSUnavailable
 	}
-	region, err := s.smsRegion(msg.To)
+	region, err := s.smsRegion(number)
 	if err != nil {
 		return err
 	}
-	if err := s.admitSMS(ctx, msg, region); err != nil {
+	m, err := s.message(n, message.Recipient{Phone: number})
+	if err != nil {
+		return smsDeliveryError(err)
+	}
+	if err := s.admitSMS(ctx, number, n, region); err != nil {
 		return err
 	}
-	if msg.Domain == "" && msg.Code != "" {
-		msg.Domain = s.codeDomain()
-	}
-	return smsDeliveryError(s.deliver(ctx, &s.smsHealth, func(ctx context.Context) error { return s.sms.Send(ctx, msg) }))
+	return smsDeliveryError(s.deliver(ctx, &s.smsHealth, func(ctx context.Context) error { return s.sms.Send(ctx, m) }))
 }
 
 // messageLanguage is a message's language: preferred (the account's), else
@@ -70,6 +76,18 @@ func (s *Engine) userLanguage(ctx context.Context, userID string) string {
 		preferred, _ = s.q.UserPreferredLanguage(ctx, userID)
 	}
 	return s.messageLanguage(ctx, preferred)
+}
+
+// username is userID's username for a message's fields, "" when it has none.
+func (s *Engine) username(ctx context.Context, userID string) string {
+	if s.pg == nil || userID == "" {
+		return ""
+	}
+	u, err := s.getUserByID(ctx, userID)
+	if err != nil || u == nil {
+		return ""
+	}
+	return deref(u.Username)
 }
 
 // senderHealth is a sender's latest health verdict. Only checks decide it: it
@@ -193,11 +211,16 @@ func emailDeliveryError(err error) error {
 	return fmt.Errorf("%w: %w", errmodel.ErrEmailDeliveryFailed, err)
 }
 
-// smsDeliveryError is a failed send's answer: the number's refusal as it
-// is, any other failure sms_delivery_failed.
+// smsDeliveryError is a failed send's answer: the number's refusal
+// (message.Refuse) is phone_number_not_allowed with its reason, any other
+// failure sms_delivery_failed.
 func smsDeliveryError(err error) error {
-	if err == nil || errors.Is(err, iam.ErrSMSDestinationRefused) {
-		return err
+	var refused *message.Refused
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &refused):
+		return refuseSMSDestination(refused.Reason, err)
 	}
 	return fmt.Errorf("%w: %w", errmodel.ErrSMSDeliveryFailed, err)
 }

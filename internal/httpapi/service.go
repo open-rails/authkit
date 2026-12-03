@@ -36,6 +36,7 @@ type Service struct {
 	trustedProxies      []netip.Prefix               // Config.TrustedProxies: X-Forwarded-For walk
 	cloudflareProxies   []netip.Prefix               // Config.CloudflareProxies: + CF-Connecting-IP fallback
 	providers           map[string]provider.Provider // validated, keyed by Name()
+	emailSender         bool                         // Deps.Email set: accounts are told of new browsers
 	smsSender           bool                         // Deps.SMS set: phone-only accounts' devices are recognized
 	captcha             config.CaptchaVerifier       // Deps.Captcha: code starts prove a human
 	requestClient       func(*http.Request) string   // Deps.RequestClient: sms_client's key

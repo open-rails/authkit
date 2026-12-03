@@ -276,13 +276,6 @@ func TestCriticalRegistration(t *testing.T) {
 			t.Fatalf("availability answered beyond the username: %s", r.body)
 		}
 		f.call(t, "GET", "/register/availability?email="+url.QueryEscape(owner.Email), "", nil).want(t, http.StatusBadRequest, "invalid_request")
-
-		g := newFixture(t, authtest.WithDeps(func(d *authkit.Deps) { d.Email = refuseAccountExists{d.Email} }))
-		u := g.user(t)
-		g.register(t, u.Email, "fallbackattempt").want(t, http.StatusAccepted, "")
-		if g.out.Last(t, iam.MessagePasswordReset, u.Email).Token == "" {
-			t.Fatal("a sender without account_exists copy got no reset link")
-		}
 	})
 	t.Run("AK-J03-C07_common_password_is_refused_whatever_its_case_and_separators", func(t *testing.T) {
 		signUp := func(i int, password string) response {
@@ -431,14 +424,4 @@ func TestCriticalRegistrationLockout(t *testing.T) {
 		noError(t, err)
 		tokensFrom(t, r, u.ID)
 	})
-}
-
-// refuseAccountExists is a host sender with no copy for account_exists.
-type refuseAccountExists struct{ authkit.EmailSender }
-
-func (r refuseAccountExists) Send(ctx context.Context, m iam.EmailMessage) error {
-	if m.Kind == iam.MessageAccountExists {
-		return errors.New("no copy for account_exists")
-	}
-	return r.EmailSender.Send(ctx, m)
 }

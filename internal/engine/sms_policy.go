@@ -1,16 +1,13 @@
 package engine
 
-// The text-message policy (#449, SMSConfig): every message goes only to an
-// allowed region and a number that can be a person's phone, and passes the
-// send limits against SMS pumping: per number, account, client address,
-// destination country, number range and requesting client. A code message
-// names the origin its code is entered on.
+// The text-message policy: every message goes only to an allowed region and
+// a number that can be a person's phone, and passes the send limits against
+// SMS pumping: per number, account, client address, destination country,
+// number range and requesting client.
 
 import (
 	"context"
-	"net/url"
 	"slices"
-	"strings"
 
 	"github.com/nyaruka/phonenumbers"
 
@@ -49,10 +46,16 @@ func (s *Engine) smsRegion(number string) (string, error) {
 	}
 	if err == nil {
 		if reason, refused := refusedNumberTypes[phonenumbers.GetNumberType(n)]; refused {
-			return region, iam.RefuseSMSDestination(reason)
+			return region, refuseSMSDestination(reason, nil)
 		}
 	}
 	return region, nil
+}
+
+// refuseSMSDestination is phone_number_not_allowed for a number AuthKit or
+// Deps.SMS will not text, reason as metadata.reason.
+func refuseSMSDestination(reason string, cause error) error {
+	return errmodel.E(errmodel.CodePhoneNumberNotAllowed, errmodel.WithDetails(errmodel.Refusal{Reason: reason}), errmodel.WithCause(cause))
 }
 
 // smsRange is number's block of 10,000 consecutive numbers: the number
@@ -92,14 +95,15 @@ func (s *Engine) refundSMS(ctx context.Context, spends []smsSpend) {
 	}
 }
 
-// admitSMS spends one message of each send limit msg falls under; the first
-// spent is rate_limited, and one per number or account is quotaSpent too. A
-// code proving a number someone typed also spends the range and client
-// budgets, into ctx's receipt; other texts go to numbers an account proved.
-func (s *Engine) admitSMS(ctx context.Context, msg iam.SMSMessage, region string) error {
+// admitSMS spends one message of each send limit n to number falls under;
+// the first spent is rate_limited, and one per number or account is
+// quotaSpent too. A code proving a number someone typed also spends the
+// range and client budgets, into ctx's receipt; other texts go to numbers an
+// account proved.
+func (s *Engine) admitSMS(ctx context.Context, number string, n note, region string) error {
 	// A notice to a number the account just replaced is the owner's alarm,
 	// never withheld.
-	if s.sendLimiter == nil || msg.Kind == iam.MessageContactChanged {
+	if s.sendLimiter == nil || n.kind == iam.MessageContactChanged {
 		return nil
 	}
 	var spent []smsSpend
@@ -109,14 +113,14 @@ func (s *Engine) admitSMS(ctx context.Context, msg iam.SMSMessage, region string
 		}
 	}
 	limits := []struct{ bucket, key string }{
-		{httpapi.RLSMSNumber, msg.To},
-		{httpapi.RLSMSAccount, msg.UserID},
+		{httpapi.RLSMSNumber, number},
+		{httpapi.RLSMSAccount, n.userID},
 		{httpapi.RLSMSAddress, authflow.ClientAddressFrom(ctx)},
 		{httpapi.RLSMSCountry, region},
 	}
-	if msg.Kind == iam.MessageVerification {
+	if n.kind == iam.MessageVerification {
 		limits = append(limits,
-			struct{ bucket, key string }{httpapi.RLSMSRange, smsRange(msg.To)},
+			struct{ bucket, key string }{httpapi.RLSMSRange, smsRange(number)},
 			struct{ bucket, key string }{httpapi.RLSMSClient, authflow.RequestClientFrom(ctx)})
 	}
 	for _, l := range limits {
@@ -142,13 +146,4 @@ func (s *Engine) admitSMS(ctx context.Context, msg iam.SMSMessage, region string
 		*receipt = append(*receipt, spent...)
 	}
 	return nil
-}
-
-// codeDomain is the host codes are entered on: Frontend.BaseURL's.
-func (s *Engine) codeDomain() string {
-	u, err := url.Parse(s.cfg.FrontendURL)
-	if err != nil {
-		return ""
-	}
-	return strings.ToLower(u.Hostname())
 }

@@ -149,13 +149,16 @@ func (s *Engine) finishFirstFactorTx(ctx context.Context, tx pgx.Tx, proof login
 		if err != nil {
 			return authflow.LoginOutcome{}, err
 		}
-		needsCode, refused, err := s.admitSignIn(ctx, user.ID, proof.Input, needsChallenge, phoneOnly)
+		admitted, err := s.admitSignIn(ctx, user.ID, proof.Input, needsChallenge, phoneOnly)
 		if err != nil {
 			return authflow.LoginOutcome{}, err
 		}
-		if needsCode {
-			return s.challengeNewDevice(ctx, user, proof, refused)
+		if admitted.needsCode {
+			return s.challengeNewDevice(ctx, user, proof, admitted.refused)
 		}
+		// Kept through a second factor or an enrollment, which sees the
+		// device known.
+		proof.Input.NewDevice = proof.Input.NewDevice || admitted.newBrowser
 	}
 	proof.DeviceCode = false
 	gateErr := s.requireSessionMFAStateOn(ctx, tx, user.ID, proof.Input.AuthMethods, status, nil)
@@ -240,6 +243,7 @@ func (s *Engine) finishFirstFactorTx(ctx context.Context, tx pgx.Tx, proof login
 	}
 	s.logSessionEvictions(ctx, user.ID, evicted)
 	s.logSessionCreated(ctx, user.ID, proof.Input.Event, session.SessionID, nullable(proof.Input.IP), nullable(proof.Input.UserAgent))
+	s.notifyNewSignIn(ctx, user, proof.Input)
 	out.Kind = authflow.LoginSessionIssued
 	out.Session = &session
 	return out, nil
@@ -437,6 +441,7 @@ func (s *Engine) CompleteLoginChallenge(ctx context.Context, in authflow.LoginCh
 	}
 	s.logSessionEvictions(ctx, user.ID, evicted)
 	s.logSessionCreated(ctx, user.ID, proof.Input.Event, session.SessionID, nullable(in.IP), nullable(in.UserAgent))
+	s.notifyNewSignIn(ctx, user, proof.Input)
 	tenant, _ := iam.ParseTenantID(user.TenantID)
 	return authflow.LoginOutcome{TenantID: tenant, Kind: authflow.LoginSessionIssued, UserID: user.ID, Session: &session, ReturnTo: proof.ReturnTo}, nil
 }

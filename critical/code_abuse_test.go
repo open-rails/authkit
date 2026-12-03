@@ -13,10 +13,11 @@ import (
 
 	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/adapters/captcha"
-	"github.com/open-rails/authkit/adapters/twilio"
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/config"
+	"github.com/open-rails/helpers/message"
+	"github.com/open-rails/helpers/message/twilio"
 )
 
 // TestCriticalCodeAbuse covers what keeps bots and SMS pumping off the code
@@ -143,7 +144,7 @@ func TestCriticalCodeAbuse(t *testing.T) {
 			r.URL.Host, r.Host = strings.TrimPrefix(api.URL, "https://"), ""
 			return inner.RoundTrip(r)
 		})
-		sms, err := twilio.NewSMS(twilio.SMSConfig{AccountSID: "ACtest", AuthToken: "token", MessagingServiceSID: "MGtest",
+		sms, err := twilio.New(twilio.Config{AccountSID: "ACtest", AuthToken: "token", MessagingServiceSID: "MGtest",
 			Client: client, DeliveryPollInterval: 10 * time.Millisecond})
 		noError(t, err)
 		g := newFixture(t, authtest.WithDeps(func(d *authkit.Deps) { d.SMS = sendOnly{sms} }), authtest.WithConfig(func(c *authkit.Config) {
@@ -216,6 +217,6 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 
 // sendOnly is a real sender whose health checks pass, so a test drives only
 // its sends.
-type sendOnly struct{ authkit.SMSSender }
+type sendOnly struct{ message.Sender }
 
 func (sendOnly) CheckHealth(context.Context) error { return nil }

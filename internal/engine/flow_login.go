@@ -36,6 +36,7 @@ type loginSessionInput struct {
 	UserAgent   string
 	IP          string
 	Device      authflow.SignInDevice // where the sign-in comes from (Config.SignIn)
+	NewDevice   bool                  // a new browser: its session tells the account
 }
 
 // PasswordLogin runs the whole password-login decision tree. It returns an

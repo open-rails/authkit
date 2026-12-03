@@ -66,11 +66,11 @@ func (s *Engine) accountRegistrationInviteURL(code string) string {
 // sendAccountRegistrationInviteEmail emails the invitation when email is
 // available, reporting whether it went. A failed send does not fail the
 // invitation: the inviter gets its URL to share instead.
-func (s *Engine) sendAccountRegistrationInviteEmail(ctx context.Context, email, inviteURL string) bool {
+func (s *Engine) sendAccountRegistrationInviteEmail(ctx context.Context, email, inviteURL string, expires time.Time) bool {
 	if !s.EmailAvailable() {
 		return false
 	}
-	if err := s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageInvite, To: email, Language: s.messageLanguage(ctx, ""), Link: inviteURL}); err != nil {
+	if err := s.sendEmail(ctx, email, note{kind: iam.MessageInvite, lang: s.messageLanguage(ctx, ""), link: inviteURL, expires: expires}); err != nil {
 		s.log.ErrorContext(ctx, "authkit: account-registration invite email failed; the inviter holds its URL", "error", err)
 		return false
 	}

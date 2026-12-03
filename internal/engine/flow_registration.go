@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
@@ -44,19 +45,19 @@ func (s *Engine) issuePendingRegistration(ctx context.Context, kind pendingChang
 // sign-up, beside any code already out for it.
 func (s *Engine) sendRegistrationCode(ctx context.Context, rec pendingChange) (string, error) {
 	language := s.messageLanguage(ctx, rec.PreferredLanguage)
-	return s.sendVerification(ctx, verificationChallenge{Kind: rec.Kind, Target: rec.Target, PendingID: rec.ID}, func(code, link string) error {
+	return s.sendVerification(ctx, verificationChallenge{Kind: rec.Kind, Target: rec.Target, PendingID: rec.ID}, func(code, link string, expires time.Time) error {
 		if rec.Kind == kindRegisterEmail {
 			if s.email == nil {
 				return errEmailNotConfigured
 			}
-			return s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageVerification, To: rec.Target, Username: rec.Username, Language: language,
-				Code: code, Link: s.emailVerificationURL(link), Purpose: iam.PurposeSignup})
+			return s.sendEmail(ctx, rec.Target, note{kind: iam.MessageVerification, purpose: purposeSignup, username: rec.Username, lang: language,
+				code: code, link: s.emailVerificationURL(link), expires: expires})
 		}
 		if s.sms == nil {
 			return errSMSNotConfigured
 		}
-		return s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessageVerification, To: rec.Target, Language: language,
-			Code: code, Link: s.phoneVerificationURL(link), Purpose: iam.PurposeSignup})
+		return s.sendSMS(ctx, rec.Target, note{kind: iam.MessageVerification, purpose: purposeSignup, username: rec.Username, lang: language,
+			code: code, link: s.phoneVerificationURL(link), expires: expires})
 	})
 }
 

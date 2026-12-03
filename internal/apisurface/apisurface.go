@@ -28,7 +28,7 @@ const (
 
 // Packages are the covered packages, relative to Module.
 var Packages = []string{
-	"", "adapters/captcha", "adapters/gin", "adapters/logsender", "adapters/smtp", "adapters/twilio", "auth", "auth/authtest", "authtest",
+	"", "adapters/captcha", "adapters/gin", "adapters/logsender", "auth", "auth/authtest", "authtest",
 	"devicekey", "iam", "keys", "naming", "provider", "userinfo", "userinfo/userinfotest", "verify",
 }
 

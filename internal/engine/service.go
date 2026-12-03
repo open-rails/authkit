@@ -22,6 +22,7 @@ import (
 	"github.com/open-rails/authkit/keys"
 	"github.com/open-rails/authkit/provider"
 	"github.com/open-rails/authkit/verify"
+	"github.com/open-rails/helpers/message"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -73,8 +74,8 @@ type Engine struct {
 	signs bool
 	// degraded are the survivable problems New handled (Probes).
 	degraded           []error
-	email              config.EmailSender
-	sms                config.SMSSender
+	email              message.Sender
+	sms                message.Sender
 	emailHealth        senderHealth
 	smsHealth          senderHealth
 	healthMu           sync.Mutex
@@ -133,7 +134,7 @@ func (s *Engine) SendWelcome(ctx context.Context, userID string) {
 	if err != nil || u == nil || u.Email == nil {
 		return
 	}
-	_ = s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageWelcome, To: *u.Email, Username: deref(u.Username), Language: s.userLanguage(ctx, userID)})
+	_ = s.sendEmail(ctx, *u.Email, note{kind: iam.MessageWelcome, userID: userID, username: deref(u.Username), lang: s.userLanguage(ctx, userID)})
 }
 
 // HasPassword reports whether the user has a local password set.

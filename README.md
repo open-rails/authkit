@@ -34,11 +34,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-rails/authkit"
 	authkitgin "github.com/open-rails/authkit/adapters/gin"
-	"github.com/open-rails/authkit/adapters/smtp"
-	"github.com/open-rails/authkit/adapters/twilio"
 	"github.com/open-rails/authkit/auth"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/verify"
+	"github.com/open-rails/helpers/message/email"
+	"github.com/open-rails/helpers/message/twilio"
+	"github.com/open-rails/helpers/smtp"
 )
 
 func newAuth(ctx context.Context, db *pgxpool.Pool) (*authkit.Client, error) {
@@ -56,26 +57,28 @@ func newAuth(ctx context.Context, db *pgxpool.Pool) (*authkit.Client, error) {
 	}
 
 	// 1. Authkit needs to send verification and account recovery codes to emails and phone numbers.
-	// Email goes through any SMTP server (SendGrid: smtp.sendgrid.net, username "apikey", an API key as password); texts through Twilio.
+	// Each is a message.Sender: email through any SMTP server (SendGrid: smtp.sendgrid.net, username "apikey",
+	// an API key as password), texts through Twilio, or your own sender, such as a queue that records them.
 	port, _ := strconv.Atoi(os.Getenv("EMAIL_SMTP_PORT")) // 0 means 587
-	email, err := smtp.New(smtp.Config{
-		Server: smtp.Server{
-			Host:     os.Getenv("EMAIL_SMTP_HOST"),
-			Port:     port,
-			Username: os.Getenv("EMAIL_SMTP_USERNAME"),
-			Password: os.Getenv("EMAIL_SMTP_PASSWORD"),
-			From:     "MyApp <hello@myapp.com>",
-		},
-		AppName: "MyApp",
+	server, err := smtp.New(smtp.Config{
+		Host:     os.Getenv("EMAIL_SMTP_HOST"),
+		Port:     port,
+		Username: os.Getenv("EMAIL_SMTP_USERNAME"),
+		Password: os.Getenv("EMAIL_SMTP_PASSWORD"),
+		From:     "MyApp <hello@myapp.com>",
 	})
 	if err != nil {
 		return nil, err
 	}
-	sms, err := twilio.NewSMS(twilio.SMSConfig{
+	mail, err := email.New(email.Config{Transport: server, AppName: "MyApp"})
+	if err != nil {
+		return nil, err
+	}
+	sms, err := twilio.New(twilio.Config{
 		AccountSID:          os.Getenv("TWILIO_ACCOUNT_SID"),
 		AuthToken:           os.Getenv("TWILIO_AUTH_TOKEN"),
 		MessagingServiceSID: os.Getenv("TWILIO_MESSAGING_SERVICE_SID"),
-		AppName:             "MyApp",
+		Domain:              "myapp.com", // a texted code ends "@myapp.com #123456", so browsers offer it only there
 	})
 	if err != nil {
 		return nil, err
@@ -86,8 +89,8 @@ func newAuth(ctx context.Context, db *pgxpool.Pool) (*authkit.Client, error) {
 		Postgres: db, // required: users, sessions and short-lived auth state
 		// Signing keys come from /vault/auth/keys.json (and totp.key) unless
 		// KeySource names another source, such as keys.Watch(dir, logger).
-		Email: email, // sends verification codes, login codes and password resets
-		SMS:   sms,   // same, for phone numbers
+		Email: mail, // sends verification codes, login codes, password resets and account notices
+		SMS:   sms,  // same, for phone numbers
 		// Both also report when they can't deliver, pausing that channel's sign-in until they can.
 	})
 }

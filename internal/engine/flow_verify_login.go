@@ -34,9 +34,10 @@ const (
 )
 
 // sendVerification stores a fresh code and link for ch under a new handle,
-// beside any other start's, and delivers them with send. A send a quota
-// withheld stores nothing and answers the handle as if it went out.
-func (s *Engine) sendVerification(ctx context.Context, ch verificationChallenge, send func(code, linkToken string) error) (string, error) {
+// beside any other start's, and delivers them, with when they expire, with
+// send. A send a quota withheld stores nothing and answers the handle as if
+// it went out.
+func (s *Engine) sendVerification(ctx context.Context, ch verificationChallenge, send func(code, linkToken string, expires time.Time) error) (string, error) {
 	if !s.useEphemeralStore() {
 		return "", jwt.ErrTokenUnverifiable
 	}
@@ -51,6 +52,7 @@ func (s *Engine) sendVerification(ctx context.Context, ch verificationChallenge,
 	ch.handle, ch.CodeHash, ch.LinkHash = newChallengeHandle(), secret.Hash(code), secret.Hash(link)
 	ch.Target = normalizePendingTarget(ch.Kind, ch.Target)
 	ttl := ch.Kind.defaultTTL()
+	expires := time.Now().Add(ttl)
 	if err := s.ephemSetJSON(ctx, keyVerification+ch.handle, ch, ttl); err != nil {
 		return "", err
 	}
@@ -60,7 +62,7 @@ func (s *Engine) sendVerification(ctx context.Context, ch verificationChallenge,
 	if err := s.rememberProofRoute(ctx, "verification-link", ch.LinkHash, ttl); err != nil {
 		return "", err
 	}
-	if err := send(code, link); err != nil {
+	if err := send(code, link, expires); err != nil {
 		s.deleteVerification(ctx, ch)
 		if withheld(err) {
 			return ch.handle, nil
