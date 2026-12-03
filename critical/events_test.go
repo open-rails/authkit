@@ -2,6 +2,7 @@ package critical_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -193,6 +194,52 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		_, err = restored.ListEvents(t.Context(), iam.EventQuery{After: one.NextCursor})
 		if !errors.Is(err, iam.ErrEventCursorExpired) {
 			t.Fatalf("restored incarnation reused an old cursor: %v", err)
+		}
+	})
+	t.Run("AK-J26-C07_an_event_names_its_type_only_as_type_and_one_stored_before_type_still_reads", func(t *testing.T) {
+		f := newFixture(t)
+		reader := f.user(t)
+		authtest.GrantRole(t, f.auth, iam.RootGroup(), iam.UserSubject(reader.ID), f.rootReader)
+		session := f.signIn(t, reader)
+		u := f.user(t)
+		r := f.call(t, "GET", "/events?type=user.registered", session.AccessToken, nil)
+		r.want(t, 200, "")
+		var listed struct {
+			Events []map[string]json.RawMessage `json:"events"`
+		}
+		decode(t, r.body, &listed)
+		var id string
+		for _, e := range listed.Events {
+			if _, ok := e["kind"]; ok {
+				t.Fatalf("an event carries kind beside type: %s", r.body)
+			}
+			var userID, typ string
+			decode(t, e["user_id"], &userID)
+			decode(t, e["type"], &typ)
+			if userID == u.ID && typ == string(iam.EventUserRegistered) {
+				decode(t, e["id"], &id)
+			}
+		}
+		if id == "" {
+			t.Fatalf("the account's user.registered is missing: %s", r.body)
+		}
+		// A payload stored before 2026-10-22 named its type only as kind.
+		tag, err := f.pool.Exec(t.Context(), "UPDATE "+pgx.Identifier{f.schema, "eventlog_events"}.Sanitize()+
+			` SET data=(data-'type')||'{"kind":"user.registered"}'::jsonb WHERE id=$1`, id)
+		noError(t, err)
+		if tag.RowsAffected() != 1 {
+			t.Fatalf("rewrote %d stored events", tag.RowsAffected())
+		}
+		page, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Types: []string{string(iam.EventUserRegistered)}})
+		noError(t, err)
+		found := false
+		for _, e := range page.Events {
+			if e.ID == id {
+				found = e.Type == iam.EventUserRegistered && e.UserID == u.ID
+			}
+		}
+		if !found {
+			t.Fatal("an event stored with kind alone lost its type")
 		}
 	})
 }

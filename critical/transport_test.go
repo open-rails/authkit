@@ -3,6 +3,8 @@ package critical_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -269,6 +271,26 @@ func TestCriticalTransport(t *testing.T) {
 				r.want(t, 429, "")
 			}
 		}
+	})
+	t.Run("AK-J31-C10_a_refresh_token_under_a_retired_cookie_name_is_not_read", func(t *testing.T) {
+		f := newFixture(t)
+		u := f.user(t)
+		session := f.signIn(t, u)
+		if session.RefreshToken == nil {
+			t.Fatal("sign-in set no refresh cookie")
+		}
+		token := *session.RefreshToken
+		sum := sha256.Sum256([]byte(f.cfg.Issuer))
+		perIssuer := "authkit_rt_" + hex.EncodeToString(sum[:16])
+		for _, name := range []string{"authkit_rt", "__Host-authkit_rt", perIssuer, "__Host-" + perIssuer} {
+			r, err := f.requestHeaders(t.Context(), "POST", "/token", "", map[string]string{"grant_type": "refresh_token"}, http.Header{"Cookie": {name + "=" + token}})
+			noError(t, err)
+			r.want(t, 401, "no_session")
+			if len(r.header.Values("Set-Cookie")) != 0 {
+				t.Fatalf("a refresh under %s set cookies: %v", name, r.header.Values("Set-Cookie"))
+			}
+		}
+		tokensFrom(t, f.call(t, "POST", "/token", "", map[string]string{"grant_type": "refresh_token", "refresh_token": token}), u.ID)
 	})
 	t.Run("AK-J31-C08_every_answer_is_no_store_but_public_metadata", func(t *testing.T) {
 		f := fullSurfaceFixture(t)
