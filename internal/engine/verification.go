@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit/iam"
@@ -68,12 +69,12 @@ func (s *Engine) sendEmailVerificationCode(ctx context.Context, u *db.User) (str
 	if u == nil || u.Email == nil {
 		return "", iam.ErrUserNotFound
 	}
-	return s.sendVerification(ctx, verificationChallenge{Kind: kindVerifyEmail, Target: *u.Email, UserID: u.ID}, func(code, link string) error {
+	return s.sendVerification(ctx, verificationChallenge{Kind: kindVerifyEmail, Target: *u.Email, UserID: u.ID}, func(code, link string, expires time.Time) error {
 		if s.email == nil {
 			return errEmailNotConfigured
 		}
-		return s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageVerification, To: *u.Email, Username: deref(u.Username), Language: s.userLanguage(ctx, u.ID),
-			Code: code, Link: s.emailVerificationURL(link), Purpose: iam.PurposeContactVerify})
+		return s.sendEmail(ctx, *u.Email, note{kind: iam.MessageVerification, purpose: purposeContactVerify, userID: u.ID, username: deref(u.Username),
+			lang: s.userLanguage(ctx, u.ID), code: code, link: s.emailVerificationURL(link), expires: expires})
 	})
 }
 
@@ -113,11 +114,11 @@ func (s *Engine) RequestPhoneVerification(ctx context.Context, phone string) (st
 // sendPhoneVerificationToUser sends a code proving phone, userID's number,
 // and answers its challenge.
 func (s *Engine) sendPhoneVerificationToUser(ctx context.Context, phone, userID string) (string, error) {
-	return s.sendVerification(ctx, verificationChallenge{Kind: kindVerifyPhone, Target: phone, UserID: userID}, func(code, link string) error {
+	return s.sendVerification(ctx, verificationChallenge{Kind: kindVerifyPhone, Target: phone, UserID: userID}, func(code, link string, expires time.Time) error {
 		if s.sms == nil {
 			return errSMSNotConfigured
 		}
-		return s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessageVerification, To: phone, UserID: userID, Language: s.userLanguage(ctx, userID),
-			Code: code, Link: s.phoneVerificationURL(link), Purpose: iam.PurposeContactVerify})
+		return s.sendSMS(ctx, phone, note{kind: iam.MessageVerification, purpose: purposeContactVerify, userID: userID, username: s.username(ctx, userID),
+			lang: s.userLanguage(ctx, userID), code: code, link: s.phoneVerificationURL(link), expires: expires})
 	})
 }

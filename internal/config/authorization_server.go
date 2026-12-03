@@ -13,6 +13,7 @@ import (
 
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/ident"
+	"github.com/open-rails/authkit/internal/jwa"
 	"github.com/open-rails/authkit/internal/rbac"
 )
 
@@ -109,6 +110,11 @@ type OAuthClientConfig struct {
 	// current versions, before approving the client's sign-in: approval
 	// answers agreement_required until they do.
 	Agreements []string `yaml:"agreements"`
+	// IDTokenSignedResponseAlg is the JWS alg of the client's ID and logout
+	// tokens (OIDC Registration's id_token_signed_response_alg). Empty is
+	// RS256 while a signing key has it, else the first signing key's. New
+	// refuses one no signing key has.
+	IDTokenSignedResponseAlg string `yaml:"id_token_signed_response_alg"`
 }
 
 // ResourceServerConfig registers one resource server: an API that accepts
@@ -127,6 +133,10 @@ type ResourceServerConfig struct {
 	// with this ceiling, so the resource server authorizes from the token.
 	// Empty mints tokens with no permissions.
 	Permissions []string `yaml:"permissions"`
+	// AccessTokenSigningAlg is the JWS alg of the access tokens minted for
+	// it; empty is the first signing key's. New refuses one no signing key
+	// has.
+	AccessTokenSigningAlg string `yaml:"access_token_signing_alg"`
 }
 
 // OAuthGrantType is an OAuth 2.0 grant type a client may use.
@@ -147,6 +157,11 @@ const (
 	// signed for it, and proves itself with DPoP.
 	GrantJWTBearer OAuthGrantType = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 )
+
+// DefaultIDTokenAlg is OIDC Registration's id_token_signed_response_alg
+// default (§2): a client that names none gets it while a signing key has it,
+// else the first signing key's algorithm.
+const DefaultIDTokenAlg = "RS256"
 
 // OAuthAccessTokenTTL is the lifetime of every access token AuthKit mints,
 // its authorization server's and its resource server's included;
@@ -231,6 +246,15 @@ const SCIMReadScope = "scim:read"
 // and the resource a client lists to get tokens for it.
 func SCIMResource(issuer string) string { return strings.TrimRight(issuer, "/") + "/scim/v2" }
 
+// SigningAlgorithm refuses alg unless it is a JWS algorithm AuthKit signs
+// with (jwa); whether a signing key has it is the key source's.
+func SigningAlgorithm(alg string) error {
+	if _, ok := jwa.Lookup(alg); !ok {
+		return fmt.Errorf("%q is not one of %s", alg, strings.Join(jwa.Names(), ", "))
+	}
+	return nil
+}
+
 // OIDCScope reports whether scope is one AuthKit itself defines.
 func OIDCScope(scope string) bool { return slices.Contains(oidcScopes, scope) }
 
@@ -262,6 +286,11 @@ func normalizeAuthorizationServer(a *AuthorizationServerConfig, c Config) error 
 		r.Scopes = scopes
 		if r.Permissions, err = normalizeResourcePermissions(r.Permissions, true); err != nil {
 			return fmt.Errorf("authkit: AuthorizationServer.Resources[%d] (%s): %w", i, r.ID, err)
+		}
+		if r.AccessTokenSigningAlg = strings.TrimSpace(r.AccessTokenSigningAlg); r.AccessTokenSigningAlg != "" {
+			if err := SigningAlgorithm(r.AccessTokenSigningAlg); err != nil {
+				return fmt.Errorf("authkit: AuthorizationServer.Resources[%d] (%s): access_token_signing_alg: %w", i, r.ID, err)
+			}
 		}
 		resources = append(resources, r)
 	}
@@ -382,6 +411,11 @@ func normalizeOAuthClient(cl *OAuthClientConfig, resources []ResourceServerConfi
 	}
 	if cl.Origins, err = normalizeOrigins(cl.Origins); err != nil {
 		return fmt.Errorf("client %q: Origins: %w", cl.ID, err)
+	}
+	if cl.IDTokenSignedResponseAlg = strings.TrimSpace(cl.IDTokenSignedResponseAlg); cl.IDTokenSignedResponseAlg != "" {
+		if err := SigningAlgorithm(cl.IDTokenSignedResponseAlg); err != nil {
+			return fmt.Errorf("client %q: id_token_signed_response_alg: %w", cl.ID, err)
+		}
 	}
 	cl.AuthorizationDetailsTypes = dedup(cl.AuthorizationDetailsTypes)
 	for _, typ := range cl.AuthorizationDetailsTypes {

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
@@ -19,7 +18,7 @@ import (
 // writes. No caller may authorize from a password/version read before this lock.
 func (s *Engine) mutateCredentials(ctx context.Context, userID string, keepSessionID *string, reason authflow.SessionRevokeReason, apply func(pgx.Tx, *db.Queries, db.UserCredentialVersionForUpdateRow) error) error {
 	if s.pg == nil {
-		return jwt.ErrTokenUnverifiable
+		return authflow.ErrProofUnverifiable
 	}
 	tx, err := s.pg.Begin(ctx)
 	if err != nil {
@@ -64,7 +63,7 @@ func (s *Engine) mutateCredentialsTx(ctx context.Context, q *db.Queries, userID 
 
 func (s *Engine) changePassword(ctx context.Context, userID, new string, keepSessionID *string, grant *passwordResetData, reason authflow.SessionRevokeReason) error {
 	if strings.TrimSpace(userID) == "" {
-		return jwt.ErrTokenInvalidClaims
+		return authflow.ErrProofMismatch
 	}
 	identifiers, err := s.passwordIdentifiers(ctx, userID)
 	if err != nil {
@@ -88,7 +87,7 @@ func (s *Engine) changePassword(ctx context.Context, userID, new string, keepSes
 				contact = account.PhoneNumber
 			}
 			if grant.Version <= 0 || grant.Version != account.CredentialVersion || (grant.Channel != "email" && grant.Channel != "sms") || contact == nil || *contact != grant.Contact {
-				return jwt.ErrTokenInvalidClaims
+				return authflow.ErrProofMismatch
 			}
 			// A completed reset proves the reset channel (ak#393).
 			if proven, err = s.retirePreProofCredentials(ctx, tx, iam.UserIdentity(userID), userID, proofOn(grant.Channel), nil); err != nil {
@@ -114,6 +113,7 @@ func (s *Engine) changePassword(ctx context.Context, userID, new string, keepSes
 		sessionID = *keepSessionID
 	}
 	s.logPasswordChanged(ctx, userID, sessionID, nil, nil)
+	s.notifyUser(ctx, userID, note{kind: iam.MessagePasswordChanged})
 	return nil
 }
 
@@ -139,7 +139,7 @@ func verifyPasswordHash(ctx context.Context, hash, algo, pass string) error {
 		return err
 	}
 	if err != nil || !ok {
-		return jwt.ErrTokenInvalidClaims
+		return authflow.ErrProofMismatch
 	}
 	return nil
 }

@@ -222,12 +222,6 @@ func sendsOnce(t *testing.T, g *fixture, to string, start func() response) {
 // innerBuckets probe the buckets a handler or sender spends, beside its
 // route's: each request names what the bucket counts.
 var innerBuckets = map[string]func(t *testing.T, g *fixture){
-	"password_login_identifier": func(t *testing.T, g *fixture) {
-		u := g.user(t)
-		login := map[string]string{"identifier": u.Email, "password": "not-" + authtest.Password}
-		g.call(t, "POST", "/password/login", "", login).want(t, http.StatusUnauthorized, "")
-		limitedBy(t, g.call(t, "POST", "/password/login", "", login))
-	},
 	"passwordless_start_identifier": func(t *testing.T, g *fixture) {
 		u := g.user(t)
 		sendsOnce(t, g, u.Email, func() response {

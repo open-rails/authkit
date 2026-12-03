@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
-
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/config"
@@ -149,24 +147,35 @@ func pruneAccounts(accounts deviceAccounts, now int64) deviceAccounts {
 	return out
 }
 
+// deviceAdmission is admitDeviceOnAccount's answer.
+type deviceAdmission struct {
+	// needsCode: the device is new past the account's limit, and refused is
+	// the error when no code can be sent.
+	needsCode bool
+	refused   error
+	// newBrowser: a device cookie the account has not used in 30 days,
+	// on an account another device used since. The account's first device
+	// is how it began, not news to it.
+	newBrowser bool
+}
+
 // admitDeviceOnAccount records d on the account unless it is new past the
-// account's limit and the sign-in proved nothing the owner holds: then
-// needsCode is set, and refused is the error when no code can be sent.
-// everyNew makes every new device need the proof, whatever the limit (a
-// phone-only account).
-func (s *Engine) admitDeviceOnAccount(ctx context.Context, userID string, d authflow.SignInDevice, provesOwner, everyNew bool) (needsCode bool, refused error, err error) {
+// account's limit and the sign-in proved nothing the owner holds. everyNew
+// makes every new device need the proof, whatever the limit (a phone-only
+// account).
+func (s *Engine) admitDeviceOnAccount(ctx context.Context, userID string, d authflow.SignInDevice, provesOwner, everyNew bool) (deviceAdmission, error) {
+	var a deviceAdmission
+	if d.ID == "" {
+		return a, nil
+	}
 	limit := config.Tuned(s.cfg).NewDevicesPerAccount
 	if everyNew {
 		limit = 0
-	} else if limit <= 0 {
-		return false, nil, nil
 	}
-	if d.ID == "" {
-		return false, nil, nil
-	}
+	limited := everyNew || limit > 0
 	now := time.Now().Unix()
-	err = updateEphemeralJSON(ctx, s, keySignInAccount+userID, knownDeviceWindow, func(devices *accountDevices) bool {
-		needsCode, refused = false, nil
+	err := updateEphemeralJSON(ctx, s, keySignInAccount+userID, knownDeviceWindow, func(devices *accountDevices) bool {
+		a = deviceAdmission{}
 		*devices = pruneDevices(*devices, now)
 		member := digest(userID, d.ID)
 		seen, known := (*devices)[member]
@@ -181,14 +190,15 @@ func (s *Engine) admitDeviceOnAccount(ctx context.Context, userID string, d auth
 					n++
 				}
 			}
-			if n >= limit && !provesOwner {
-				needsCode = true
-				refused = signInLimit(errmodel.CodeTooManyDevices, limit, time.Duration(oldest+int64(signInWindow.Seconds())-now)*time.Second)
+			if limited && n >= limit && !provesOwner {
+				a.needsCode = true
+				a.refused = signInLimit(errmodel.CodeTooManyDevices, limit, time.Duration(oldest+int64(signInWindow.Seconds())-now)*time.Second)
 				if everyNew {
-					refused = errmodel.ErrSMSUnavailable
+					a.refused = errmodel.ErrSMSUnavailable
 				}
 				return false
 			}
+			a.newBrowser = len(*devices) > 0 && !d.ByAddress()
 			seen.New = now
 		}
 		seen.Seen = now
@@ -200,7 +210,7 @@ func (s *Engine) admitDeviceOnAccount(ctx context.Context, userID string, d auth
 		}
 		return true
 	})
-	return needsCode, refused, err
+	return a, err
 }
 
 // pruneDevices drops devices unseen for knownDeviceWindow, then the least
@@ -229,9 +239,9 @@ func pruneDevices(devices accountDevices, now int64) accountDevices {
 // a second factor next, needs no device code. On a phone-only account
 // (phoneOnly) every new device needs that proof: a code to the phone or a
 // passkey, as a first factor or after it.
-func (s *Engine) admitSignIn(ctx context.Context, userID string, in loginSessionInput, secondFactorNext, phoneOnly bool) (needsCode bool, refused error, err error) {
+func (s *Engine) admitSignIn(ctx context.Context, userID string, in loginSessionInput, secondFactorNext, phoneOnly bool) (deviceAdmission, error) {
 	if err := s.admitAccountOnDevice(ctx, userID, in.Device); err != nil {
-		return false, nil, err
+		return deviceAdmission{}, err
 	}
 	provesOwner := secondFactorNext || hasAuthMethod(in.AuthMethods, "mfa") || hasAuthMethod(in.AuthMethods, "email") || hasAuthMethod(in.AuthMethods, "sms")
 	return s.admitDeviceOnAccount(ctx, userID, in.Device, provesOwner, phoneOnly)
@@ -316,11 +326,12 @@ func (s *Engine) sendDeviceCode(ctx context.Context, u *db.User, nonceHash, chan
 	if err := s.storeTwoFactorCode(ctx, deviceCodeKey(u.ID, nonceHash), twoFactorData{CodeHash: secret.Hash(code), Method: channel, Destination: to}); err != nil {
 		return "", err
 	}
-	language := s.messageLanguage(ctx, deref(u.PreferredLanguage))
+	n := note{kind: iam.MessageNewDeviceCode, userID: u.ID, username: deref(u.Username), lang: s.messageLanguage(ctx, deref(u.PreferredLanguage)),
+		code: code, expires: time.Now().Add(twoFactorCodeTTL)}
 	if channel == passwordlessChannelSMS {
-		return to, s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessageNewDeviceCode, To: to, UserID: u.ID, Language: language, Code: code})
+		return to, s.sendSMS(ctx, to, n)
 	}
-	return to, s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageNewDeviceCode, To: to, Username: deref(u.Username), Language: language, Code: code})
+	return to, s.sendEmail(ctx, to, n)
 }
 
 // loadDeviceProof is the account's current proof while it waits on a device
@@ -328,7 +339,7 @@ func (s *Engine) sendDeviceCode(ctx context.Context, u *db.User, nonceHash, chan
 func (s *Engine) loadDeviceProof(ctx context.Context, userID, challenge string) (loginProof, error) {
 	proof, err := s.loadLoginProof(ctx, userID, challenge)
 	if err != nil || !proof.DeviceCode {
-		return loginProof{}, jwt.ErrTokenUnverifiable
+		return loginProof{}, authflow.ErrProofUnverifiable
 	}
 	return proof, nil
 }
@@ -400,7 +411,8 @@ func (s *Engine) ConfirmDeviceVerification(ctx context.Context, in authflow.Devi
 	if to, ok := provenAddress(u, sent.Method); !ok || to != sent.Destination {
 		return authflow.LoginOutcome{}, errmodel.ErrCodeExpired
 	}
-	if _, _, err := s.admitDeviceOnAccount(ctx, in.UserID, proof.Input.Device, true, true); err != nil {
+	// The owner was told of this device with its code.
+	if _, err := s.admitDeviceOnAccount(ctx, in.UserID, proof.Input.Device, true, true); err != nil {
 		return authflow.LoginOutcome{}, err
 	}
 	proof.Input.UserAgent, proof.Input.IP = in.UserAgent, in.IP

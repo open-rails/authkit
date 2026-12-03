@@ -15,8 +15,7 @@ import (
 	"time"
 
 	"github.com/open-rails/authkit"
-
-	jwt "github.com/golang-jwt/jwt/v5"
+	"github.com/open-rails/authkit/internal/jwa"
 )
 
 // DPoPKey is a client's RFC 9449 proof-of-possession key (ES256), as a
@@ -55,7 +54,7 @@ func (k *DPoPKey) ProofAt(t testing.TB, at time.Time, method, target, accessToke
 	t.Helper()
 	jti := make([]byte, 16)
 	_, _ = rand.Read(jti)
-	claims := jwt.MapClaims{"htm": method, "htu": target, "iat": at.Unix(), "jti": base64.RawURLEncoding.EncodeToString(jti)}
+	claims := map[string]any{"htm": method, "htu": target, "iat": at.Unix(), "jti": base64.RawURLEncoding.EncodeToString(jti)}
 	if accessToken != "" {
 		sum := sha256.Sum256([]byte(accessToken))
 		claims["ath"] = base64.RawURLEncoding.EncodeToString(sum[:])
@@ -63,15 +62,28 @@ func (k *DPoPKey) ProofAt(t testing.TB, at time.Time, method, target, accessToke
 	if nonce != "" {
 		claims["nonce"] = nonce
 	}
-	token := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
+	return k.sign(t, "dpop+jwt", claims)
+}
+
+// sign signs claims ES256 with the key, its public JWK in the header.
+func (k *DPoPKey) sign(t testing.TB, typ string, claims map[string]any) string {
+	t.Helper()
 	x, y := k.coordinates()
-	token.Header["typ"] = "dpop+jwt"
-	token.Header["jwk"] = map[string]any{"kty": "EC", "crv": "P-256", "x": x, "y": y}
-	proof, err := token.SignedString(k.key)
+	header, err := json.Marshal(map[string]any{"alg": "ES256", "typ": typ, "jwk": map[string]any{"kty": "EC", "crv": "P-256", "x": x, "y": y}})
 	if err != nil {
-		t.Fatalf("authtest: DPoP proof: %v", err)
+		t.Fatalf("authtest: %s header: %v", typ, err)
 	}
-	return proof
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatalf("authtest: %s claims: %v", typ, err)
+	}
+	input := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
+	es256, _ := jwa.Lookup("ES256")
+	sig, err := es256.Sign(k.key, []byte(input))
+	if err != nil {
+		t.Fatalf("authtest: sign %s: %v", typ, err)
+	}
+	return input + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
 // Authorize sets req's DPoP-bound Authorization and a fresh proof for its
@@ -123,7 +135,7 @@ func (k *DPoPKey) Assertion(t testing.TB, a Assertion) string {
 		_, _ = rand.Read(jti)
 		a.ID = base64.RawURLEncoding.EncodeToString(jti)
 	}
-	claims := jwt.MapClaims{}
+	claims := map[string]any{}
 	for name, value := range a.Claims {
 		claims[name] = value
 	}
@@ -132,15 +144,7 @@ func (k *DPoPKey) Assertion(t testing.TB, a Assertion) string {
 		claims["capability"] = a.Capability
 	}
 	claims["iat"], claims["exp"] = now.Unix(), now.Add(lifetime).Unix()
-	token := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
-	x, y := k.coordinates()
-	token.Header["typ"] = "JWT"
-	token.Header["jwk"] = map[string]any{"kty": "EC", "crv": "P-256", "x": x, "y": y}
-	assertion, err := token.SignedString(k.key)
-	if err != nil {
-		t.Fatalf("authtest: assertion: %v", err)
-	}
-	return assertion
+	return k.sign(t, "JWT", claims)
 }
 
 func (k *DPoPKey) coordinates() (string, string) {

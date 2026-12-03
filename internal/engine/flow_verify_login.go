@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/secret"
 )
@@ -34,11 +33,12 @@ const (
 )
 
 // sendVerification stores a fresh code and link for ch under a new handle,
-// beside any other start's, and delivers them with send. A send a quota
-// withheld stores nothing and answers the handle as if it went out.
-func (s *Engine) sendVerification(ctx context.Context, ch verificationChallenge, send func(code, linkToken string) error) (string, error) {
+// beside any other start's, and delivers them, with when they expire, with
+// send. A send a quota withheld stores nothing and answers the handle as if
+// it went out.
+func (s *Engine) sendVerification(ctx context.Context, ch verificationChallenge, send func(code, linkToken string, expires time.Time) error) (string, error) {
 	if !s.useEphemeralStore() {
-		return "", jwt.ErrTokenUnverifiable
+		return "", authflow.ErrProofUnverifiable
 	}
 	if ch.UserID != "" {
 		version, err := s.q.UserCredentialVersion(ctx, ch.UserID)
@@ -51,6 +51,7 @@ func (s *Engine) sendVerification(ctx context.Context, ch verificationChallenge,
 	ch.handle, ch.CodeHash, ch.LinkHash = newChallengeHandle(), secret.Hash(code), secret.Hash(link)
 	ch.Target = normalizePendingTarget(ch.Kind, ch.Target)
 	ttl := ch.Kind.defaultTTL()
+	expires := time.Now().Add(ttl)
 	if err := s.ephemSetJSON(ctx, keyVerification+ch.handle, ch, ttl); err != nil {
 		return "", err
 	}
@@ -60,7 +61,7 @@ func (s *Engine) sendVerification(ctx context.Context, ch verificationChallenge,
 	if err := s.rememberProofRoute(ctx, "verification-link", ch.LinkHash, ttl); err != nil {
 		return "", err
 	}
-	if err := send(code, link); err != nil {
+	if err := send(code, link, expires); err != nil {
 		s.deleteVerification(ctx, ch)
 		if withheld(err) {
 			return ch.handle, nil
@@ -100,10 +101,10 @@ func (ch verificationChallenge) names(identifier string) bool {
 // as password and provider login; a contact mutation returns contact_changed.
 func (s *Engine) ConfirmVerification(ctx context.Context, in authflow.VerificationInput) (authflow.LoginOutcome, error) {
 	if in.Token != "" && in.Code != "" || in.Token == "" && (in.Challenge == "" || in.Code == "") {
-		return authflow.LoginOutcome{}, jwt.ErrTokenInvalidClaims
+		return authflow.LoginOutcome{}, authflow.ErrProofMismatch
 	}
 	if !s.useEphemeralStore() {
-		return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 	}
 	handle := in.Challenge
 	if in.Token != "" {
@@ -132,7 +133,7 @@ func (s *Engine) ConfirmVerification(ctx context.Context, in authflow.Verificati
 		if in.Token == "" && s.recordFailedAttempt(ctx, keyVerificationFailures+ch.handle, ch.Kind.defaultTTL(), maxChallengeFailures) {
 			s.deleteVerification(ctx, ch)
 		}
-		return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 	}
 	var pending pendingChange
 	if ch.Kind.isRegister() {
@@ -141,7 +142,7 @@ func (s *Engine) ConfirmVerification(ctx context.Context, in authflow.Verificati
 		}
 		if !ok || pending.ID != ch.PendingID {
 			s.deleteVerification(ctx, ch)
-			return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+			return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 		}
 	}
 	if err := s.claimProof(ctx, keyVerification+ch.handle, ch.expected); err != nil {
@@ -204,5 +205,5 @@ func errOrUnverifiable(err error) error {
 	if err != nil {
 		return err
 	}
-	return jwt.ErrTokenUnverifiable
+	return authflow.ErrProofUnverifiable
 }

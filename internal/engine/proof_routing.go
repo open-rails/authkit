@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/secret"
 )
 
@@ -31,7 +31,7 @@ func (s *Engine) rememberProofRoute(ctx context.Context, kind, hash string, ttl 
 		return err
 	}
 	if !ok || string(old) != string(value) {
-		return jwt.ErrTokenUnverifiable
+		return authflow.ErrProofUnverifiable
 	}
 	return nil
 }
@@ -47,11 +47,11 @@ func (s *Engine) proofContext(ctx context.Context, kind, hash string) (context.C
 		return nil, err
 	}
 	if !ok {
-		return nil, jwt.ErrTokenUnverifiable
+		return nil, authflow.ErrProofUnverifiable
 	}
 	id, err := iam.ParseTenantID(string(value))
 	if err != nil {
-		return nil, jwt.ErrTokenUnverifiable
+		return nil, authflow.ErrProofUnverifiable
 	}
 	return WithTenant(ctx, id), nil
 }

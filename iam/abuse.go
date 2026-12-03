@@ -16,14 +16,9 @@ type CaptchaWidget struct {
 // verifier error is captcha_unavailable (503).
 var ErrCaptchaFailed Error = errmodel.E(errmodel.CodeCaptchaFailed)
 
-// RefuseSMSDestination is what an SMSSender returns when it or its provider
-// will not text a number (a premium or high-risk range, a region the account
-// may not reach, a recipient who opted out): phone_number_not_allowed (400),
-// with reason as metadata.reason. It is the number's answer, never a sign
-// the sender is unhealthy.
-func RefuseSMSDestination(reason string) error {
-	return errmodel.E(errmodel.CodePhoneNumberNotAllowed, errmodel.WithDetails(errmodel.Refusal{Reason: reason}))
-}
-
-// ErrSMSDestinationRefused matches every RefuseSMSDestination error.
+// ErrSMSDestinationRefused is phone_number_not_allowed (400): a number AuthKit
+// never texts (a premium or high-risk range), or one Deps.SMS refused with
+// message.Refuse (an opted-out recipient, a region the account may not
+// reach), the refusal's reason as metadata.reason. It is the number's answer,
+// never a sign the sender is unhealthy.
 var ErrSMSDestinationRefused Error = errmodel.E(errmodel.CodePhoneNumberNotAllowed)

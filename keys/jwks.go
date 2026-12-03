@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"encoding/base64"
 	"errors"
@@ -13,10 +14,11 @@ import (
 	"strings"
 
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/internal/jwa"
 	"github.com/open-rails/authkit/internal/keypolicy"
 )
 
-// JWK is a JSON Web Key (RSA, EC or OKP).
+// JWK is a JSON Web Key (RSA, EC, OKP or AKP).
 type JWK = iam.JWK
 
 // JWKS is a JSON Web Key Set.
@@ -24,11 +26,8 @@ type JWKS struct {
 	Keys []JWK `json:"keys"`
 }
 
-// PublicJWK is pub as a JWK; an empty alg is the one the key signs with.
+// PublicJWK is pub as a signature JWK under kid, naming alg unless it is "".
 func PublicJWK(pub crypto.PublicKey, kid, alg string) JWK {
-	if strings.TrimSpace(alg) == "" {
-		alg = algorithmForPublicKey(pub)
-	}
 	switch k := pub.(type) {
 	case *rsa.PublicKey:
 		return JWK{
@@ -57,14 +56,36 @@ func PublicJWK(pub crypto.PublicKey, kid, alg string) JWK {
 			Crv: "Ed25519",
 			X:   base64.RawURLEncoding.EncodeToString(k),
 		}
+	case *mldsa.PublicKey:
+		// An AKP key always names its alg (RFC 9964 §4).
+		if alg == "" {
+			alg = k.Parameters().String()
+		}
+		return JWK{Kty: "AKP", Use: "sig", Kid: kid, Alg: alg, Pub: base64.RawURLEncoding.EncodeToString(k.Bytes())}
 	default:
 		return JWK{Kid: kid, Alg: alg}
 	}
 }
 
-// ParsePublicJWK parses a public JWK under AuthKit's key policy, like
-// ParsePublicPEM.
-func ParsePublicJWK(j JWK) (crypto.PublicKey, error) { return publicKey(j) }
+// ParsePublicJWK parses a public signature JWK under AuthKit's key policy,
+// like ParsePublicPEM, bound to its alg when it names one. A JWK for another
+// use than "sig", or whose alg is not a JWS algorithm AuthKit verifies or
+// does not take the key, is an error.
+func ParsePublicJWK(j JWK) (PublicKey, error) {
+	if use := strings.TrimSpace(j.Use); use != "" && use != "sig" {
+		return PublicKey{}, fmt.Errorf("%w: use %q", errUnsupportedJWK, use)
+	}
+	pub, err := publicKey(j)
+	if err != nil {
+		return PublicKey{}, err
+	}
+	if j.Alg != "" {
+		if a, ok := jwa.Lookup(j.Alg); !ok || !a.Accepts(pub) {
+			return PublicKey{}, fmt.Errorf("%w: alg %q for a %s key", errUnsupportedJWK, j.Alg, j.Kty)
+		}
+	}
+	return PublicKey{Key: pub, Alg: j.Alg}, nil
+}
 
 // publicKey parses one JWK under the key policy.
 func publicKey(j JWK) (crypto.PublicKey, error) {
@@ -128,6 +149,20 @@ func publicKey(j JWK) (crypto.PublicKey, error) {
 			return nil, errors.New("bad_ed25519_jwk_x")
 		}
 		return ed25519.PublicKey(xBytes), nil
+	case "AKP":
+		params, ok := mldsaParameters[j.Alg]
+		if !ok {
+			return nil, fmt.Errorf("%w: AKP alg %q", errUnsupportedJWK, j.Alg)
+		}
+		raw, err := base64.RawURLEncoding.Strict().DecodeString(j.Pub)
+		if err != nil {
+			return nil, err
+		}
+		pub, err := mldsa.NewPublicKey(params, raw)
+		if err != nil {
+			return nil, fmt.Errorf("bad_akp_pub: %w", err)
+		}
+		return pub, nil
 	default:
 		return nil, fmt.Errorf("%w: %s", errUnsupportedJWK, j.Kty)
 	}
@@ -135,13 +170,20 @@ func publicKey(j JWK) (crypto.PublicKey, error) {
 
 var errUnsupportedJWK = errors.New("unsupported_jwk")
 
-// PublicKeys is a JWKS's usable keys by kid ("default" for a key without
-// one). Malformed, weak or unsupported keys are skipped; a set without a
-// usable key is an error.
-func PublicKeys(ks JWKS) (map[string]crypto.PublicKey, error) {
-	out := make(map[string]crypto.PublicKey)
+// mldsaParameters are the AKP algs AuthKit takes (RFC 9964 §8.1.4).
+var mldsaParameters = map[string]mldsa.Parameters{
+	"ML-DSA-44": mldsa.MLDSA44(),
+	"ML-DSA-65": mldsa.MLDSA65(),
+	"ML-DSA-87": mldsa.MLDSA87(),
+}
+
+// ParseJWKS is a JWKS's usable keys by kid ("default" for a key without
+// one), each bound to its alg as ParsePublicJWK. Malformed, weak, unsupported
+// and non-signature keys are skipped; a set without a usable key is an error.
+func ParseJWKS(ks JWKS) (map[string]PublicKey, error) {
+	out := make(map[string]PublicKey)
 	for _, j := range ks.Keys {
-		pub, err := publicKey(j)
+		pub, err := ParsePublicJWK(j)
 		if err != nil {
 			continue
 		}

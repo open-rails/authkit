@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"strings"
 
-	jwt "github.com/golang-jwt/jwt/v5"
-
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/errmodel"
@@ -75,7 +73,7 @@ func (s *Service) handleDeviceVerificationConfirmPOST(w http.ResponseWriter, r *
 // deviceChallengeError: a missing, expired or spent challenge is
 // invalid_challenge; every other refusal keeps its own code.
 func deviceChallengeError(err error) error {
-	if errors.Is(err, jwt.ErrTokenUnverifiable) {
+	if errors.Is(err, authflow.ErrProofUnverifiable) {
 		return errmodel.E(errmodel.CodeInvalidChallenge)
 	}
 	return err

@@ -63,9 +63,6 @@ func (r *remoteEventReader) read(ctx context.Context, q iam.EventQuery) (iam.Eve
 	for _, t := range q.Types {
 		values.Add("type", t)
 	}
-	for _, t := range q.Kinds {
-		values.Add("kind", string(t))
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.base+"/events?"+values.Encode(), nil)
 	if err != nil {
 		return iam.EventPage{}, err

@@ -746,6 +746,8 @@ export const de: AuthUiMessageBundle = {
       "Die Filterung nach Berechtigungen ist nicht verfügbar.",
     event_cursor_expired:
       "Dieser Ereignis-Cursor wird nicht mehr vorgehalten. Synchronisiere ausgehend vom aktuellen Stand neu.",
+    event_kind_removed:
+      "Der Filter kind wurde entfernt: Filtere Ereignisse mit type, einmal pro Ereignistyp.",
     external_invites_disabled: "Einladungslinks sind deaktiviert.",
     forbidden: "Dazu haben Sie keine Berechtigung.",
     group_conflict:
@@ -867,8 +869,6 @@ export const de: AuthUiMessageBundle = {
     role_not_found: "Die Rolle wurde nicht gefunden.",
     sender_proof_required: "Das Token erfordert einen Absendernachweis.",
     server_busy: "Der Server ist ausgelastet. Versuche es gleich noch einmal.",
-    subject_mfa_required:
-      "Das Konto muss die Zwei-Faktor-Authentifizierung einrichten, bevor es diese Rolle erhalten kann.",
     tenant_conflict:
       "Ein Mandant mit dieser ID hat bereits einen anderen Namen.",
     tenant_name_taken: "Dieser Mandantenname ist bereits vergeben.",

@@ -212,47 +212,13 @@ func TestCriticalGroupAuthority(t *testing.T) {
 			t.Fatalf("committed group has %d owners", owners)
 		}
 	})
-	t.Run("AK-J15-C05_group_lifecycle_and_reviewed_persona_migration", func(t *testing.T) {
-		g, u, who := f.ownedGroup(t)
+	t.Run("AK-J15-C05_group_lifecycle", func(t *testing.T) {
+		g, _, who := f.ownedGroup(t)
 		ref := iam.GroupByID(g.ID)
-		maps := map[iam.Perm]iam.Perm{f.read: f.teamRead, f.write: f.teamWrite, f.shop.Members.Read: f.team.Members.Read, f.shop.Members.Manage: f.team.Members.Manage, f.shop.Credentials.Read: f.team.Credentials.Read, f.shop.Credentials.Manage: f.team.Credentials.Manage, f.shop.Roles.Read: f.team.Roles.Read, f.shop.Roles.Manage: f.team.Roles.Manage, f.shop.Directory.Read: f.team.Directory.Read, f.shop.Directory.Manage: f.team.Directory.Manage}
-		plan := iam.GroupPersonaMigration{Group: ref, From: f.shop.Persona, To: f.team.Persona, Roles: map[iam.Role]iam.Role{f.shop.Owner: f.team.Owner, f.reader: f.teamReader, f.writer: f.teamWriter}, Permissions: maps}
-		preview, err := f.auth.MigrateGroupPersona(t.Context(), plan)
-		noError(t, err)
-		if preview.Applied || preview.Fingerprint == "" {
-			t.Fatal("migration dry run did not return a read-only reviewed plan")
-		}
-		still, err := f.auth.Group(t.Context(), ref)
-		noError(t, err)
-		if still.Persona != f.shop.Persona {
-			t.Fatal("dry run changed the group")
-		}
-		plan.Apply = true
-		plan.ExpectedFingerprint = "not-the-reviewed-fingerprint"
-		_, err = f.auth.MigrateGroupPersona(t.Context(), plan)
-		if !errors.Is(err, iam.ErrGroupPersonaFingerprint) {
-			t.Fatalf("unreviewed plan applied: %v", err)
-		}
-		plan.ExpectedFingerprint = preview.Fingerprint
-		applied, err := f.auth.MigrateGroupPersona(t.Context(), plan)
-		noError(t, err)
-		if !applied.Applied {
-			t.Fatal("reviewed migration did not apply")
-		}
-		migrated, err := f.auth.Group(t.Context(), ref)
-		noError(t, err)
-		if migrated.ID != g.ID || migrated.Persona != f.team.Persona {
-			t.Fatal("migration changed identity or wrong persona")
-		}
-		f.can(t, who, migrated, f.teamRead, true)
-		roles, err := f.auth.GroupRoles(t.Context(), ref, []iam.Subject{iam.UserSubject(u.ID)})
-		noError(t, err)
-		if roles[iam.UserSubject(u.ID)] != f.team.Owner {
-			t.Fatal("owner role did not follow explicit mapping")
-		}
+		f.can(t, who, g, f.read, true)
 		noError(t, f.auth.DeleteGroup(t.Context(), ref))
-		f.can(t, who, migrated, f.teamRead, false)
-		_, err = f.auth.Scope(t.Context(), ref)
+		f.can(t, who, g, f.read, false)
+		_, err := f.auth.Scope(t.Context(), ref)
 		if !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("deleted group still grants a scope: %v", err)
 		}

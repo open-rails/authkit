@@ -1,6 +1,6 @@
 // Package testoutbox defines the capturing email and SMS senders that
-// authtest publishes as authtest.Outbox. It depends only on iam and config,
-// so AuthKit's engine tests use it too.
+// authtest publishes as authtest.Outbox. It depends only on iam and
+// helpers/message, so AuthKit's engine tests use it too.
 package testoutbox
 
 import (
@@ -12,27 +12,27 @@ import (
 	"time"
 
 	"github.com/open-rails/authkit/iam"
-	"github.com/open-rails/authkit/internal/config"
+	"github.com/open-rails/helpers/message"
 )
 
-// Message is one email or SMS AuthKit asked the host to deliver.
+// Message is one message AuthKit asked the host to deliver, with what tests
+// read of it.
 type Message struct {
-	Channel  string                  `json:"channel"` // "email" or "sms"
-	Kind     iam.MessageKind         `json:"kind"`
-	To       string                  `json:"to"`
-	Language string                  `json:"language"`
-	Purpose  iam.VerificationPurpose `json:"purpose,omitempty"`
-	Code     string                  `json:"code,omitempty"`
-	Link     string                  `json:"link,omitempty"`
+	Channel string `json:"channel"` // "email" or "sms"
+	// Kind is the Category's AuthKit kind ("authkit.<kind>").
+	Kind iam.MessageKind `json:"kind"`
+	// To is the address or number on Channel.
+	To       string `json:"to"`
+	UserID   string `json:"user_id,omitempty"`
+	Language string `json:"language"`
+	Code     string `json:"code,omitempty"`
+	Link     string `json:"link,omitempty"`
 	// Token is the "token" parameter of Link's fragment (or query).
-	Token         string               `json:"token,omitempty"`
-	ContactChange *iam.ContactChange   `json:"contact_change,omitempty"`
-	DeviceKey     *iam.DeviceKeyNotice `json:"device_key,omitempty"`
-	// UserID and Domain are an SMS's account and the origin its code is
-	// bound to (iam.SMSMessage).
-	UserID string    `json:"user_id,omitempty"`
-	Domain string    `json:"domain,omitempty"`
-	At     time.Time `json:"at"`
+	Token     string    `json:"token,omitempty"`
+	Sensitive bool      `json:"sensitive"`
+	At        time.Time `json:"at"`
+	// Sent is the message as the sender received it.
+	Sent message.Message `json:"-"`
 }
 
 // Outbox records every message in order; it is safe for concurrent use. The
@@ -46,10 +46,10 @@ type Outbox struct {
 
 // Email is o as Deps.Email: it delivers into o, and its CheckHealth returns
 // what SetEmailHealth set.
-func (o *Outbox) Email() config.EmailSender { return emailSender{o} }
+func (o *Outbox) Email() message.Sender { return emailSender{o} }
 
 // SMS is Email for Deps.SMS and SetSMSHealth.
-func (o *Outbox) SMS() config.SMSSender { return smsSender{o} }
+func (o *Outbox) SMS() message.Sender { return smsSender{o} }
 
 // Of is the Outbox behind a sender Email or SMS returned, else nil.
 func Of(sender any) *Outbox {
@@ -79,9 +79,8 @@ func (o *Outbox) SetSMSHealth(err error) {
 
 type emailSender struct{ o *Outbox }
 
-func (s emailSender) Send(_ context.Context, m iam.EmailMessage) error {
-	return s.o.add(Message{Channel: "email", Kind: m.Kind, To: m.To, Language: m.Language, Purpose: m.Purpose,
-		Code: m.Code, Link: m.Link, ContactChange: m.ContactChange, DeviceKey: m.DeviceKey})
+func (s emailSender) Send(_ context.Context, m message.Message) error {
+	return s.o.add("email", m.To.Email, m)
 }
 
 func (s emailSender) CheckHealth(context.Context) error {
@@ -92,9 +91,8 @@ func (s emailSender) CheckHealth(context.Context) error {
 
 type smsSender struct{ o *Outbox }
 
-func (s smsSender) Send(_ context.Context, m iam.SMSMessage) error {
-	return s.o.add(Message{Channel: "sms", Kind: m.Kind, To: m.To, Language: m.Language, Purpose: m.Purpose,
-		Code: m.Code, Link: m.Link, ContactChange: m.ContactChange, UserID: m.UserID, Domain: m.Domain})
+func (s smsSender) Send(_ context.Context, m message.Message) error {
+	return s.o.add("sms", m.To.Phone, m)
 }
 
 func (s smsSender) CheckHealth(context.Context) error {
@@ -128,12 +126,24 @@ func (o *Outbox) Last(t testing.TB, kind iam.MessageKind, to string) Message {
 	return msgs[len(msgs)-1]
 }
 
-func (o *Outbox) add(m Message) error {
-	m.At = time.Now().UTC()
-	m.Token = linkToken(m.Link)
+// add records m as a real sender on channel would take it: valid, and
+// addressed on that channel.
+func (o *Outbox) add(channel, to string, m message.Message) error {
+	if strings.TrimSpace(to) == "" {
+		return message.ErrNoAddress
+	}
+	if err := m.Validate(); err != nil {
+		return err
+	}
+	r := Message{Channel: channel, Kind: iam.MessageKind(strings.TrimPrefix(m.Category, "authkit.")), To: to, UserID: m.To.UserID,
+		Language: m.Locale, Code: m.Code(), Sensitive: m.Sensitive, At: time.Now().UTC(), Sent: m}
+	if m.Link != nil {
+		r.Link = m.Link.URL
+		r.Token = linkToken(m.Link.URL)
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.msgs = append(o.msgs, m)
+	o.msgs = append(o.msgs, r)
 	return nil
 }
 

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -36,7 +35,7 @@ const (
 )
 
 var (
-	errDeviceKeyInvalid  = jwt.ErrTokenUnverifiable
+	errDeviceKeyInvalid  = authflow.ErrProofUnverifiable
 	errDeviceKeyNotFound = errmodel.E(errmodel.CodeNotFound)
 )
 
@@ -101,7 +100,7 @@ func (s *Engine) BeginDeviceKeyEnrollment(ctx context.Context, email, publicKey,
 		return authflow.DeviceKeyChallenge{}, s.requirePG()
 	}
 	if !s.useEphemeralStore() {
-		return authflow.DeviceKeyChallenge{}, jwt.ErrTokenUnverifiable
+		return authflow.DeviceKeyChallenge{}, authflow.ErrProofUnverifiable
 	}
 	email = contact.NormalizeEmail(email)
 	if err := contact.ValidateEmail(email); err != nil {
@@ -133,8 +132,8 @@ func (s *Engine) BeginDeviceKeyEnrollment(ctx context.Context, email, publicKey,
 	if err := s.ephemSetJSON(ctx, keyDeviceKeyEnrollment+result.ID, record, deviceKeyChallengeTTL); err != nil {
 		return authflow.DeviceKeyChallenge{}, err
 	}
-	if err := s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageVerification, To: email, Language: s.messageLanguage(ctx, ""),
-		Code: code, Purpose: iam.PurposeDeviceKeyEnrollment}); err != nil {
+	if err := s.sendEmail(ctx, email, note{kind: iam.MessageVerification, purpose: purposeDeviceKeyEnrollment, lang: s.messageLanguage(ctx, ""),
+		code: code, expires: result.ExpiresAt}); err != nil {
 		_ = s.ephemDel(ctx, keyDeviceKeyEnrollment+result.ID)
 		return authflow.DeviceKeyChallenge{}, err
 	}
@@ -361,8 +360,8 @@ func (s *Engine) notifyDeviceKeyEnrolled(ctx context.Context, u *db.User, key ia
 	if s.email == nil || u.Email == nil {
 		return
 	}
-	if err := s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageDeviceKeyEnrolled, To: *u.Email, Username: deref(u.Username),
-		Language: s.userLanguage(ctx, u.ID), DeviceKey: &iam.DeviceKeyNotice{Label: deref(key.Label), CreatedAt: key.CreatedAt}}); err != nil {
+	if err := s.sendEmail(ctx, *u.Email, note{kind: iam.MessageDeviceKeyEnrolled, userID: u.ID, username: deref(u.Username),
+		lang: s.userLanguage(ctx, u.ID), device: deref(key.Label), at: key.CreatedAt}); err != nil {
 		s.log.ErrorContext(ctx, "authkit: device-key enrollment notice failed", "user_id", u.ID, "error", err)
 	}
 }
@@ -499,7 +498,7 @@ func (s *Engine) BeginDeviceKeyLogin(ctx context.Context, deviceKeyID string) (a
 		return authflow.DeviceKeyChallenge{}, errDeviceKeyInvalid
 	}
 	if !s.useEphemeralStore() {
-		return authflow.DeviceKeyChallenge{}, jwt.ErrTokenUnverifiable
+		return authflow.DeviceKeyChallenge{}, authflow.ErrProofUnverifiable
 	}
 	record := deviceKeyLogin{DeviceKeyID: deviceKeyID}
 	if key, err := s.q.DeviceKeyActive(ctx, deviceKeyID); err == nil {

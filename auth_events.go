@@ -40,9 +40,6 @@ func (a *Client) EventReader(authority ...bool) eventlog.Reader {
 func sharedEventPage(page iam.EventPage) (eventlog.Page, error) {
 	out := eventlog.Page{Events: []eventlog.Event{}, NextCursor: page.NextCursor, HasMore: page.HasMore, RetentionSeconds: page.RetentionSeconds}
 	for _, event := range page.Events {
-		if event.Type == "" {
-			event.Type = event.Kind
-		}
 		event.OccurredAt = event.OccurredAt.UTC()
 		event.RecordedAt = event.RecordedAt.UTC()
 		data, err := json.Marshal(event)

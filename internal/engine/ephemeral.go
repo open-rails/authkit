@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-rails/authkit/iam"
 
+	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/oidcstate"
 	"github.com/open-rails/authkit/internal/secret"
@@ -216,14 +216,14 @@ func (s *Engine) ephemReadJSON(ctx context.Context, key string, out any) ([]byte
 
 func (s *Engine) claimProof(ctx context.Context, key string, expected []byte) error {
 	if !s.useEphemeralStore() || len(expected) == 0 {
-		return jwt.ErrTokenUnverifiable
+		return authflow.ErrProofUnverifiable
 	}
 	claimed, err := s.ephemeral.CompareAndConsume(ctx, key, expected)
 	if err != nil {
 		return err
 	}
 	if !claimed {
-		return jwt.ErrTokenUnverifiable
+		return authflow.ErrProofUnverifiable
 	}
 	return nil
 }
@@ -337,11 +337,9 @@ func (s *Engine) ConsumeOIDCState(ctx context.Context, state string) (oidcstate.
 	if err != nil || !ok {
 		return d, false, err
 	}
-	legacy := d.TenantID.IsZero() && d.Issuer == "" && id == s.cfg.DefaultTenantID
-	if !legacy && (d.TenantID != id || d.Issuer != s.cfg.Issuer) {
+	if d.TenantID != id || d.Issuer != s.cfg.Issuer {
 		return d, false, nil
 	}
-	d.TenantID = id
 	if err := s.claimProof(ctx, keyOIDCState+state, raw); err != nil {
 		return d, false, err
 	}

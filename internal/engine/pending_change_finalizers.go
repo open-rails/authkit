@@ -29,7 +29,7 @@ func (s *Engine) finalizeChangeEmail(ctx context.Context, rec pendingChange, kee
 		return "", iam.ErrEmailInUse
 	}
 
-	if err := s.applyContactChange(ctx, rec, passwordlessChannelEmail, keepSessionID, func(q *db.Queries) error {
+	changes, err := s.applyContactChange(ctx, rec, passwordlessChannelEmail, keepSessionID, func(q *db.Queries) error {
 		if err := mapUserUniqueViolation(q.UserApplyEmailChange(ctx, db.UserApplyEmailChangeParams{ID: rec.UserID, Email: rec.Target})); err != nil {
 			return err
 		}
@@ -37,13 +37,11 @@ func (s *Engine) finalizeChangeEmail(ctx context.Context, rec pendingChange, kee
 		// mailbox, so its email factor moves there. Staff, system and import
 		// changes never move it (P3, R3).
 		return q.MFASetEmailFactorAddress(ctx, db.MFASetEmailFactorAddressParams{UserID: rec.UserID, Email: rec.Target})
-	}); err != nil {
+	})
+	if err != nil {
 		return "", err
 	}
-	if u.Email != nil && s.email != nil {
-		s.notifyContactChanged(rec.UserID, s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageContactChanged, To: *u.Email, Username: deref(u.Username),
-			Language: s.userLanguage(ctx, rec.UserID), ContactChange: &iam.ContactChange{Field: iam.ContactEmail, NewValue: rec.Target}}))
-	}
+	s.notifyContactChanges(ctx, rec.UserID, changes)
 	return rec.UserID, nil
 }
 
@@ -63,15 +61,13 @@ func (s *Engine) finalizeChangePhone(ctx context.Context, rec pendingChange, kee
 		return "", iam.ErrPhoneInUse
 	}
 
-	if err := s.applyContactChange(ctx, rec, passwordlessChannelSMS, keepSessionID, func(q *db.Queries) error {
+	changes, err := s.applyContactChange(ctx, rec, passwordlessChannelSMS, keepSessionID, func(q *db.Queries) error {
 		return mapUserUniqueViolation(q.UserApplyPhoneChange(ctx, db.UserApplyPhoneChangeParams{ID: rec.UserID, PhoneNumber: &rec.Target}))
-	}); err != nil {
+	})
+	if err != nil {
 		return "", err
 	}
-	if u.PhoneNumber != nil && s.sms != nil {
-		s.notifyContactChanged(rec.UserID, s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessageContactChanged, To: *u.PhoneNumber, UserID: rec.UserID,
-			Language: s.userLanguage(ctx, rec.UserID), ContactChange: &iam.ContactChange{Field: iam.ContactPhone, NewValue: rec.Target}}))
-	}
+	s.notifyContactChanges(ctx, rec.UserID, changes)
 	return rec.UserID, nil
 }
 
@@ -81,55 +77,55 @@ func (s *Engine) finalizeChangePhone(ctx context.Context, rec pendingChange, kee
 // It is a proof like any other (ak#417): re-checked against the account's
 // unproven addresses under the account lock (the version-bound record already
 // dies with any contact change), and when it replaces the account's only
-// unproven address it first retires the pre-proof credentials.
-func (s *Engine) applyContactChange(ctx context.Context, rec pendingChange, channel string, keepSessionID *string, apply func(*db.Queries) error) error {
+// unproven address it first retires the pre-proof credentials. It returns the
+// identity changes it recorded.
+func (s *Engine) applyContactChange(ctx context.Context, rec pendingChange, channel string, keepSessionID *string, apply func(*db.Queries) error) ([]iam.Event, error) {
 	tx, err := s.pg.Begin(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := db.New(tx)
 	locked, err := s.lockLoginAccount(ctx, q, rec.UserID, rec.Version)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := refuseProofBesideUnproven(locked, channel); err != nil {
-		return err
+		return nil, err
 	}
 	userID := rec.UserID
 	proven, err := s.retirePreProofCredentials(ctx, tx, iam.UserIdentity(userID), userID, proofOn(channel), keepSessionID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	before, err := readAccountIdentity(ctx, tx, userID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := apply(q); err != nil {
-		return err
+		return nil, err
 	}
 	changes, err := identityChanges(ctx, tx, userID, before)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.emitEvents(ctx, tx, iam.UserIdentity(userID), changes...); err != nil {
-		return err
+		return nil, err
 	}
 	revoked, err := revokeSessionsTx(ctx, q, userID, s.accountIssuers(), keepSessionID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	s.logRevokedSessions(ctx, userID, proven, string(authflow.SessionRevokeReasonContactProven))
 	s.logRevokedSessions(ctx, userID, revoked, string(authflow.SessionRevokeReasonContactChange))
-	return nil
+	return changes, nil
 }
 
-// notifyContactChanged tells the previous address it was replaced. Best-effort:
-// the change is already committed, so a delivery failure is logged (without the
-// address) rather than reported as a failed confirmation.
+// notifyContactChanged logs a failed notice to a replaced address (without
+// the address): the change is already committed.
 func (s *Engine) notifyContactChanged(userID string, err error) {
 	if err != nil {
 		s.log.Error("authkit: contact-change notice to the previous address failed", "user_id", userID, "error", err)

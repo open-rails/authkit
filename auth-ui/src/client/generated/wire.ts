@@ -97,8 +97,7 @@ export type AuthKitEvent = {
   version: number
   tenant_id: string
   id: string
-  type: "group.created" | "group.deleted" | "group.persona_migrated" | "group.purged" | "group.role_created" | "group.role_deleted" | "group.role_updated" | "oauth_client.created" | "oauth_client.deleted" | "oauth_client.updated" | "oauth_consent.revoked" | "role.changed" | "role.granted" | "role.revoked" | "user.agreement_accepted" | "user.banned" | "user.deleted" | "user.email_changed" | "user.phone_changed" | "user.purged" | "user.registered" | "user.restored" | "user.sessions_revoked" | "user.unbanned" | "user.username_changed"
-  kind: "group.created" | "group.deleted" | "group.persona_migrated" | "group.purged" | "group.role_created" | "group.role_deleted" | "group.role_updated" | "oauth_client.created" | "oauth_client.deleted" | "oauth_client.updated" | "oauth_consent.revoked" | "role.changed" | "role.granted" | "role.revoked" | "user.agreement_accepted" | "user.banned" | "user.deleted" | "user.email_changed" | "user.phone_changed" | "user.purged" | "user.registered" | "user.restored" | "user.sessions_revoked" | "user.unbanned" | "user.username_changed"
+  type: "group.created" | "group.deleted" | "group.purged" | "group.role_created" | "group.role_deleted" | "group.role_updated" | "oauth_client.created" | "oauth_client.deleted" | "oauth_client.updated" | "oauth_consent.revoked" | "role.changed" | "role.granted" | "role.revoked" | "user.agreement_accepted" | "user.banned" | "user.deleted" | "user.email_changed" | "user.phone_changed" | "user.purged" | "user.registered" | "user.restored" | "user.sessions_revoked" | "user.unbanned" | "user.username_changed"
   occurred_at: string
   recorded_at: string
   subject_kind: "application" | "user"
@@ -402,6 +401,7 @@ export type JWK = {
   crv?: string
   x?: string
   y?: string
+  pub?: string
 }
 
 export type JWKS = {
@@ -471,6 +471,7 @@ export type NewOAuthClient = {
   jwks_uri?: string
   scope?: string
   backchannel_logout_uri?: string
+  id_token_signed_response_alg?: string
 }
 
 export type OAuthApproveRequest = {
@@ -513,6 +514,7 @@ export type OAuthClient = {
   jwks_uri: string | null
   scope: string
   backchannel_logout_uri: string | null
+  id_token_signed_response_alg: string | null
   disabled: boolean
   created_at: string
   updated_at: string
@@ -533,6 +535,7 @@ export type OAuthClientCreated = {
   jwks_uri: string | null
   scope: string
   backchannel_logout_uri: string | null
+  id_token_signed_response_alg: string | null
   disabled: boolean
   created_at: string
   updated_at: string
@@ -555,6 +558,7 @@ export type OAuthClientUpdate = {
   jwks_uri?: string | null
   scope?: string | null
   backchannel_logout_uri?: string | null
+  id_token_signed_response_alg?: string | null
   disabled?: boolean | null
 }
 

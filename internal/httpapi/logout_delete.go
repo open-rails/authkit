@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"strings"
 
-	jwt "github.com/golang-jwt/jwt/v5"
-
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/errmodel"
 )
@@ -32,7 +30,7 @@ func (s *Service) handleLogoutDELETE(w http.ResponseWriter, r *http.Request) {
 		s.clearRefreshCookie(w, r)
 	case strings.TrimSpace(cl.DeviceKeyID) != "":
 		// A key already gone (purged) is signed out too.
-		if err := s.svc.RevokeDeviceKey(r.Context(), cl.UserID, cl.DeviceKeyID, cl.DeviceKeyID); err != nil && !errors.Is(err, jwt.ErrTokenUnverifiable) {
+		if err := s.svc.RevokeDeviceKey(r.Context(), cl.UserID, cl.DeviceKeyID, cl.DeviceKeyID); err != nil && !errors.Is(err, authflow.ErrProofUnverifiable) {
 			s.serverErr(w, "failed_to_logout", err)
 			return
 		}

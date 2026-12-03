@@ -15,7 +15,6 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/open-rails/authkit/iam"
@@ -124,7 +123,7 @@ func stepUpCodeKey(userID, sessionID string) string {
 // ("email" or "sms"). It replaces any code the session holds.
 func (s *Engine) SendStepUpCode(ctx context.Context, userID, sessionID, channel string) error {
 	if strings.TrimSpace(sessionID) == "" {
-		return jwt.ErrTokenInvalidClaims
+		return authflow.ErrProofMismatch
 	}
 	if err := s.singleFactorStepUp(ctx, userID); err != nil {
 		return err
@@ -141,11 +140,12 @@ func (s *Engine) SendStepUpCode(ctx context.Context, userID, sessionID, channel 
 	if err := s.storeTwoFactorCode(ctx, stepUpCodeKey(userID, sessionID), twoFactorData{CodeHash: secret.Hash(code), Method: channel, Destination: to}); err != nil {
 		return err
 	}
-	language := s.messageLanguage(ctx, deref(u.PreferredLanguage))
+	n := note{kind: iam.MessageLoginCode, userID: userID, username: deref(u.Username), lang: s.messageLanguage(ctx, deref(u.PreferredLanguage)),
+		code: code, expires: time.Now().Add(twoFactorCodeTTL)}
 	if channel == passwordlessChannelSMS {
-		return s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessageLoginCode, To: to, UserID: userID, Language: language, Code: code})
+		return s.sendSMS(ctx, to, n)
 	}
-	return s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageLoginCode, To: to, Username: deref(u.Username), Language: language, Code: code})
+	return s.sendEmail(ctx, to, n)
 }
 
 // StepUpWithCode re-authenticates the session with the code SendStepUpCode
@@ -196,7 +196,7 @@ func (s *Engine) linkedSolanaAddress(ctx context.Context, userID string) (string
 // bound to the session.
 func (s *Engine) BeginSolanaStepUp(ctx context.Context, userID, sessionID, domain string) (siws.SignInInput, error) {
 	if strings.TrimSpace(sessionID) == "" {
-		return siws.SignInInput{}, jwt.ErrTokenInvalidClaims
+		return siws.SignInInput{}, authflow.ErrProofMismatch
 	}
 	if err := s.singleFactorStepUp(ctx, userID); err != nil {
 		return siws.SignInInput{}, err
@@ -254,7 +254,7 @@ func (s *Engine) StepUpWithSolana(ctx context.Context, userID, sessionID string,
 // bound to the session.
 func (s *Engine) BeginPasskeyStepUp(ctx context.Context, userID, sessionID string) (*protocol.CredentialAssertion, error) {
 	if strings.TrimSpace(sessionID) == "" {
-		return nil, jwt.ErrTokenInvalidClaims
+		return nil, authflow.ErrProofMismatch
 	}
 	u, err := s.passkeyUser(ctx, userID, false)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && len(u.credentials) == 0 {

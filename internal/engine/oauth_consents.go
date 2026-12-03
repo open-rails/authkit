@@ -264,7 +264,16 @@ func (w *backchannelLogoutWorker) Work(ctx context.Context, job *river.Job[backc
 // sendBackchannelLogout posts a logout token (OIDC Back-Channel Logout 1.0
 // §2.4) naming the user to the client's endpoint.
 func (s *Engine) sendBackchannelLogout(ctx context.Context, a backchannelLogoutArgs) error {
-	signer := s.keys.ActiveSigner()
+	// Signed as the client's ID tokens are when it is sent (OIDC Back-Channel
+	// Logout 1.0 §2.4); a client deleted since follows the default.
+	registered := ""
+	switch client, err := s.q.GroupOAuthClientByID(ctx, a.ClientID); {
+	case err == nil:
+		registered = deref(client.IDTokenSignedResponseAlg)
+	case !errors.Is(err, pgx.ErrNoRows):
+		return err
+	}
+	signer := s.idTokenSigner(registered)
 	if signer == nil {
 		return iam.ErrSigningNotConfigured
 	}

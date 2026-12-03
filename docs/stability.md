@@ -19,8 +19,8 @@ The covered API is every exported identifier of the packages below, with its doc
 | `keys` | signing keys: `Source`, `Signer`, `Watch`, JWK and JWKS |
 | `provider` | social sign-in providers |
 | `devicekey` | the device-key client, its signing domains and capabilities |
-| `adapters/gin`, `adapters/fiber` | mounting on Gin or Fiber, and the middleware |
-| `adapters/smtp`, `adapters/twilio`, `adapters/captcha` | the email (SMTP) and SMS (Twilio) senders, and the bot challenge (Turnstile, hCaptcha) |
+| `adapters/gin` | mounting on Gin, and the middleware |
+| `adapters/captcha`, `adapters/logsender` | the bot challenge (Turnstile, hCaptcha), and the development sender that logs messages |
 | `auth`, `userinfo` | provider-neutral authentication and user-directory contracts; standard library only |
 | `auth/authtest`, `userinfo/userinfotest` | conformance checks for custom host implementations |
 | `authtest` | test helpers for hosts |
@@ -37,9 +37,9 @@ Additive, in any release:
 Breaking, only in a minor release and listed in its notes:
 
 - removing or renaming anything in `api/go.txt`, or changing a signature, a field's type or tag, or a constant's value;
-- adding a method to an interface a host implements: `EmailSender`, `SMSSender`, `keys.Source`, `keys.Signer`, `provider.Secret`, the `verify` interfaces, the adapters' `Surface`;
+- adding a method to an interface a host implements: `keys.Source`, `keys.Signer`, `provider.Secret`, the `verify` interfaces, the adapters' `Surface`;
 - changing documented behavior;
-- moving to a new major version of a module whose types the API exposes: pgx v5, go-redis v9, Gin, Fiber v3, `github.com/open-rails/helpers`, and any release of River (`github.com/riverqueue/river`, v0) that changes `*river.Client`.
+- moving to a new major version of a module whose types the API exposes: pgx v5, go-redis v9, Gin, `github.com/open-rails/helpers`, and any release of River (`github.com/riverqueue/river`, v0) that changes `*river.Client`.
 
 ## HTTP API
 
@@ -58,7 +58,7 @@ Additive: new routes, optional request members, response members, error codes an
 
 ## Tokens
 
-Other services verify AuthKit's JWTs, so these are covered: each token's `typ` header, its claim names and meanings, the signature algorithms (RS256, ES256, ES384, ES512, EdDSA), and JWKS at the issuer plus `/.well-known/jwks.json`.
+Other services verify AuthKit's JWTs, so these are covered: each token's `typ` header, its claim names and meanings, the signature algorithms (ML-DSA-44/65/87, RS256/384/512, PS256/384/512, ES256/384/512, EdDSA), and JWKS at the issuer plus `/.well-known/jwks.json`.
 
 | `typ` | Minted by | Claims |
 |---|---|---|
@@ -72,7 +72,7 @@ New claims may be added, so verifiers ignore claims they don't know; `verify` al
 - `Config` and `Deps` are Go values without serialization tags, and AuthKit reads no config file or environment variable. Their field names, types and documented defaults are part of the Go API.
 - Rate-limit bucket names (`x-authkit-rate-limit` in the OpenAPI) are covered. Their values are not.
 - The bootstrap manifest's YAML and JSON keys (`iam.BootstrapManifest`, `ParseBootstrapManifestYAML`) are covered. An unknown key is a warning, never an error.
-- The key directory `keys.Watch` serves holds `keys.json` (`active_key_id`, `active_private_key_pem`, `public_keys`, `development`) and `totp.key` (with its `development:` prefix). Both formats are covered; see [keys](keys.md).
+- The key directory `keys.Watch` serves holds `keys.json` (`signing_keys` and `verify_keys`, each a list of `kid`, `alg` and a PEM, and `development`) and `totp.key` (with its `development:` prefix). Both formats are covered; see [keys](keys.md).
 
 ## Database
 
@@ -85,7 +85,7 @@ The only application data AuthKit keeps about an account is its public metadata,
 ## Events and hooks
 
 - `Client.ListEvents` returns committed `iam.Event` records in scoped order. Event IDs, scope boundaries, cursor/retention behavior and versioned payloads are covered. Readers own their progress; unknown additive fields and kinds may be ignored.
-- The other hooks in `Deps` (`OnPurge`, `NameAdmission`, `OAuthGrants`, `Entitlements`, `EntitlementHolders`, `ClientIP`, `Wrap`) and the senders keep their signatures and documented call semantics. Senders may receive new `iam.MessageKind` values.
+- The other hooks in `Deps` (`OnPurge`, `NameAdmission`, `OAuthGrants`, `Entitlements`, `EntitlementHolders`, `ClientIP`, `Wrap`) and the senders keep their signatures and documented call semantics. The senders are `helpers/message.Sender`s, versioned with Helpers; they may receive messages of new `iam.MessageKind` categories, and AuthKit's wording may change in any release.
 
 ## Roles
 

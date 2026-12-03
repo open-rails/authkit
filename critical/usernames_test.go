@@ -21,7 +21,6 @@ import (
 	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
-	"github.com/open-rails/authkit/internal/config"
 	internalmigrations "github.com/open-rails/authkit/internal/migrations/postgres"
 	"github.com/open-rails/authkit/naming"
 	"github.com/open-rails/migratekit"
@@ -205,12 +204,8 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		f.call(t, "PATCH", "/me", token, map[string]string{"username": "Vega_" + s}).want(t, http.StatusTooManyRequests, "rename_rate_limited")
 	})
 
-	t.Run("AK-J51-C05_sign_in_by_username_ignores_case_and_lookalikes_which_share_one_budget", func(t *testing.T) {
-		f := newFixture(t, authtest.WithConfig(func(c *authkit.Config) {
-			config.Tune(c, func(tn *config.Tuning) {
-				tn.RateLimits["password_login_identifier"] = config.RateLimit{Limit: 4, Window: time.Hour}
-			})
-		}))
+	t.Run("AK-J51-C05_sign_in_by_username_ignores_case_and_lookalikes", func(t *testing.T) {
+		f := newFixture(t)
 		s := suffix(t)
 		name := "DarkAngel_" + s
 		u := create(t, f, name)
@@ -229,7 +224,6 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		for _, identifier := range []string{"darkangel_" + s, "DarkAngeI_" + s, "darkange1_" + s, "DARKANGEL_" + s} {
 			login(identifier, "wrong-password").want(t, http.StatusUnauthorized, "invalid_credentials")
 		}
-		login("dArKaNgEl_"+s, "wrong-password").want(t, http.StatusTooManyRequests, "rate_limited")
 	})
 
 	t.Run("AK-J51-C06_import_keeps_the_hosts_spelling_and_matches_its_key", func(t *testing.T) {

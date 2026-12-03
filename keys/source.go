@@ -1,7 +1,9 @@
 package keys
 
 import (
+	"bytes"
 	"crypto"
+	"crypto/rsa"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -9,14 +11,18 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/open-rails/authkit/internal/jwa"
 	"github.com/open-rails/authkit/internal/keyfile"
+	"github.com/open-rails/authkit/internal/keypolicy"
 	"github.com/open-rails/authkit/internal/logx"
 )
 
@@ -24,15 +30,112 @@ import (
 // short keeps the post-rotation multi-replica skew small (authkit #90).
 const defaultKeyReloadInterval = 10 * time.Second
 
-// Source is a deployment's signing keys: the active signer, and the public
-// keys its JWKS publishes (the active one and retired ones still verifying).
+// Source is a deployment's keys: its signing keys and the keys that only
+// verify. JWKS publishes both. A Source without signing keys only verifies:
+// AuthKit then mints nothing. Validate states the rules a Source keeps; New
+// refuses one that breaks them.
 type Source interface {
-	ActiveSigner() Signer
-	PublicKeys() map[string]crypto.PublicKey
+	// Signers are the signing keys, at most one per algorithm, each under
+	// its own kid. The first is the default: it signs AuthKit's own access
+	// tokens and those of a recipient that names no algorithm.
+	Signers() []Signer
+	// VerifyKeys are the keys that verify but no longer sign, by kid:
+	// retired signing keys, kept until the tokens they signed expire.
+	VerifyKeys() map[string]PublicKey
 }
 
-// A Source with no active signer only verifies: AuthKit then mints nothing,
-// and its JWKS serves the public keys alone.
+// PublicKey is a verification key and the one JWS algorithm it verifies.
+// Alg "" binds none: the key verifies every algorithm of its type and
+// parameters, as a foreign JWK that names no alg does.
+type PublicKey struct {
+	Key crypto.PublicKey
+	Alg string
+}
+
+// SignerFor is src's signing key for alg, or with alg "" its first; nil when
+// it has none.
+func SignerFor(src Source, alg string) Signer {
+	for _, s := range src.Signers() {
+		if alg == "" || s.Algorithm() == alg {
+			return s
+		}
+	}
+	return nil
+}
+
+// Algorithms are src's signing algorithms, the first signer's first.
+func Algorithms(src Source) []string {
+	signers := src.Signers()
+	out := make([]string, 0, len(signers))
+	for _, s := range signers {
+		out = append(out, s.Algorithm())
+	}
+	return out
+}
+
+// VerificationKeys are every key src verifies with, by kid: each signer's,
+// bound to its algorithm, and the verify-only keys.
+func VerificationKeys(src Source) map[string]PublicKey {
+	out := maps.Clone(src.VerifyKeys())
+	if out == nil {
+		out = map[string]PublicKey{}
+	}
+	for _, s := range src.Signers() {
+		out[s.KID()] = PublicKey{Key: s.Public(), Alg: s.Algorithm()}
+	}
+	return out
+}
+
+// Validate checks src's keys: every kid is set, without surrounding
+// whitespace, and names one key; no two signers share an algorithm; each key
+// is within AuthKit's key policy and of a type its algorithm takes; and no
+// key is listed twice, since a key has one algorithm.
+func Validate(src Source) error {
+	seen := map[string]crypto.PublicKey{}
+	add := func(kid string, pub crypto.PublicKey, alg string) error {
+		if kid == "" || kid != strings.TrimSpace(kid) {
+			return fmt.Errorf("key id %q must be set, without surrounding whitespace", kid)
+		}
+		if _, dup := seen[kid]; dup {
+			return fmt.Errorf("key id %q names two keys", kid)
+		}
+		if err := keypolicy.Validate(pub); err != nil {
+			return fmt.Errorf("key %q: %w", kid, err)
+		}
+		if a, ok := jwa.Lookup(alg); alg != "" && (!ok || !a.Accepts(pub)) {
+			return fmt.Errorf("key %q: %T cannot sign %s", kid, pub, alg)
+		}
+		for other, k := range seen {
+			if eq, ok := pub.(interface{ Equal(crypto.PublicKey) bool }); ok && eq.Equal(k) {
+				return fmt.Errorf("keys %q and %q are one key: a key has one algorithm", other, kid)
+			}
+		}
+		seen[kid] = pub
+		return nil
+	}
+	algs := map[string]string{}
+	for _, s := range src.Signers() {
+		switch {
+		case s == nil:
+			return errors.New("nil signer")
+		case s.Algorithm() == "":
+			return fmt.Errorf("signing key %q names no algorithm", s.KID())
+		case algs[s.Algorithm()] != "":
+			return fmt.Errorf("signing keys %q and %q both sign %s: one key per algorithm", algs[s.Algorithm()], s.KID(), s.Algorithm())
+		}
+		algs[s.Algorithm()] = s.KID()
+		if err := add(s.KID(), s.Public(), s.Algorithm()); err != nil {
+			return err
+		}
+	}
+	for _, kid := range slices.Sorted(maps.Keys(src.VerifyKeys())) {
+		k := src.VerifyKeys()[kid]
+		if err := add(kid, k.Key, k.Alg); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // TOTPSource is a Source that also holds the key encrypting stored
 // authenticator-app secrets, 16, 24 or 32 bytes. Without one, TOTP is
@@ -44,17 +147,18 @@ type TOTPSource interface {
 
 // Static is a fixed Source.
 type Static struct {
-	// Active signs; nil only verifies.
-	Active Signer
-	// Public is every key JWKS publishes, the active one included, by kid.
-	Public map[string]crypto.PublicKey
+	// Signing are the signing keys, the first the default; at most one per
+	// algorithm.
+	Signing []Signer
+	// Verify are the keys that only verify, by kid.
+	Verify map[string]PublicKey
 	// TOTP encrypts stored authenticator-app secrets: 16, 24 or 32 bytes.
 	TOTP []byte
 }
 
-func (s Static) ActiveSigner() Signer                    { return s.Active }
-func (s Static) PublicKeys() map[string]crypto.PublicKey { return clonePublicKeyMap(s.Public) }
-func (s Static) TOTPKey() []byte                         { return s.TOTP }
+func (s Static) Signers() []Signer                { return slices.Clone(s.Signing) }
+func (s Static) VerifyKeys() map[string]PublicKey { return maps.Clone(s.Verify) }
+func (s Static) TOTPKey() []byte                  { return s.TOTP }
 
 // FileSource is the Source Watch returns: keys.json, reloaded when it changes
 // on disk (re-rendered by Vault Agent), so a signing-key rotation needs no
@@ -69,20 +173,22 @@ type FileSource struct {
 	totp     []byte
 	totpDev  bool
 
-	mu      sync.Mutex // serializes Reload and guards lastMod
-	lastMod time.Time
+	mu        sync.Mutex // serializes Reload; guards lastMod and guards
+	lastMod   time.Time
+	guards    map[int]func(Source) error
+	nextGuard int
 
 	done chan struct{}
 	once sync.Once
 }
 
-// Watch loads <path>/keys.json, the envelope {active_key_id,
-// active_private_key_pem, public_keys: {kid: pem}, development}, and re-reads
-// it every 10s when it changed; and <path>/totp.key when present, the TOTP
-// key (TOTPSource) as base64, hex or raw bytes, "development:"-prefixed when
-// AuthKit generated it. It errors when path holds no valid keys.json, an
-// invalid totp.key, or either group- or world-writable. Close stops the
-// watch; reloads are logged on log (nil is slog.Default()).
+// Watch loads <path>/keys.json (ParseJSON's document, with development true
+// when AuthKit generated it) and re-reads it every 10s when it changed; and
+// <path>/totp.key when present, the TOTP key (TOTPSource) as base64, hex or
+// raw bytes, "development:"-prefixed when AuthKit generated it. It errors
+// when path holds no valid keys.json, an invalid totp.key, or either group-
+// or world-writable. Close stops the watch; reloads are logged on log (nil is
+// slog.Default()).
 func Watch(path string, log *slog.Logger) (*FileSource, error) {
 	return watch(path, defaultKeyReloadInterval, logx.Or(log))
 }
@@ -107,10 +213,8 @@ func watch(path string, interval time.Duration, log *slog.Logger) (*FileSource, 
 	return r, nil
 }
 
-func (r *FileSource) ActiveSigner() Signer { return r.cur.Load().ActiveSigner() }
-func (r *FileSource) PublicKeys() map[string]crypto.PublicKey {
-	return r.cur.Load().PublicKeys()
-}
+func (r *FileSource) Signers() []Signer                { return r.cur.Load().Signers() }
+func (r *FileSource) VerifyKeys() map[string]PublicKey { return r.cur.Load().VerifyKeys() }
 
 // Development reports whether keys.json or totp.key is marked as AuthKit
 // marks the keys it generates for a loopback issuer.
@@ -143,13 +247,41 @@ func (r *FileSource) Reload() error {
 	if loaded.development && !r.cur.Load().development {
 		return fmt.Errorf("%s now holds development keys: refusing them in place of provisioned keys", r.keyFilePath())
 	}
+	for _, check := range r.guards {
+		if err := check(loaded); err != nil {
+			return fmt.Errorf("%s refused: %w", r.keyFilePath(), err)
+		}
+	}
 	r.cur.Store(loaded)
 	return nil
 }
 
+// Guard has check pass every reload first: one it refuses keeps the current
+// keys, as a malformed file does, and is logged. AuthKit's engine guards the
+// algorithms its clients and resources name. remove ends the guard.
+func (r *FileSource) Guard(check func(Source) error) (remove func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.guards == nil {
+		r.guards = map[int]func(Source) error{}
+	}
+	id := r.nextGuard
+	r.nextGuard++
+	r.guards[id] = check
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.guards, id)
+	}
+}
+
 // Close stops the background poller. Safe to call multiple times; optional for
 // process-lifetime sources (primarily for tests and clean shutdown).
-func (r *FileSource) Close() { r.once.Do(func() { close(r.done) }) }
+func (r *FileSource) Close() {
+	if r != nil {
+		r.once.Do(func() { close(r.done) })
+	}
+}
 
 func (r *FileSource) pollLoop() {
 	ticker := time.NewTicker(r.interval)
@@ -169,10 +301,7 @@ func (r *FileSource) pollLoop() {
 			if unchanged {
 				continue
 			}
-			prevKID := ""
-			if prev := r.cur.Load(); prev != nil {
-				prevKID = prev.ActiveSigner().KID()
-			}
+			prev := signingKIDs(r.cur.Load())
 			if err := r.Reload(); err != nil {
 				r.log.Warn("authkit: keys.json reload failed, keeping current signing keys", "path", r.keyFilePath(), "err", err)
 				continue
@@ -184,10 +313,17 @@ func (r *FileSource) pollLoop() {
 			// single atomic pointer store, visible immediately to every reader
 			// holding this Source. It makes no claim about which service/
 			// process consumes it — that is the caller's responsibility (#238).
-			newKID := r.cur.Load().ActiveSigner().KID()
-			r.log.Info("authkit: reloaded signing keys", "path", r.keyFilePath(), "previous_kid", prevKID, "active_kid", newKID)
+			r.log.Info("authkit: reloaded signing keys", "path", r.keyFilePath(), "previous_signing_kids", prev, "signing_kids", signingKIDs(r.cur.Load()))
 		}
 	}
+}
+
+func signingKIDs(src Source) []string {
+	var out []string
+	for _, s := range src.Signers() {
+		out = append(out, s.KID())
+	}
+	return out
 }
 
 // fileKeys is one load of keys.json.
@@ -196,67 +332,92 @@ type fileKeys struct {
 	development bool
 }
 
-// loadFile loads the keys.json envelope under path: {active_key_id,
-// active_private_key_pem, public_keys: {kid: pem}, development}.
+// loadFile loads keys.json under path.
 func loadFile(log *slog.Logger, path string) (*fileKeys, error) {
 	data, err := keyfile.Read(log, path, "keys.json")
 	if err != nil {
 		return nil, fmt.Errorf("read keys.json under %s: %w", path, err)
 	}
-	var keyData struct {
-		ActiveKeyID         string            `json:"active_key_id"`
-		ActivePrivateKeyPEM string            `json:"active_private_key_pem"`
-		PublicKeys          map[string]string `json:"public_keys"`
-		Development         bool              `json:"development"`
-	}
-	if err := json.Unmarshal(data, &keyData); err != nil {
-		return nil, fmt.Errorf("failed to parse keys.json: %w", err)
-	}
-	ks, err := StaticFromPEM(keyData.ActiveKeyID, keyData.ActivePrivateKeyPEM, keyData.PublicKeys)
+	ks, development, err := parseJSON(data)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", filepath.Join(path, "keys.json"), err)
 	}
-	return &fileKeys{Static: ks, development: keyData.Development}, nil
+	return &fileKeys{Static: ks, development: development}, nil
 }
 
-// StaticFromPEM builds a Static source from the active signing key (kid and
-// private-key PEM) plus verification-only public keys (kid to PEM, such as
-// retired keys kept in the JWKS during rotation). It performs no I/O. An
-// unparseable public key is an error: a verifier that silently drops a
-// rotation key would reject every token it signed. A public key under the
-// active kid must be the signer's own: JWKS would otherwise publish a key
-// that verifies none of its tokens.
-func StaticFromPEM(activeKeyID, activePrivateKeyPEM string, publicKeysPEM map[string]string) (Static, error) {
-	activeKeyID = strings.TrimSpace(activeKeyID)
-	activePrivateKeyPEM = strings.TrimSpace(activePrivateKeyPEM)
-	if activeKeyID == "" {
-		return Static{}, fmt.Errorf("active key ID is required")
+// ParseJSON parses keys.json's document, as Watch reads it: signing_keys,
+// a list of {kid, alg, private_key_pem}, at least one and at most one per
+// algorithm, the first the default; and verify_keys, a list of {kid, alg,
+// public_key_pem}. alg is optional, a key's type default (RS256, ES256,
+// ES384, ES512 by curve, EdDSA, an ML-DSA key's parameter set), except on an
+// RSA verify-only key, which names its own. An unknown member, the shape
+// before v1.65 (active_key_id), a key outside the key policy or a document
+// Validate refuses is an error, as is one marked development (served only
+// through Watch).
+func ParseJSON(data []byte) (Static, error) {
+	ks, development, err := parseJSON(data)
+	if err == nil && development {
+		err = errors.New("development keys are served only from their key directory (Watch)")
 	}
-	if activePrivateKeyPEM == "" {
-		return Static{}, fmt.Errorf("active private key PEM is required")
-	}
+	return ks, err
+}
 
-	signer, err := SignerFromPEM(activeKeyID, []byte(activePrivateKeyPEM))
-	if err != nil {
-		return Static{}, fmt.Errorf("failed to parse private key: %w", err)
-	}
+// errSingleKey refuses keys.json's shape before v1.65.
+var errSingleKey = errors.New("active_key_id, active_private_key_pem and public_keys are keys.json's shape before AuthKit v1.65.0, which lists signing_keys and verify_keys instead (docs/keys.md): move the key into signing_keys as {kid, private_key_pem}, or make one with `go run github.com/open-rails/authkit/cmd/keygen@latest -alg ML-DSA-65 -kid <kid>`; or delete a development issuer's key directory, and AuthKit generates new keys")
 
-	publicKeys := map[string]crypto.PublicKey{activeKeyID: signer.Public()}
-	for kid, pemStr := range publicKeysPEM {
-		pub, err := ParsePublicPEM([]byte(pemStr))
+func parseJSON(data []byte) (Static, bool, error) {
+	if _, single := keyfile.ParseSingleKey(data); single {
+		return Static{}, false, errSingleKey
+	}
+	var doc struct {
+		SigningKeys []keyfile.SigningEntry `json:"signing_keys"`
+		VerifyKeys  []keyfile.VerifyEntry  `json:"verify_keys"`
+		Development bool                   `json:"development"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&doc); err != nil {
+		return Static{}, false, fmt.Errorf("parse: %w", err)
+	}
+	if dec.More() {
+		return Static{}, false, errors.New("parse: trailing data")
+	}
+	if len(doc.SigningKeys) == 0 {
+		return Static{}, false, errors.New("signing_keys is empty: at least one signing key is required")
+	}
+	var ks Static
+	for i, k := range doc.SigningKeys {
+		signer, err := SignerFromPEM(k.KID, k.Alg, []byte(k.PrivateKeyPEM))
 		if err != nil {
-			return Static{}, fmt.Errorf("public key %q: %w", kid, err)
+			return Static{}, false, fmt.Errorf("signing_keys[%d] (%q): %w", i, k.KID, err)
 		}
-		if kid == activeKeyID {
-			if own, ok := signer.Public().(interface{ Equal(crypto.PublicKey) bool }); !ok || !own.Equal(pub) {
-				return Static{}, fmt.Errorf("public key %q is not the active private key's", kid)
-			}
-			continue
-		}
-		publicKeys[kid] = pub
+		ks.Signing = append(ks.Signing, signer)
 	}
-
-	return Static{Active: signer, Public: publicKeys}, nil
+	for i, k := range doc.VerifyKeys {
+		pub, err := ParsePublicPEM([]byte(k.PublicKeyPEM))
+		if err != nil {
+			return Static{}, false, fmt.Errorf("verify_keys[%d] (%q): %w", i, k.KID, err)
+		}
+		alg := k.Alg
+		if _, isRSA := pub.(*rsa.PublicKey); isRSA && alg == "" {
+			// It may have signed any of RS* and PS*: a default could disown its tokens.
+			return Static{}, false, fmt.Errorf("verify_keys[%d] (%q): an RSA key names its alg", i, k.KID)
+		}
+		if alg == "" {
+			alg = jwa.Default(pub)
+		}
+		if ks.Verify == nil {
+			ks.Verify = map[string]PublicKey{}
+		}
+		if _, dup := ks.Verify[k.KID]; dup {
+			return Static{}, false, fmt.Errorf("verify_keys[%d]: key id %q names two keys", i, k.KID)
+		}
+		ks.Verify[k.KID] = PublicKey{Key: pub, Alg: alg}
+	}
+	if err := Validate(ks); err != nil {
+		return Static{}, false, err
+	}
+	return ks, doc.Development, nil
 }
 
 // developmentTOTPPrefix marks a totp.key AuthKit generated.

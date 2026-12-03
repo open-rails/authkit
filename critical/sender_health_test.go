@@ -12,6 +12,7 @@ import (
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/config"
+	"github.com/open-rails/helpers/message"
 )
 
 const heldInterval = time.Second
@@ -134,13 +135,13 @@ func answer(check chan<- error, err error) time.Time {
 	return time.Now()
 }
 
-func holdEmail() (*heldSender[iam.EmailMessage], authtest.Option) {
-	h := newHeld[iam.EmailMessage]()
+func holdEmail() (*heldSender[message.Message], authtest.Option) {
+	h := newHeld[message.Message]()
 	return h, authtest.WithDeps(func(d *authkit.Deps) { h.deliver, d.Email = d.Email.Send, h })
 }
 
-func holdSMS() (*heldSender[iam.SMSMessage], authtest.Option) {
-	h := newHeld[iam.SMSMessage]()
+func holdSMS() (*heldSender[message.Message], authtest.Option) {
+	h := newHeld[message.Message]()
 	return h, authtest.WithDeps(func(d *authkit.Deps) { h.deliver, d.SMS = d.SMS.Send, h })
 }
 

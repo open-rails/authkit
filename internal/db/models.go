@@ -47,6 +47,8 @@ type GroupOauthClient struct {
 	DisabledAt              *time.Time
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
+	// The JWS alg of the client's ID and logout tokens; NULL follows the deployment: RS256 when a signing key has it, else the first signing key's.
+	IDTokenSignedResponseAlg *string
 }
 
 // Enrolled 2FA factors per user (hard-deleted on removal); backup codes remain user-scoped on mfa_settings

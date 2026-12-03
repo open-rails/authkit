@@ -18,5 +18,5 @@
 //
 // Shared identity and access types live in package iam; package verify
 // verifies tokens without a database, and the adapters mount AuthKit on Gin
-// or Fiber and send its messages through Twilio.
+// and send its messages through Twilio.
 package authkit

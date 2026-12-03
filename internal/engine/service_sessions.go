@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/open-rails/authkit/iam"
@@ -64,27 +63,6 @@ func (s *Engine) logSessionEvictions(ctx context.Context, userID string, evicted
 	for _, id := range evicted {
 		s.logSessionRevoked(ctx, userID, id, &reason)
 	}
-}
-
-// OwnsRefreshToken attributes a live or historical credential to this issuer
-// without consuming it, for safe migration of formerly shared cookie names.
-func (s *Engine) OwnsRefreshToken(ctx context.Context, token string) (bool, error) {
-	if s.pg == nil || strings.TrimSpace(token) == "" {
-		return false, nil
-	}
-	hash := s.hashRefresh(token)
-	_, err := s.q.SessionByCurrentTokenHash(ctx, db.SessionByCurrentTokenHashParams{TenantID: s.tenantKey(ctx), CurrentTokenHash: hash, Issuer: s.cfg.Issuer})
-	if err == nil {
-		return true, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return false, err
-	}
-	_, err = s.q.SessionByHistoricalTokenHash(ctx, db.SessionByHistoricalTokenHashParams{TenantID: s.tenantKey(ctx), TokenHash: hash, Issuer: s.cfg.Issuer})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil, err
 }
 
 // ExchangeRefreshToken rotates a refresh token: the session's user, and its
@@ -373,7 +351,7 @@ func (s *Engine) lockAuthenticationAccount(ctx context.Context, q *db.Queries, u
 		return nil, errmodel.ErrUserBanned
 	}
 	if expectedVersion > 0 && account.CredentialVersion != expectedVersion {
-		return nil, jwt.ErrTokenUnverifiable
+		return nil, authflow.ErrProofUnverifiable
 	}
 	row, err := q.TenantUserByID(ctx, db.TenantUserByIDParams{TenantID: s.tenantKey(ctx), ID: userID})
 	if err != nil {
@@ -391,7 +369,7 @@ func (s *Engine) SessionFreshness(ctx context.Context, userID, sessionID string,
 	userID = strings.TrimSpace(userID)
 	sessionID = strings.TrimSpace(sessionID)
 	if userID == "" || sessionID == "" {
-		return authflow.SessionFreshness{}, jwt.ErrTokenInvalidClaims
+		return authflow.SessionFreshness{}, authflow.ErrProofMismatch
 	}
 	if now.IsZero() {
 		now = time.Now()
@@ -577,7 +555,7 @@ func (s *Engine) MarkSessionAuthenticatedWithMethods(ctx context.Context, userID
 	userID = strings.TrimSpace(userID)
 	sessionID = strings.TrimSpace(sessionID)
 	if userID == "" || sessionID == "" {
-		return jwt.ErrTokenInvalidClaims
+		return authflow.ErrProofMismatch
 	}
 	n, err := s.q.SessionMarkAuthenticated(ctx, db.SessionMarkAuthenticatedParams{
 		SessionID:   sessionID,
@@ -589,7 +567,7 @@ func (s *Engine) MarkSessionAuthenticatedWithMethods(ctx context.Context, userID
 		return err
 	}
 	if n == 0 {
-		return jwt.ErrTokenInvalidClaims
+		return authflow.ErrProofMismatch
 	}
 	return nil
 }

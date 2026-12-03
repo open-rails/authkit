@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
@@ -54,8 +53,8 @@ func (s *Engine) RequestPasswordReset(ctx context.Context, email string, ttl tim
 		return nil
 	}
 
-	if err := s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessagePasswordReset, To: *u.Email, Username: deref(u.Username),
-		Language: s.userLanguage(ctx, u.ID), Link: s.emailPasswordResetURL(token)}); err != nil {
+	if err := s.sendEmail(ctx, *u.Email, note{kind: iam.MessagePasswordReset, userID: u.ID, username: deref(u.Username),
+		lang: s.userLanguage(ctx, u.ID), link: s.emailPasswordResetURL(token), expires: time.Now().Add(ttl)}); err != nil {
 		return err
 	}
 
@@ -67,7 +66,7 @@ func (s *Engine) RequestPasswordReset(ctx context.Context, email string, ttl tim
 // ConfirmPasswordReset verifies token and sets a new password.
 func (s *Engine) ConfirmPasswordReset(ctx context.Context, token, newPassword string) (string, error) {
 	if s.pg == nil {
-		return "", jwt.ErrTokenUnverifiable
+		return "", authflow.ErrProofUnverifiable
 	}
 	var err error
 	ctx, err = s.proofContext(ctx, "password-reset", secret.Hash(token))
@@ -127,8 +126,8 @@ func (s *Engine) RequestPhonePasswordReset(ctx context.Context, phone string, tt
 		return nil
 	}
 
-	if err := s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessagePasswordReset, To: phone, UserID: u.ID, Language: s.userLanguage(ctx, u.ID),
-		Link: s.phonePasswordResetURL(token)}); err != nil {
+	if err := s.sendSMS(ctx, deref(u.PhoneNumber), note{kind: iam.MessagePasswordReset, userID: u.ID, username: deref(u.Username),
+		lang: s.userLanguage(ctx, u.ID), link: s.phonePasswordResetURL(token), expires: time.Now().Add(ttl)}); err != nil {
 		_ = s.ephemDel(ctx, keyPasswordReset+hash)
 		if withheld(err) {
 			return nil
@@ -144,10 +143,8 @@ func (s *Engine) RequestPhonePasswordReset(ctx context.Context, phone string, tt
 // notifyAccountExists tells the owner of an email address or phone number
 // that someone tried to register it, or to move another account onto it,
 // with a reset link. The attempt is answered as if the address were free, so
-// only the owner learns it is taken. A sender that refuses
-// MessageAccountExists gets MessagePasswordReset with the same link. A holder
-// that cannot sign in (a pending sign-up, a deleted or banned account) gets
-// nothing.
+// only the owner learns it is taken. A holder that cannot sign in (a pending
+// sign-up, a deleted or banned account) gets nothing.
 func (s *Engine) notifyAccountExists(ctx context.Context, channel, target string) error {
 	var (
 		u   *db.User
@@ -172,40 +169,21 @@ func (s *Engine) notifyAccountExists(ctx context.Context, channel, target string
 	if err := s.storePasswordReset(ctx, secret.Hash(token), u.ID, channel, stored, time.Hour); err != nil {
 		return err
 	}
-	language := s.userLanguage(ctx, u.ID)
+	n := note{kind: iam.MessageAccountExists, userID: u.ID, username: deref(u.Username), lang: s.userLanguage(ctx, u.ID), expires: time.Now().Add(time.Hour)}
 	if channel == "email" {
 		if s.email == nil {
 			return nil
 		}
-		msg := iam.EmailMessage{Kind: iam.MessageAccountExists, To: stored, Username: deref(u.Username), Language: language, Link: s.emailPasswordResetURL(token)}
-		if err := s.sendEmail(ctx, msg); !senderRefused(err, errmodel.ErrEmailDeliveryFailed) {
-			return err
-		}
-		s.log.Warn("account_exists email refused by the sender, sending password_reset instead", "user_id", u.ID)
-		msg.Kind = iam.MessagePasswordReset
-		return s.sendEmail(ctx, msg)
+		n.link = s.emailPasswordResetURL(token)
+		return s.sendEmail(ctx, stored, n)
 	}
 	if s.sms == nil {
 		return nil
 	}
 	// A text its quota withholds is answered as a free number's code is.
-	msg := iam.SMSMessage{Kind: iam.MessageAccountExists, To: stored, UserID: u.ID, Language: language, Link: s.phonePasswordResetURL(token)}
-	if err := s.sendSMS(ctx, msg); withheld(err) {
-		return nil
-	} else if !senderRefused(err, errmodel.ErrSMSDeliveryFailed) {
-		return err
-	}
-	s.log.Warn("account_exists SMS refused by the sender, sending password_reset instead", "user_id", u.ID)
-	msg.Kind = iam.MessagePasswordReset
-	if err := s.sendSMS(ctx, msg); !withheld(err) {
+	n.link = s.phonePasswordResetURL(token)
+	if err := s.sendSMS(ctx, stored, n); !withheld(err) {
 		return err
 	}
 	return nil
-}
-
-// senderRefused reports a send the host's sender itself failed without timing
-// out, as one with no copy for a kind does. Admission refusals (rate, region,
-// health) and timeouts are not retried as another kind.
-func senderRefused(err, delivery error) bool {
-	return errors.Is(err, delivery) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled)
 }

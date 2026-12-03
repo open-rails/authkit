@@ -172,7 +172,11 @@ export type PopupResult =
 
 export type RequestOptions = {
   body?: unknown
-  query?: Record<string, string | number | boolean | null | undefined>
+  // An array repeats its key, once per value.
+  query?: Record<
+    string,
+    string | number | boolean | readonly string[] | null | undefined
+  >
   signal?: AbortSignal
   // Override the session bearer (e.g. an enrollment token); null sends none.
   bearer?: string | null
@@ -363,7 +367,10 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   const url = (base: string, path: string, query?: RequestOptions["query"]) => {
     const params = new URLSearchParams()
     for (const [k, v] of Object.entries(query ?? {})) {
-      if (v !== undefined && v !== null && v !== "") params.set(k, String(v))
+      if (typeof v === "object" && v !== null)
+        for (const item of v) params.append(k, item)
+      else if (v !== undefined && v !== null && v !== "")
+        params.set(k, String(v))
     }
     const lang = options.language?.()
     if (lang && !params.has("lang")) params.set("lang", lang)
@@ -1591,7 +1598,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       input: {
         after?: string
         limit?: number
-        kind?: string[]
+        types?: readonly string[]
         authority?: boolean
       } = {},
       signal?: AbortSignal
@@ -1601,7 +1608,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         query: {
           after: input.after,
           limit: input.limit,
-          kind: input.kind?.join(","),
+          type: input.types,
           authority: input.authority,
         },
       }),

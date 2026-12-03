@@ -45,8 +45,7 @@ func WriteError(w http.ResponseWriter, err error) {
 }
 
 // ErrorResponse is WriteError's status and envelope, for any router:
-// Gin `c.JSON(iam.ErrorResponse(err))`, Fiber `status, body :=
-// iam.ErrorResponse(err); return c.Status(status).JSON(body)`.
+// Gin `c.JSON(iam.ErrorResponse(err))`.
 func ErrorResponse(err error) (int, ErrorEnvelope) {
 	e := errmodel.Wire(err)
 	var param *string

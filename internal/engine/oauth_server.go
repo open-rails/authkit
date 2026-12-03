@@ -10,7 +10,6 @@ package engine
 import (
 	"cmp"
 	"context"
-	"crypto"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -32,6 +31,7 @@ import (
 	"github.com/open-rails/authkit/internal/ident"
 	"github.com/open-rails/authkit/internal/jose"
 	"github.com/open-rails/authkit/internal/secret"
+	"github.com/open-rails/authkit/keys"
 )
 
 const (
@@ -471,6 +471,16 @@ type oauthMint struct {
 	decision    *authflow.OAuthGrantDecision
 }
 
+// oauthCanSign reports iam.ErrSigningNotConfigured unless the tokens for
+// resource and scopes can be signed now: the resource's access token and,
+// with openid, the client's ID token.
+func (s *Engine) oauthCanSign(client authflow.OAuthClient, resource string, scopes []string) error {
+	if s.resourceSigner(resource) == nil || slices.Contains(scopes, "openid") && s.idTokenSigner(client.IDTokenSignedResponseAlg) == nil {
+		return iam.ErrSigningNotConfigured
+	}
+	return nil
+}
+
 // mintOAuthTokens mints the access token for m's resource (or, with none,
 // for userinfo) and, for a user with the openid scope, the ID token. The
 // permissions are read live: the user's root grants, or the client's own,
@@ -481,7 +491,7 @@ func (s *Engine) mintOAuthTokens(ctx context.Context, m oauthMint) (authflow.OAu
 	if bindingErr != nil {
 		return authflow.OAuthTokens{}, bindingErr
 	}
-	signer := s.keys.ActiveSigner()
+	signer := s.resourceSigner(m.resource)
 	if signer == nil {
 		return authflow.OAuthTokens{}, iam.ErrSigningNotConfigured
 	}
@@ -613,7 +623,11 @@ func (s *Engine) mintOAuthTokens(ctx context.Context, m oauthMint) (authflow.OAu
 		} else {
 			s.addProfileClaims(ctx, id, u, m.scopes)
 		}
-		if out.IDToken, err = jose.Sign(ctx, signer, idTokenType, id); err != nil {
+		idSigner := s.idTokenSigner(m.client.IDTokenSignedResponseAlg)
+		if idSigner == nil {
+			return authflow.OAuthTokens{}, iam.ErrSigningNotConfigured
+		}
+		if out.IDToken, err = jose.Sign(ctx, idSigner, idTokenType, id); err != nil {
 			return authflow.OAuthTokens{}, err
 		}
 	}
@@ -724,10 +738,10 @@ func (s *Engine) verifyOwnToken(token, typ string) (map[string]any, error) {
 	if token == "" || len(token) > 32<<10 {
 		return nil, jose.ErrSignature
 	}
-	gotTyp, claims, err := jose.Verify(token, func(_, kid string, _ map[string]any) (crypto.PublicKey, error) {
-		key, ok := s.keys.PublicKeys()[kid]
-		if !ok || key == nil {
-			return nil, fmt.Errorf("unknown signing key %q", kid)
+	gotTyp, claims, err := jose.Verify(token, func(_, kid string, _ map[string]any) (keys.PublicKey, error) {
+		key, ok := keys.VerificationKeys(s.keys)[kid]
+		if !ok {
+			return keys.PublicKey{}, fmt.Errorf("unknown signing key %q", kid)
 		}
 		return key, nil
 	})

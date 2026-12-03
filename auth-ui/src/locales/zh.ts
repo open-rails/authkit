@@ -643,6 +643,8 @@ export const zh: AuthUiMessageBundle = {
     email_unavailable: "邮件服务暂不可用。",
     entitlement_filter_unavailable: "权益筛选暂不可用。",
     event_cursor_expired: "此事件游标已不再保留。请从当前状态重新同步。",
+    event_kind_removed:
+      "kind 筛选已移除：请使用 type 筛选事件，每种事件类型一个。",
     external_invites_disabled: "邀请链接已停用。",
     forbidden: "你没有执行此操作的权限。",
     group_conflict: "该群组 ID 已被已删除的群组或其他身份的群组占用。",
@@ -752,7 +754,6 @@ export const zh: AuthUiMessageBundle = {
     sms_delivery_failed: "验证短信发送失败。请改用邮箱验证，或联系客服。",
     sms_unavailable: "短信服务当前不可用。请改用邮箱。",
     step_up_required: "请确认是你本人以继续。",
-    subject_mfa_required: "该账户必须先设置双重验证，才能担任此角色。",
     tenant_conflict: "具有此 ID 的租户已使用其他名称。",
     tenant_name_taken: "该租户名称已被使用。",
     token_expired: "会话已过期，请重新登录。",

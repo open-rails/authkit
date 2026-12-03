@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
+	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/secret"
@@ -143,7 +143,7 @@ func (s *Engine) consumePhoneVerification(ctx context.Context, purpose, phone, c
 		return "", err
 	}
 	if !ok || data.ID == "" || data.Version <= 0 || !secret.Equal(data.CodeHash, codeHash) {
-		return "", jwt.ErrTokenUnverifiable
+		return "", authflow.ErrProofUnverifiable
 	}
 	if err := s.claimProof(ctx, key, raw); err != nil {
 		return "", err
@@ -180,7 +180,7 @@ func (s *Engine) storePasswordReset(ctx context.Context, tokenHash, userID, chan
 		contact = strings.ToLower(strings.TrimSpace(contact))
 	}
 	if (channel != "email" && channel != "sms") || actual == nil || *actual != contact {
-		return jwt.ErrTokenInvalidClaims
+		return authflow.ErrProofMismatch
 	}
 	data := passwordResetData{UserID: userID, Version: row.CredentialVersion, Channel: channel, Contact: contact}
 	if err := s.ephemSetJSON(ctx, keyPasswordReset+tokenHash, data, ttl); err != nil {
@@ -196,7 +196,7 @@ func (s *Engine) consumePasswordReset(ctx context.Context, tokenHash string) (pa
 		return data, err
 	}
 	if !ok || data.Version <= 0 {
-		return data, jwt.ErrTokenUnverifiable
+		return data, authflow.ErrProofUnverifiable
 	}
 	return data, nil
 }
@@ -264,7 +264,7 @@ func (s *Engine) consumePasskeyCeremony(ctx context.Context, challenge string) (
 	// no backstop, so this atomicity is the replay defense.
 	ok, err := s.ephemConsumeJSON(ctx, keyPasskeyCeremony+challenge, &data)
 	if err != nil || !ok {
-		return data, jwt.ErrTokenUnverifiable
+		return data, authflow.ErrProofUnverifiable
 	}
 	return data, nil
 }

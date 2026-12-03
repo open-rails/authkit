@@ -29,29 +29,29 @@ func selfDeleted(d db.AccountDeletion) bool {
 // createAccountDeletion starts the recovery window and schedules each
 // recipient's batch at its end. deletedBy is the user who deleted the account
 // (nil for the system); only a self-deletion can be undone by signing in.
-func (s *Engine) createAccountDeletion(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], userID string, deletedBy *string) error {
+func (s *Engine) createAccountDeletion(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], userID string, deletedBy *string) (db.AccountDeletion, error) {
 	issuers := s.accountIssuers()
 	if len(issuers) == 0 {
-		return errors.New("authkit: account deletion requires Issuer")
+		return db.AccountDeletion{}, errors.New("authkit: account deletion requires Issuer")
 	}
 	// Every recipient's OnPurge runs before the purge: refuse now, not 30
 	// days later, while an account issuer has never bound its fleet.
 	for _, issuer := range issuers[1:] {
 		if _, err := s.qtx(tx).AccountDeliveryFleetSchemaForShare(ctx, issuer); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("authkit: account issuer %q must boot against this database before account deletion", issuer)
+				return db.AccountDeletion{}, fmt.Errorf("authkit: account issuer %q must boot against this database before account deletion", issuer)
 			}
-			return err
+			return db.AccountDeletion{}, err
 		}
 	}
 	if err := s.requireAccountProducerOn(ctx, tx, client); err != nil {
-		return err
+		return db.AccountDeletion{}, err
 	}
 	deletion, err := s.qtx(tx).AccountDeletionInsert(ctx, db.AccountDeletionInsertParams{UserID: userID, Recipients: issuers, DeletedBy: deletedBy})
 	if err != nil {
-		return err
+		return db.AccountDeletion{}, err
 	}
-	return s.scheduleAccountCleanupTx(ctx, tx, deletion.Recipients, deletion.PurgeAt)
+	return deletion, s.scheduleAccountCleanupTx(ctx, tx, deletion.Recipients, deletion.PurgeAt)
 }
 
 func (s *Engine) finalizeAccountDeletion(ctx context.Context, id string, purge bool) error {

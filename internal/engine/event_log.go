@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,7 +22,7 @@ type eventLogCursor struct {
 	Version  int      `json:"v"`
 	Epoch    string   `json:"e"`
 	Scope    string   `json:"s"`
-	Kinds    []string `json:"k"`
+	Types    []string `json:"k"`
 	Position int64    `json:"p"`
 	EventID  string   `json:"i"`
 }
@@ -40,9 +39,6 @@ func eventLogScope(tenant iam.TenantID) string {
 // at commit, including when a transaction appends in several calls.
 func (s *Engine) appendEventLog(ctx context.Context, tx pgx.Tx, events []iam.Event) error {
 	for _, e := range events {
-		if e.Kind == "" {
-			e.Kind = e.Type
-		}
 		id, err := uuid.Parse(e.ID)
 		if err != nil {
 			return fmt.Errorf("authkit: invalid event ID: %w", err)
@@ -55,7 +51,7 @@ func (s *Engine) appendEventLog(ctx context.Context, tx pgx.Tx, events []iam.Eve
 		if err != nil {
 			return err
 		}
-		if err = store.AppendTx(ctx, tx, eventlog.Event{ID: id.String(), Source: "authkit", Type: string(e.Kind), Version: e.Version, OccurredAt: e.OccurredAt, Subject: eventlog.Subject{Type: string(e.SubjectKind), ID: e.SubjectID}, Data: payload}); err != nil {
+		if err = store.AppendTx(ctx, tx, eventlog.Event{ID: id.String(), Source: "authkit", Type: string(e.Type), Version: e.Version, OccurredAt: e.OccurredAt, Subject: eventlog.Subject{Type: string(e.SubjectKind), ID: e.SubjectID}, Data: payload}); err != nil {
 			return err
 		}
 	}
@@ -77,10 +73,6 @@ func (s *Engine) ListEvents(ctx context.Context, query iam.EventQuery) (iam.Even
 		}
 		scope = tenant.String()
 	}
-	types := append([]string(nil), query.Types...)
-	for _, kind := range query.Kinds {
-		types = append(types, string(kind))
-	}
 	log := eventlog.Log{Source: "authkit", Scope: scope, Retention: config.Tuned(s.cfg).EventRetention,
 		Now: s.nowTime, Codec: authEventCursor{}, SkipFloorBoundary: true,
 		ReadSnapshot: func(ctx context.Context, read func(eventlog.Snapshot) error) error {
@@ -95,12 +87,7 @@ func (s *Engine) ListEvents(ctx context.Context, query iam.EventQuery) (iam.Even
 			return tx.Commit(ctx)
 		},
 	}
-	// Existing Kinds cursors bind exact strings, including outer whitespace.
-	// New Types requests use the shared normalization policy.
-	if len(query.Types) == 0 {
-		log.NormalizeQuery = legacyEventQuery
-	}
-	page, err := log.ListEvents(ctx, eventlog.Query{After: query.After, Types: types, Limit: query.Limit})
+	page, err := log.ListEvents(ctx, eventlog.Query{After: query.After, Types: query.Types, Limit: query.Limit})
 	if errors.Is(err, eventlog.ErrExpiredCursor) {
 		return out, iam.ErrEventCursorExpired
 	}
@@ -119,8 +106,8 @@ func (s *Engine) ListEvents(ctx context.Context, query iam.EventQuery) (iam.Even
 	}
 	out.NextCursor, out.HasMore, out.RetentionSeconds = page.NextCursor, page.HasMore, page.RetentionSeconds
 	for _, record := range page.Events {
-		var event iam.Event
-		if err := json.Unmarshal(record.Data, &event); err != nil {
+		event, err := decodeStoredEvent(record.Data)
+		if err != nil {
 			return out, err
 		}
 		event.RecordedAt = record.RecordedAt
@@ -129,28 +116,34 @@ func (s *Engine) ListEvents(ctx context.Context, query iam.EventQuery) (iam.Even
 	return out, nil
 }
 
-func legacyEventQuery(q eventlog.Query) (eventlog.Query, error) {
-	normalized, err := eventlog.Normalize(q)
-	if err != nil {
-		return normalized, err
+// decodeStoredEvent reads a retained payload. Those stored before 2026-10-22
+// name their type only as "kind": delete that fallback after 2027-01-20, when
+// the default 90-day retention has pruned the last of them.
+func decodeStoredEvent(data []byte) (iam.Event, error) {
+	var stored struct {
+		iam.Event
+		Kind iam.EventKind `json:"kind"`
 	}
-	normalized.Types = slices.Clone(q.Types)
-	slices.Sort(normalized.Types)
-	normalized.Types = slices.Compact(normalized.Types)
-	return normalized, nil
+	if err := json.Unmarshal(data, &stored); err != nil {
+		return iam.Event{}, err
+	}
+	if stored.Type == "" {
+		stored.Type = stored.Kind
+	}
+	return stored.Event, nil
 }
 
 type authEventCursor struct{}
 
 func (authEventCursor) Encode(c eventlog.Cursor) string {
-	return cursor.Encode(eventLogCursor{Version: 1, Epoch: c.Epoch, Scope: c.Scope, Kinds: c.Types, Position: c.Position, EventID: c.Boundary})
+	return cursor.Encode(eventLogCursor{Version: 1, Epoch: c.Epoch, Scope: c.Scope, Types: c.Types, Position: c.Position, EventID: c.Boundary})
 }
 func (authEventCursor) Decode(raw string) (eventlog.Cursor, error) {
 	var c eventLogCursor
 	if len(raw) > 32768 || cursor.Decode(raw, &c) != nil || c.Version != 1 || c.Position < 0 {
 		return eventlog.Cursor{}, eventlog.ErrInvalidCursor
 	}
-	return eventlog.Cursor{Version: c.Version, Source: "authkit", Scope: c.Scope, Epoch: c.Epoch, Types: c.Kinds, Position: c.Position, Boundary: c.EventID}, nil
+	return eventlog.Cursor{Version: c.Version, Source: "authkit", Scope: c.Scope, Epoch: c.Epoch, Types: c.Types, Position: c.Position, Boundary: c.EventID}, nil
 }
 
 type authEventSnapshot struct {
@@ -188,12 +181,12 @@ func (s *authEventSnapshot) Events(ctx context.Context, after int64, types []str
 	}
 	records := make([]eventlog.Record, 0, len(rows))
 	for _, row := range rows {
-		var payload iam.Event
-		if err := json.Unmarshal(row.Payload, &payload); err != nil {
+		payload, err := decodeStoredEvent(row.Payload)
+		if err != nil {
 			return nil, fmt.Errorf("authkit: decode retained event %s: %w", row.EventID, err)
 		}
-		if string(payload.Kind) != row.Kind {
-			return nil, fmt.Errorf("authkit: retained event %s kind differs from payload", row.EventID)
+		if string(payload.Type) != row.Kind {
+			return nil, fmt.Errorf("authkit: retained event %s type differs from payload", row.EventID)
 		}
 		records = append(records, eventlog.Record{Position: row.Position, Event: eventlog.Event{ID: row.EventID, Source: "authkit", Scope: s.scope, Type: row.Kind, Version: payload.Version, OccurredAt: payload.OccurredAt, RecordedAt: row.RecordedAt.UTC(), Data: row.Payload}})
 	}

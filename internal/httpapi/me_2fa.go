@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"strings"
 
-	jwt "github.com/golang-jwt/jwt/v5"
-
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/errmodel"
@@ -240,7 +238,7 @@ func (s *Service) enrollInput(r *http.Request, claims verify.Claims, scope authf
 func (s *Service) enrollTwoFactor(w http.ResponseWriter, r *http.Request, in authflow.TwoFactorEnrollInput) (authflow.TwoFactorEnrollOutcome, bool) {
 	out, err := s.svc.EnrollTwoFactor(r.Context(), in)
 	if err != nil {
-		if errors.Is(err, jwt.ErrTokenUnverifiable) || errors.Is(err, jwt.ErrTokenInvalidClaims) {
+		if errors.Is(err, authflow.ErrProofUnverifiable) || errors.Is(err, authflow.ErrProofMismatch) {
 			s.fail(w, errmodel.CodeInvalidChallenge)
 		} else {
 			s.writeError(w, err)

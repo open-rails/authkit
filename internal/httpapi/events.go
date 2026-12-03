@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/errmodel"
@@ -11,6 +10,11 @@ import (
 )
 
 func (s *Service) handleEventsGET(w http.ResponseWriter, r *http.Request) {
+	// kind was type's old name: refused, so an old client never reads every type.
+	if r.URL.Query().Has("kind") {
+		s.fail(w, errmodel.CodeEventKindRemoved)
+		return
+	}
 	var query EventQuery
 	if !s.readQuery(w, r, &query) {
 		return
@@ -46,11 +50,6 @@ func (s *Service) handleEventsGET(w http.ResponseWriter, r *http.Request) {
 		if q.Limit == 0 {
 			s.fail(w, errmodel.CodeInvalidRequest, errmodel.WithParam("limit"))
 			return
-		}
-	}
-	for _, raw := range query.Kind {
-		for _, kind := range strings.Split(raw, ",") {
-			q.Kinds = append(q.Kinds, iam.EventKind(strings.TrimSpace(kind)))
 		}
 	}
 	page, err := s.svc.ListEvents(r.Context(), q)

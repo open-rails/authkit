@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
@@ -26,7 +25,7 @@ type accountRecoveryProof struct {
 
 func (s *Engine) ensureLoginProofAccess(ctx context.Context, user *db.User) error {
 	if user == nil {
-		return jwt.ErrTokenUnverifiable
+		return authflow.ErrProofUnverifiable
 	}
 	copy := *user
 	copy.DeletedAt = nil
@@ -38,7 +37,7 @@ func (s *Engine) ensureLoginProofAccess(ctx context.Context, user *db.User) erro
 func (s *Engine) bindRecoveryGeneration(ctx context.Context, tx pgx.Tx, user *db.User, proof *loginProof) error {
 	if user.DeletedAt == nil {
 		if proof.DeletionID != "" {
-			return jwt.ErrTokenUnverifiable
+			return authflow.ErrProofUnverifiable
 		}
 		return nil
 	}
@@ -56,7 +55,7 @@ func (s *Engine) bindRecoveryGeneration(ctx context.Context, tx pgx.Tx, user *db
 		return errmodel.E(errmodel.CodeAccountDisabled)
 	}
 	if proof.DeletionID != "" && proof.DeletionID != deletion.ID {
-		return jwt.ErrTokenUnverifiable
+		return authflow.ErrProofUnverifiable
 	}
 	proof.DeletionID = deletion.ID
 	return nil
@@ -106,7 +105,7 @@ func (s *Engine) finishRecoveryProof(ctx context.Context, tx pgx.Tx, proof login
 // person signs in as usual.
 func (s *Engine) ConfirmAccountRecovery(ctx context.Context, token string) (authflow.LoginOutcome, error) {
 	if len(token) < 32 || len(token) > 256 || strings.TrimSpace(token) != token {
-		return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 	}
 	var routeErr error
 	ctx, routeErr = s.proofContext(ctx, "account-recovery", secret.Hash(token))
@@ -121,7 +120,7 @@ func (s *Engine) ConfirmAccountRecovery(ctx context.Context, token string) (auth
 	}
 	proof := record.Login
 	if !ok || record.Issuer != s.cfg.Issuer || proof.DeletionID == "" || proof.Input.UserID == "" || proof.Version <= 0 {
-		return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 	}
 	tx, err := s.pg.Begin(ctx)
 	if err != nil {
@@ -134,7 +133,7 @@ func (s *Engine) ConfirmAccountRecovery(ctx context.Context, token string) (auth
 		return authflow.LoginOutcome{}, err
 	}
 	if user.DeletedAt == nil {
-		return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 	}
 	settings, settingsErr := s.get2FASettings(ctx, q, user.ID)
 	status, err := s.mfaStatusWith(settings, settingsErr)
@@ -149,7 +148,7 @@ func (s *Engine) ConfirmAccountRecovery(ctx context.Context, token string) (auth
 		return authflow.LoginOutcome{}, err
 	}
 	if !now.Before(record.ExpiresAt) {
-		return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 	}
 	if err := s.claimProof(ctx, key, raw); err != nil {
 		return authflow.LoginOutcome{}, err

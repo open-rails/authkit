@@ -1,6 +1,6 @@
 module github.com/open-rails/authkit/auth-ui/e2e/server
 
-go 1.26.6
+go 1.27.4
 
 require (
 	github.com/jackc/pgx/v5 v5.11.0
@@ -28,7 +28,7 @@ require (
 	github.com/mr-tron/base58 v1.3.0 // indirect
 	github.com/muhlemmer/gu v0.3.1 // indirect
 	github.com/nyaruka/phonenumbers v1.8.1 // indirect
-	github.com/open-rails/helpers v1.23.1 // indirect
+	github.com/open-rails/helpers v1.24.0 // indirect
 	github.com/open-rails/migratekit v1.13.0 // indirect
 	github.com/philhofer/fwd v1.2.0 // indirect
 	github.com/redis/go-redis/v9 v9.23.0 // indirect

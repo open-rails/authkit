@@ -24,7 +24,7 @@ func accountScopedQueue(prefix, schema, issuer string) string {
 }
 
 func userEvent(kind iam.EventKind, userID string) iam.Event {
-	return iam.Event{Kind: kind, UserID: canonicalID(userID)}
+	return iam.Event{Type: kind, UserID: canonicalID(userID)}
 }
 
 // canonicalID is id in the form PostgreSQL returns, when it is a uuid.
@@ -36,17 +36,17 @@ func canonicalID(id string) string {
 }
 
 func groupEvent(kind iam.EventKind, groupID string, persona iam.Persona) iam.Event {
-	return iam.Event{Kind: kind, GroupID: groupID, Persona: persona}
+	return iam.Event{Type: kind, GroupID: groupID, Persona: persona}
 }
 
 // roleEvent is subject's role in the group going from previous to current.
 func roleEvent(groupID string, persona iam.Persona, subject iam.Subject, previous, current iam.Role) iam.Event {
-	e := iam.Event{Kind: iam.EventRoleChanged, GroupID: groupID, Persona: persona, Previous: previous.String(), Current: current.String()}
+	e := iam.Event{Type: iam.EventRoleChanged, GroupID: groupID, Persona: persona, Previous: previous.String(), Current: current.String()}
 	switch {
 	case previous.IsZero():
-		e.Kind = iam.EventRoleGranted
+		e.Type = iam.EventRoleGranted
 	case current.IsZero():
-		e.Kind = iam.EventRoleRevoked
+		e.Type = iam.EventRoleRevoked
 	}
 	if subject.Kind == iam.SubjectKindUser {
 		e.UserID = canonicalID(subject.ID)
@@ -90,7 +90,7 @@ func identityChanges(ctx context.Context, q db.DBTX, userID string, before accou
 		{iam.EventUserUsernameChanged, before.username, after.username},
 	} {
 		if f.previous != f.value {
-			out = append(out, iam.Event{Kind: f.kind, UserID: userID, Previous: f.previous, Current: f.value})
+			out = append(out, iam.Event{Type: f.kind, UserID: userID, Previous: f.previous, Current: f.value})
 		}
 	}
 	return out, nil

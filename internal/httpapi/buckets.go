@@ -43,9 +43,6 @@ const (
 	RLSessionRevoke         = "session_revoke"
 	RLSessionRevokeAll      = "session_revoke_all"
 
-	// Password sign-in per identifier, beside the route's per-address bucket.
-	RLPasswordLoginIdentifier = "password_login_identifier"
-
 	// Invitations per inviting credential and per invited address, beside
 	// the route's per-address bucket: an administrator invites a team at
 	// once, and nobody floods one address.
@@ -154,8 +151,6 @@ var buckets = map[string]ratelimit.Limit{
 	RLSolanaLink:            {Limit: 12, Window: time.Hour},
 	RLStepUpCode:            {Limit: 10, Window: 10 * time.Minute},
 	RLStepUpSignature:       {Limit: 20, Window: 10 * time.Minute},
-
-	RLPasswordLoginIdentifier: {Limit: 20, Window: time.Hour},
 
 	// They create an invitation, emailed or not. Several administrators may
 	// share an address.

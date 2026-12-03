@@ -728,6 +728,8 @@ export const es: AuthUiMessageBundle = {
       "El filtrado por derechos no está disponible.",
     event_cursor_expired:
       "Este cursor de eventos ya no se conserva. Vuelve a sincronizar desde el estado actual.",
+    event_kind_removed:
+      "El filtro kind se eliminó: filtra los eventos con type, una vez por tipo de evento.",
     external_invites_disabled:
       "Los enlaces de invitación están deshabilitados.",
     forbidden: "No tienes permiso para hacer eso.",
@@ -843,8 +845,6 @@ export const es: AuthUiMessageBundle = {
     role_not_found: "No se encontró el rol.",
     sender_proof_required: "El token requiere una prueba del remitente.",
     server_busy: "El servidor está ocupado. Inténtalo de nuevo en un momento.",
-    subject_mfa_required:
-      "La cuenta debe configurar la autenticación en dos pasos antes de poder tener este rol.",
     tenant_conflict: "Un tenant con este ID ya tiene otro nombre.",
     tenant_name_taken: "Ese nombre de tenant ya está en uso.",
     token_not_yet_valid: "El token todavía no es válido.",

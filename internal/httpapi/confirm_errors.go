@@ -4,8 +4,6 @@ import (
 	"errors"
 	"net/http"
 
-	jwt "github.com/golang-jwt/jwt/v5"
-
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/errmodel"
 )
@@ -18,7 +16,7 @@ func confirmBackendError(err error) bool {
 	if err == nil {
 		return false
 	}
-	for _, known := range []error{jwt.ErrTokenUnverifiable, jwt.ErrTokenInvalidClaims, jwt.ErrTokenExpired, errmodel.ErrRegistrationDisabled, errmodel.ErrUserBanned} {
+	for _, known := range []error{authflow.ErrProofUnverifiable, authflow.ErrProofMismatch, errmodel.ErrRegistrationDisabled, errmodel.ErrUserBanned} {
 		if errors.Is(err, known) {
 			return false
 		}

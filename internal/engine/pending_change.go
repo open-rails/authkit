@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/secret"
 )
@@ -212,7 +212,7 @@ func (s *Engine) deletePendingChange(ctx context.Context, key string) error {
 	if err != nil || !ok {
 		return err
 	}
-	if err := s.claimPendingChange(ctx, rec); errors.Is(err, jwt.ErrTokenUnverifiable) {
+	if err := s.claimPendingChange(ctx, rec); errors.Is(err, authflow.ErrProofUnverifiable) {
 		return nil // spent meanwhile; its spender owns the hold
 	} else if err != nil {
 		return err

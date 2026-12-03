@@ -3585,17 +3585,6 @@
             }
           },
           {
-            "name": "kind",
-            "in": "query",
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "explode": true
-          },
-          {
             "name": "type",
             "in": "query",
             "schema": {
@@ -8158,37 +8147,6 @@
             "enum": [
               "group.created",
               "group.deleted",
-              "group.persona_migrated",
-              "group.purged",
-              "group.role_created",
-              "group.role_deleted",
-              "group.role_updated",
-              "oauth_client.created",
-              "oauth_client.deleted",
-              "oauth_client.updated",
-              "oauth_consent.revoked",
-              "role.changed",
-              "role.granted",
-              "role.revoked",
-              "user.agreement_accepted",
-              "user.banned",
-              "user.deleted",
-              "user.email_changed",
-              "user.phone_changed",
-              "user.purged",
-              "user.registered",
-              "user.restored",
-              "user.sessions_revoked",
-              "user.unbanned",
-              "user.username_changed"
-            ]
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "group.created",
-              "group.deleted",
-              "group.persona_migrated",
               "group.purged",
               "group.role_created",
               "group.role_deleted",
@@ -8301,7 +8259,6 @@
           "tenant_id",
           "id",
           "type",
-          "kind",
           "occurred_at",
           "recorded_at",
           "subject_kind",
@@ -9534,6 +9491,9 @@
           },
           "y": {
             "type": "string"
+          },
+          "pub": {
+            "type": "string"
           }
         },
         "required": [
@@ -9797,6 +9757,9 @@
           },
           "backchannel_logout_uri": {
             "type": "string"
+          },
+          "id_token_signed_response_alg": {
+            "type": "string"
           }
         }
       },
@@ -10012,6 +9975,16 @@
               }
             ]
           },
+          "id_token_signed_response_alg": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "disabled": {
             "type": "boolean"
           },
@@ -10052,6 +10025,7 @@
           "jwks_uri",
           "scope",
           "backchannel_logout_uri",
+          "id_token_signed_response_alg",
           "disabled",
           "created_at",
           "updated_at",
@@ -10153,6 +10127,16 @@
               }
             ]
           },
+          "id_token_signed_response_alg": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "disabled": {
             "type": "boolean"
           },
@@ -10203,6 +10187,7 @@
           "jwks_uri",
           "scope",
           "backchannel_logout_uri",
+          "id_token_signed_response_alg",
           "disabled",
           "created_at",
           "updated_at",
@@ -10321,6 +10306,16 @@
             ]
           },
           "backchannel_logout_uri": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id_token_signed_response_alg": {
             "oneOf": [
               {
                 "type": "string"
@@ -14311,6 +14306,10 @@
       "status": 410,
       "message": "This event cursor is no longer retained. Resynchronize from current state."
     },
+    "event_kind_removed": {
+      "status": 400,
+      "message": "The kind filter was removed: filter events with type, once per event type."
+    },
     "external_invites_disabled": {
       "status": 403,
       "message": "Invite links are disabled."
@@ -14765,10 +14764,6 @@
       "metadata": {
         "$ref": "#/components/schemas/StepUpRequired"
       }
-    },
-    "subject_mfa_required": {
-      "status": 409,
-      "message": "The account must enroll two-factor authentication before it can hold this role."
     },
     "tenant_conflict": {
       "status": 409,

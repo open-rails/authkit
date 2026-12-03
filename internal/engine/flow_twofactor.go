@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
@@ -192,7 +191,8 @@ func (s *Engine) markEnrollingSessionTx(ctx context.Context, q *db.Queries, user
 	return n > 0, err
 }
 
-// Disable2FA removes every second factor unless current policy requires one.
+// Disable2FA removes every second factor unless current policy requires one,
+// and tells the account when it had one.
 func (s *Engine) Disable2FA(ctx context.Context, userID string) error {
 	if s.pg == nil {
 		return fmt.Errorf("postgres not configured")
@@ -220,18 +220,28 @@ func (s *Engine) Disable2FA(ctx context.Context, userID string) error {
 			return iam.ErrTwoFARequiredByPolicy
 		}
 	}
+	factors, err := qtx.MFAListFactorsByUser(ctx, userID)
+	if err != nil {
+		return err
+	}
 	if err := qtx.MFADeleteAllFactors(ctx, userID); err != nil {
 		return err
 	}
 	if err := s.pruneRecoveryCodes(ctx, qtx, userID); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if len(factors) > 0 {
+		s.notifyUser(ctx, userID, note{kind: iam.MessageTwoFactorDisabled})
+	}
+	return nil
 }
 
 // Disable2FAFactor removes one second factor; the last one disables MFA as
-// Disable2FA does, and a removed default passes to another factor. A factor
-// the account does not hold is not_found.
+// Disable2FA does, telling the account, and a removed default passes to
+// another factor. A factor the account does not hold is not_found.
 func (s *Engine) Disable2FAFactor(ctx context.Context, userID, factorID string) error {
 	if s.pg == nil {
 		return fmt.Errorf("postgres not configured")
@@ -277,7 +287,11 @@ func (s *Engine) Disable2FAFactor(ctx context.Context, userID, factorID string) 
 		if err := s.pruneRecoveryCodes(ctx, qtx, userID); err != nil {
 			return err
 		}
-		return tx.Commit(ctx)
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
+		s.notifyUser(ctx, userID, note{kind: iam.MessageTwoFactorDisabled})
+		return nil
 	}
 	if !slices.ContainsFunc(factors, func(f db.MfaFactor) bool { return f.IsDefault }) {
 		if _, err := qtx.MFASetDefaultFactor(ctx, db.MFASetDefaultFactorParams{UserID: userID, ID: factors[0].ID}); err != nil {
@@ -468,7 +482,8 @@ func (s *Engine) send2FACodeForUser(ctx context.Context, user *db.User, scope st
 	language = s.messageLanguage(ctx, language)
 	if factor.Method == "email" {
 		if s.email != nil {
-			if err := s.sendEmail(ctx, iam.EmailMessage{Kind: iam.MessageLoginCode, To: destination, Username: deref(user.Username), Language: language, Code: code}); err != nil {
+			if err := s.sendEmail(ctx, destination, note{kind: iam.MessageLoginCode, userID: userID, username: deref(user.Username), lang: language,
+				code: code, expires: time.Now().Add(twoFactorCodeTTL)}); err != nil {
 				return "", err
 			}
 		} else {
@@ -476,7 +491,8 @@ func (s *Engine) send2FACodeForUser(ctx context.Context, user *db.User, scope st
 		}
 	} else { // sms
 		if s.sms != nil {
-			if err := s.sendSMS(ctx, iam.SMSMessage{Kind: iam.MessageLoginCode, To: destination, UserID: userID, Language: language, Code: code}); err != nil {
+			if err := s.sendSMS(ctx, destination, note{kind: iam.MessageLoginCode, userID: userID, username: deref(user.Username), lang: language,
+				code: code, expires: time.Now().Add(twoFactorCodeTTL)}); err != nil {
 				return "", err
 			}
 		} else {
@@ -490,7 +506,7 @@ func (s *Engine) send2FACodeForUser(ctx context.Context, user *db.User, scope st
 // (its default factor when empty); an authenticator app needs none.
 func (s *Engine) Send2FAStepUpCode(ctx context.Context, userID, sessionID, factorID string) error {
 	if strings.TrimSpace(sessionID) == "" {
-		return jwt.ErrTokenInvalidClaims
+		return authflow.ErrProofMismatch
 	}
 	factor, err := s.stepUpFactor(ctx, userID, factorID)
 	if err != nil {
@@ -504,7 +520,7 @@ func (s *Engine) Send2FAStepUpCode(ctx context.Context, userID, sessionID, facto
 // factorID (its default factor when empty).
 func (s *Engine) Verify2FAStepUpCode(ctx context.Context, userID, sessionID, factorID, code string) (bool, error) {
 	if strings.TrimSpace(sessionID) == "" {
-		return false, jwt.ErrTokenInvalidClaims
+		return false, authflow.ErrProofMismatch
 	}
 	factor, err := s.stepUpFactor(ctx, userID, factorID)
 	if err != nil {

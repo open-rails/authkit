@@ -8,7 +8,6 @@ package verify
 
 import (
 	"context"
-	"crypto"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -49,7 +48,7 @@ type issuer struct {
 	audiences []string
 	local     bool
 	jwks      *jwks.Issuer
-	static    map[string]crypto.PublicKey
+	static    map[string]keys.PublicKey
 	source    keys.Source
 }
 
@@ -292,10 +291,10 @@ func (v *Verifier) jwks() *jwks.Cache {
 	return v.keys
 }
 
-func (v *Verifier) key(ctx context.Context, is issuer, kid string) (crypto.PublicKey, error) {
+func (v *Verifier) key(ctx context.Context, is issuer, kid string) (keys.PublicKey, error) {
 	switch {
 	case is.source != nil:
-		return jwks.Select(is.source.PublicKeys(), kid)
+		return jwks.Select(keys.VerificationKeys(is.source), kid)
 	case is.jwks != nil:
 		return v.jwks().Key(ctx, *is.jwks, kid)
 	}
@@ -320,9 +319,9 @@ func (v *Verifier) parse(ctx context.Context, token string) (string, map[string]
 	}
 	var match issuer
 	var found bool
-	keyFor := func(_, kid string, claims map[string]any) (crypto.PublicKey, error) {
+	keyFor := func(_, kid string, claims map[string]any) (keys.PublicKey, error) {
 		if match, found = v.issuer(jose.String(claims, "iss")); !found {
-			return nil, errmodel.E(errmodel.CodeBadIssuer)
+			return keys.PublicKey{}, errmodel.E(errmodel.CodeBadIssuer)
 		}
 		return v.key(ctx, match, kid)
 	}

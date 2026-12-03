@@ -2,11 +2,11 @@ package critical_test
 
 import (
 	"bytes"
-	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -16,9 +16,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gofiber/fiber/v3"
 	"github.com/open-rails/authkit"
-	authkitfiber "github.com/open-rails/authkit/adapters/fiber"
 	authkitgin "github.com/open-rails/authkit/adapters/gin"
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
@@ -31,9 +29,8 @@ import (
 // The shipped boundaries a host builds against: compiling this package
 // proves them.
 var (
-	_ authkitgin.Surface   = (*authkit.Client)(nil)
-	_ authkitfiber.Surface = (*authkit.Client)(nil)
-	_ verify.Authority     = (*authkit.Client)(nil)
+	_ authkitgin.Surface = (*authkit.Client)(nil)
+	_ verify.Authority   = (*authkit.Client)(nil)
 )
 
 func wire(t *testing.T, client *http.Client, method, address, credential, mediaType, body string, headers http.Header) response {
@@ -59,61 +56,40 @@ func wire(t *testing.T, client *http.Client, method, address, credential, mediaT
 
 func TestCriticalTransport(t *testing.T) {
 	t.Parallel()
-	t.Run("AK-J31-C02_real_Gin_and_Fiber_keep_each_authority_gate", func(t *testing.T) {
-		for _, adapter := range []string{"gin", "fiber"} {
-			t.Run(adapter, func(t *testing.T) {
-				f := newFixture(t)
-				var address string
-				if adapter == "gin" {
-					router := gin.New()
-					noError(t, authkitgin.Mount(router, f.auth))
-					server := httptest.NewServer(router)
-					t.Cleanup(server.Close)
-					address = server.URL
-				} else {
-					app := fiber.New()
-					noError(t, authkitfiber.Mount(app, f.auth))
-					ln, err := net.Listen("tcp", "127.0.0.1:0")
-					noError(t, err)
-					address = "http://" + ln.Addr().String()
-					done := make(chan error, 1)
-					go func() { done <- app.Listener(ln, fiber.ListenConfig{DisableStartupMessage: true}) }()
-					t.Cleanup(func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						defer cancel()
-						noError(t, app.ShutdownWithContext(ctx))
-						noError(t, <-done)
-					})
-				}
-				// A host's client of its adapters: sign-ins prove the fixture's key.
-				client := &http.Client{Timeout: 10 * time.Second, Transport: f.dpop.Transport(t, f.auth, nil)}
-				call := func(method, path, token, body string) response {
-					return wire(t, client, method, address+f.auth.APIBase()+path, token, "application/json", body, nil)
-				}
-				u := f.user(t)
-				session := f.signIn(t, u)
-				call("GET", "/capabilities", "", "").want(t, 200, "")
-				call("GET", "/me", "", "").want(t, 401, "")
-				me := call("GET", "/me", session.AccessToken, "")
-				me.want(t, 200, "")
-				if !bytes.Contains(me.body, []byte(u.ID)) {
-					t.Fatal("adapter lost caller identity")
-				}
-				call("POST", "/verify/confirm", "not-a-token", `{}`).want(t, 401, "")
-				call("POST", "/verify/confirm", "", `{"code":"invalid"}`).want(t, 400, "")
-				call("GET", "/admin/users", session.AccessToken, "").want(t, 403, "")
-				clock := testclock.Wall()
-				testclock.Use(f.auth, clock.Now)
-				clock.Advance(16 * time.Minute)
-				call("DELETE", "/me", session.AccessToken, "").want(t, 401, "step_up_required")
-				call("PATCH", "/me", session.AccessToken, `{"preferred_language":"en"}`).want(t, 200, "")
-				cl, err := verifyToken(t, f.auth, session.AccessToken)
-				noError(t, err)
-				noError(t, f.auth.RevokeSession(t.Context(), iam.SystemIdentity(), u.ID, cl.SessionID))
-				call("PATCH", "/me", session.AccessToken, `{"preferred_language":"fr"}`).want(t, 401, "session_revoked")
-				call("GET", "/me", session.AccessToken, "").want(t, 200, "") // stateless required gate
-			})
+	t.Run("AK-J31-C02_real_Gin_keeps_each_authority_gate", func(t *testing.T) {
+		f := newFixture(t)
+		router := gin.New()
+		noError(t, authkitgin.Mount(router, f.auth))
+		server := httptest.NewServer(router)
+		t.Cleanup(server.Close)
+		address := server.URL
+		// A host's client of its adapter: sign-ins prove the fixture's key.
+		client := &http.Client{Timeout: 10 * time.Second, Transport: f.dpop.Transport(t, f.auth, nil)}
+		call := func(method, path, token, body string) response {
+			return wire(t, client, method, address+f.auth.APIBase()+path, token, "application/json", body, nil)
 		}
+		u := f.user(t)
+		session := f.signIn(t, u)
+		call("GET", "/capabilities", "", "").want(t, 200, "")
+		call("GET", "/me", "", "").want(t, 401, "")
+		me := call("GET", "/me", session.AccessToken, "")
+		me.want(t, 200, "")
+		if !bytes.Contains(me.body, []byte(u.ID)) {
+			t.Fatal("adapter lost caller identity")
+		}
+		call("POST", "/verify/confirm", "not-a-token", `{}`).want(t, 401, "")
+		call("POST", "/verify/confirm", "", `{"code":"invalid"}`).want(t, 400, "")
+		call("GET", "/admin/users", session.AccessToken, "").want(t, 403, "")
+		clock := testclock.Wall()
+		testclock.Use(f.auth, clock.Now)
+		clock.Advance(16 * time.Minute)
+		call("DELETE", "/me", session.AccessToken, "").want(t, 401, "step_up_required")
+		call("PATCH", "/me", session.AccessToken, `{"preferred_language":"en"}`).want(t, 200, "")
+		cl, err := verifyToken(t, f.auth, session.AccessToken)
+		noError(t, err)
+		noError(t, f.auth.RevokeSession(t.Context(), iam.SystemIdentity(), u.ID, cl.SessionID))
+		call("PATCH", "/me", session.AccessToken, `{"preferred_language":"fr"}`).want(t, 401, "session_revoked")
+		call("GET", "/me", session.AccessToken, "").want(t, 200, "") // stateless required gate
 	})
 	t.Run("AK-J31-C03_base_path_HEAD_and_protocol_OPTIONS_are_confined", func(t *testing.T) {
 		f := newFixture(t, authtest.WithConfig(func(c *authkit.Config) {
@@ -144,10 +120,10 @@ func TestCriticalTransport(t *testing.T) {
 		jwks.want(t, 200, "")
 		var published keys.JWKS
 		decode(t, jwks.body, &published)
-		public, err := keys.PublicKeys(published)
+		public, err := keys.ParseJWKS(published)
 		noError(t, err)
-		signer := f.deps.KeySource.ActiveSigner()
-		if !reflect.DeepEqual(public[signer.KID()], signer.Public()) {
+		signer := keys.SignerFor(f.deps.KeySource, "")
+		if !reflect.DeepEqual(public[signer.KID()], keys.PublicKey{Key: signer.Public(), Alg: signer.Algorithm()}) {
 			t.Fatal("published JWKS cannot identify the configured signing key")
 		}
 		var raw struct {
@@ -269,6 +245,29 @@ func TestCriticalTransport(t *testing.T) {
 				r.want(t, 429, "")
 			}
 		}
+	})
+	t.Run("AK-J31-C10_a_refresh_token_under_a_retired_cookie_name_is_not_read", func(t *testing.T) {
+		f := newFixture(t)
+		u := f.user(t)
+		session := f.signIn(t, u)
+		if session.RefreshToken == nil {
+			t.Fatal("sign-in set no refresh cookie")
+		}
+		token := *session.RefreshToken
+		sum := sha256.Sum256([]byte(f.cfg.Issuer))
+		perIssuer := "authkit_rt_" + hex.EncodeToString(sum[:16])
+		for _, name := range []string{"authkit_rt", "__Host-authkit_rt", perIssuer, "__Host-" + perIssuer} {
+			r, err := f.requestHeaders(t.Context(), "POST", "/token", "", map[string]string{"grant_type": "refresh_token"}, http.Header{"Cookie": {name + "=" + token}})
+			noError(t, err)
+			r.want(t, 401, "no_session")
+			// The device cookies are the browser's, not the session's.
+			for _, c := range (&http.Response{Header: r.header}).Cookies() {
+				if strings.Contains(c.Name, "authkit_rt") || strings.Contains(c.Name, "authkit_tenant") {
+					t.Fatalf("a refresh under %s set or expired the session cookie %s", name, c.Name)
+				}
+			}
+		}
+		tokensFrom(t, f.call(t, "POST", "/token", "", map[string]string{"grant_type": "refresh_token", "refresh_token": token}), u.ID)
 	})
 	t.Run("AK-J31-C08_every_answer_is_no_store_but_public_metadata", func(t *testing.T) {
 		f := fullSurfaceFixture(t)

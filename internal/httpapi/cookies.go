@@ -6,6 +6,8 @@ package httpapi
 // tolerates the other scheme's, so a deployment that switches scheme never
 // strands a browser's session. A changed cookie shape must be added here as
 // a new variant, never edited in place, and no variant may be removed.
+// Retired refresh names (not Current) are recorded only: AuthKit neither
+// reads nor expires them.
 
 import (
 	"crypto/sha256"
@@ -56,17 +58,6 @@ var CookieRegistry = []CookieVariant{
 	{Kind: CookieRefresh, Name: "__Host-authkit_rt_{issuer_tenant}", Path: "/", Secure: true, Current: true},
 	{Kind: CookieActiveTenant, Name: "authkit_tenant_{issuer}", Path: "/", Current: true},
 	{Kind: CookieActiveTenant, Name: "__Host-authkit_tenant_{issuer}", Path: "/", Secure: true, Current: true},
-}
-
-// IssuerRefreshCookieName resolves the current default refresh-cookie shape.
-// Ports do not scope browser cookies; the complete issuer identifies its slot.
-func IssuerRefreshCookieName(issuer string, secure bool) string {
-	sum := sha256.Sum256([]byte(issuer))
-	name := "authkit_rt_" + hex.EncodeToString(sum[:16])
-	if secure {
-		name = "__Host-" + name
-	}
-	return name
 }
 
 // TenantRefreshCookieName isolates browser sessions for one issuer and tenant.
@@ -151,14 +142,4 @@ func refreshCookieCandidate(r *http.Request, variants ...CookieVariant) (string,
 		}
 	}
 	return "", false
-}
-
-// isRefreshCookieName reports whether name is a registered refresh cookie.
-func isRefreshCookieName(name string) bool {
-	for _, v := range CookieRegistry {
-		if v.Kind == CookieRefresh && !v.Current && v.Name == name {
-			return true
-		}
-	}
-	return false
 }

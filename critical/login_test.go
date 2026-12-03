@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -137,115 +136,6 @@ func TestCriticalPasswordAdmission(t *testing.T) {
 			t.Fatal("identifier budget allowed duplicate external delivery")
 		}
 	})
-	t.Run("AK-J04-C07_identifier_budget_spans_addresses_and_treats_missing_accounts_alike", func(t *testing.T) {
-		for _, store := range []struct {
-			name string
-			deps []authtest.Option
-		}{
-			{"memory", nil},
-			{"redis", []authtest.Option{authtest.WithDeps(func(d *authkit.Deps) { d.Redis = realRedis(t) })}},
-		} {
-			t.Run(store.name, func(t *testing.T) {
-				g := newFixture(t, append([]authtest.Option{authtest.WithConfig(func(c *authkit.Config) {
-					c.HTTP.DirectPeerIP = false
-					c.HTTP.TrustedProxies = []string{"127.0.0.0/8"}
-					config.Tune(c, func(tn *config.Tuning) {
-						tn.RateLimits["password_login_identifier"] = config.RateLimit{Limit: 2, Window: time.Hour}
-					})
-				})}, store.deps...)...)
-				u, other, taken := g.user(t), g.user(t), g.user(t)
-				phone, err := g.auth.CreateUser(t.Context(), iam.NewUser{Phone: "+12025550179", PhoneVerified: true, Username: "budgetphone", Password: authtest.Password})
-				noError(t, err)
-				// Each request comes from a new /64, so only the identifier budget can refuse it.
-				addresses := 0
-				login := func(identifier, password string) response {
-					addresses++
-					r, err := g.requestHeaders(t.Context(), "POST", "/password/login", "", map[string]string{"identifier": identifier, "password": password},
-						http.Header{"X-Forwarded-For": {fmt.Sprintf("2001:db8:%x::1", addresses)}})
-					noError(t, err)
-					return r
-				}
-				want := map[string]any{"action": "password_login_identifier", "allowed": false, "reason": "limit_exceeded", "limit": 2.0, "remaining": 0.0, "window_seconds": 3600.0, "cooldown_seconds": nil}
-				refused := func(r response) {
-					t.Helper()
-					r.want(t, http.StatusTooManyRequests, "rate_limited")
-					if r.header.Get("Retry-After") == "" {
-						t.Fatal("identifier refusal omitted Retry-After")
-					}
-					var env iam.ErrorEnvelope
-					decode(t, r.body, &env)
-					delete(env.Error.Metadata, "retry_after_seconds")
-					delete(env.Error.Metadata, "next_allowed_at")
-					if !reflect.DeepEqual(env.Error.Metadata, want) {
-						t.Fatalf("identifier refusal = %v, want %v", env.Error.Metadata, want)
-					}
-				}
-
-				// Every kind of identifier, in any spelling, with or without an account:
-				// right passwords spend nothing, and the third wrong one is refused alike.
-				for _, c := range []struct{ first, second, probe, password string }{
-					{u.Email, strings.ToUpper(u.Email), " " + u.Email + " ", u.Password},
-					{u.Username, strings.ToUpper(u.Username), u.Username, u.Password},
-					{*phone.Phone, *phone.Phone, " " + *phone.Phone, authtest.Password},
-					{"missing-person@example.com", "MISSING-PERSON@EXAMPLE.COM", "missing-person@example.com", ""},
-					{"missingperson", "MissingPerson", "missingperson", ""},
-					{"+12025550180", "+12025550180", "+12025550180", ""},
-				} {
-					if c.password != "" {
-						login(c.first, c.password).want(t, http.StatusOK, "")
-						login(c.second, c.password).want(t, http.StatusOK, "")
-					}
-					login(c.first, "wrong-password").want(t, http.StatusUnauthorized, "invalid_credentials")
-					login(c.second, "wrong-password").want(t, http.StatusUnauthorized, "invalid_credentials")
-					refused(login(c.probe, "wrong-password"))
-					if c.password != "" {
-						refused(login(c.first, c.password))
-					}
-				}
-
-				// A pending sign-up's password proves no account, so signing in with it
-				// counts, whether or not an account holds the address.
-				const pending = "Pending-guess-password-6"
-				for i, address := range []string{taken.Email, "pending-person@example.com"} {
-					g.call(t, "POST", "/register", "", map[string]string{"identifier": address, "username": fmt.Sprintf("pendingguess%d", i), "password": pending}).want(t, http.StatusAccepted, "")
-					for range 2 {
-						r := login(address, pending)
-						r.want(t, http.StatusOK, "")
-						var out signInResult
-						decode(t, r.body, &out)
-						if out.Status != "verification_required" || out.Tokens != nil {
-							t.Fatalf("pending password for %s answered %s", address, r.body)
-						}
-					}
-					refused(login(address, pending))
-				}
-
-				// While the email is refused, a reset works but does not lift it, a code
-				// still signs in, and another account keeps its own budget.
-				const changed = "Budget-reset-password-5"
-				g.call(t, "POST", "/password/reset/confirm", "", map[string]string{"token": g.resetProof(t, u.Email), "new_password": changed}).want(t, http.StatusNoContent, "")
-				refused(login(u.Email, changed))
-				tokensFrom(t, g.confirmCode(t, "/passwordless/confirm", "", g.passwordlessProof(t, u.Email, "code")), u.ID)
-				tokensFrom(t, login(other.Email, other.Password), other.ID)
-
-				// A spent budget frees itself as its window passes.
-				h := newFixture(t, append([]authtest.Option{authtest.WithConfig(func(c *authkit.Config) {
-					config.Tune(c, func(tn *config.Tuning) {
-						tn.RateLimits["password_login_identifier"] = config.RateLimit{Limit: 1, Window: 5 * time.Second}
-					})
-				})}, store.deps...)...)
-				v := h.user(t)
-				h.call(t, "POST", "/password/login", "", map[string]string{"identifier": v.Email, "password": "wrong-password"}).want(t, http.StatusUnauthorized, "invalid_credentials")
-				h.call(t, "POST", "/password/login", "", map[string]string{"identifier": v.Email, "password": v.Password}).want(t, http.StatusTooManyRequests, "rate_limited")
-				var r response
-				eventually(t, "the spent identifier budget to recover", func() bool {
-					r = h.call(t, "POST", "/password/login", "", map[string]string{"identifier": v.Email, "password": v.Password})
-					return r.status != http.StatusTooManyRequests
-				})
-				tokensFrom(t, r, v.ID)
-			})
-		}
-	})
 	t.Run("AK-J04-C08_account_state_shows_only_after_the_password_is_proved", func(t *testing.T) {
 		g := newFixture(t, authtest.WithConfig(func(c *authkit.Config) {
 			config.Tune(c, func(tn *config.Tuning) {
@@ -346,6 +236,36 @@ func TestCriticalPasswordAdmission(t *testing.T) {
 			t.Fatalf("wrong password for a missing account answered in %s, for an account in %s", fastest[identifiers[1]], fastest[identifiers[0]])
 		}
 	})
+	t.Run("AK-J04-C10_password_budget_is_per_address_so_no_stranger_locks_an_account_out", func(t *testing.T) {
+		// The shipped limits, with three passwords per client address.
+		g := newFixture(t, behindProxy(map[string]config.RateLimit{"password_login": {Limit: 3, Window: time.Hour}}),
+			authtest.WithConfig(func(c *authkit.Config) { config.Tune(c, func(tn *config.Tuning) { tn.NoRateLimits = false }) }))
+		u := g.user(t)
+		login := func(address, identifier, password string) response {
+			return g.from(t, address, "/password/login", map[string]string{"identifier": identifier, "password": password})
+		}
+		// Strangers guess from many addresses, each its own /64: every guess
+		// is only wrong, and the owner still signs in by email and username.
+		for i := range 30 {
+			login(fmt.Sprintf("2001:db8:%x::1", i+1), u.Email, "wrong-password").want(t, http.StatusUnauthorized, "invalid_credentials")
+		}
+		tokensFrom(t, login("198.51.100.40", u.Email, u.Password), u.ID)
+		tokensFrom(t, login("198.51.100.41", u.Username, u.Password), u.ID)
+
+		// The guessing address alone is refused, its right password too.
+		for range 3 {
+			login("203.0.113.40", u.Email, "wrong-password").want(t, http.StatusUnauthorized, "invalid_credentials")
+		}
+		login("203.0.113.40", u.Email, u.Password).want(t, http.StatusTooManyRequests, "rate_limited")
+		tokensFrom(t, login("198.51.100.42", u.Email, u.Password), u.ID)
+
+		// An IPv6 client is its /64.
+		for i := range 3 {
+			login(fmt.Sprintf("2001:db8:40:1::%x", i+1), u.Email, "wrong-password").want(t, http.StatusUnauthorized, "invalid_credentials")
+		}
+		login("2001:db8:40:1:ffff:ffff:ffff:ffff", u.Email, u.Password).want(t, http.StatusTooManyRequests, "rate_limited")
+		tokensFrom(t, login("2001:db8:40:2::1", u.Email, u.Password), u.ID)
+	})
 }
 
 func TestCriticalUnprovenPasswordSignIn(t *testing.T) {
@@ -430,20 +350,9 @@ func deviceFixture(t *testing.T) *fixture {
 func (f *fixture) deviceStep(t *testing.T, u authtest.User) (deviceStep, string) {
 	t.Helper()
 	// A cookieless native client is deliberately recognized by its address.
-	// Obtain a fresh server-issued device cookie for a distinct browser, then
-	// present it with this account's password. The cookie itself grants nothing.
-	probe := f.call(t, "POST", "/password/login", "", map[string]string{"identifier": "new-browser-probe@example.com", "password": "invalid-password"})
-	probe.want(t, http.StatusUnauthorized, "invalid_credentials")
-	var sentCookies []string
-	for _, cookie := range (&http.Response{Header: probe.header}).Cookies() {
-		if cookie.Value != "" && cookie.MaxAge >= 0 {
-			sentCookies = append(sentCookies, cookie.Name+"="+cookie.Value)
-		}
-	}
-	cookie := strings.Join(sentCookies, "; ")
-	if cookie == "" {
-		t.Fatal("server did not issue the new device's opaque cookie")
-	}
+	// Present a distinct browser's server-issued device cookie with this
+	// account's password. The cookie itself grants nothing.
+	cookie := f.browser(t)
 	r, err := f.requestHeaders(t.Context(), "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}, http.Header{"Cookie": {cookie}})
 	noError(t, err)
 	r.want(t, http.StatusOK, "")
