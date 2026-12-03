@@ -130,13 +130,14 @@ func (k signingKey) sign(t *testing.T, alg string, header, claims map[string]any
 }
 
 // writeSigningKeys writes dir's keys.json: signing keys in order, the first
-// the default, then verify-only keys. A key of its type's default algorithm
-// (RS256, ES256, EdDSA, an ML-DSA key's parameter set) names none.
+// the default, then verify-only keys. A signing key of its type's default
+// algorithm (RS256, ES256, EdDSA, an ML-DSA key's parameter set) names none;
+// a verify-only key always names its own.
 func writeSigningKeys(t *testing.T, dir string, signing, verifyOnly []signingKey) {
 	t.Helper()
 	entry := func(k signingKey, member, pemText string) map[string]any {
 		e := map[string]any{"kid": k.kid, member: pemText}
-		if k.alg == "PS256" || k.alg == "ES384" {
+		if k.alg == "PS256" || k.alg == "ES384" || member == "public_key_pem" {
 			e["alg"] = k.alg
 		}
 		return e
@@ -157,6 +158,12 @@ func writeSigningKeys(t *testing.T, dir string, signing, verifyOnly []signingKey
 // keys.Watch, at an issuer of its own: as.URL.
 func algorithmFixture(t *testing.T, dir string, options ...authtest.Option) (*fixture, *authtest.AuthorizationServer) {
 	t.Helper()
+	return issuerFixture(t, watchKeys(t, dir), options...)
+}
+
+// issuerFixture serves an AuthKit signing with src at an issuer of its own.
+func issuerFixture(t *testing.T, src keys.Source, options ...authtest.Option) (*fixture, *authtest.AuthorizationServer) {
+	t.Helper()
 	var selected atomic.Pointer[http.Handler]
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h := selected.Load(); h != nil {
@@ -166,7 +173,6 @@ func algorithmFixture(t *testing.T, dir string, options ...authtest.Option) (*fi
 		http.Error(w, "starting", http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(front.Close)
-	src := watchKeys(t, dir)
 	f := newFixture(t, append([]authtest.Option{
 		authtest.WithConfig(func(c *authkit.Config) { c.Issuer = front.URL }),
 		authtest.WithDeps(func(d *authkit.Deps) { d.KeySource = src }),
@@ -175,6 +181,21 @@ func algorithmFixture(t *testing.T, dir string, options ...authtest.Option) (*fi
 	selected.Store(&h)
 	return f, authtest.Attach(t, f.auth, front)
 }
+
+func (k signingKey) signer(t *testing.T) keys.Signer {
+	t.Helper()
+	s, err := keys.SignerFromKey(k.kid, k.alg, k.private)
+	noError(t, err)
+	return s
+}
+
+// switchableKeys is a key source a test replaces whole, as a host's own
+// source (a KMS) may change under AuthKit.
+type switchableKeys struct{ cur atomic.Pointer[keys.Static] }
+
+func (s *switchableKeys) set(signers ...keys.Signer)            { s.cur.Store(&keys.Static{Signing: signers}) }
+func (s *switchableKeys) Signers() []keys.Signer                { return s.cur.Load().Signers() }
+func (s *switchableKeys) VerifyKeys() map[string]keys.PublicKey { return s.cur.Load().VerifyKeys() }
 
 // publishedKey is one JWKS member, as a verifier reads it.
 type publishedKey struct {
@@ -702,6 +723,175 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 				t.Errorf("a %s token by its keygen key does not verify: %v", e.Alg, err)
 			}
 		}
+	})
+
+	t.Run("AK-J55-C11_a_refresh_that_cannot_sign_refuses_without_rotating_and_its_token_refreshes_once_it_can", func(t *testing.T) {
+		rs, es := newSigningKey(t, "rs-refresh", "RS256"), newSigningKey(t, "es-refresh", "ES256")
+		src := &switchableKeys{}
+		src.set(rs.signer(t), es.signer(t))
+		f, as := issuerFixture(t, src, authtest.WithConfig(func(c *authkit.Config) {
+			c.AuthorizationServer.Clients = []authkit.OAuthClientConfig{{ID: "web", SecretSHA256: authtest.ClientSecretSHA256(secret), RedirectURIs: []string{redirect},
+				GrantTypes: []authkit.OAuthGrantType{authkit.GrantAuthorizationCode, authkit.GrantRefreshToken}, IDTokenSignedResponseAlg: "ES256"}}
+		}))
+		key := authtest.NewDPoPKey(t)
+		tokens := as.Authorize(t, f.user(t), authtest.CodeFlow{ClientID: "web", ClientSecret: secret, RedirectURI: redirect, Scopes: []string{"openid"}, DPoP: key})
+		refresh := func() (int, oauthAnswer) {
+			status, body := as.Token(t, authtest.TokenRequest{ClientID: "web", ClientSecret: secret, DPoP: key,
+				Params: url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}}})
+			var answer oauthAnswer
+			_ = json.Unmarshal(body, &answer)
+			return status, answer
+		}
+		src.set(rs.signer(t)) // the client's ES256 key is gone
+		if status, answer := refresh(); status == http.StatusOK || answer.AccessToken != "" {
+			t.Fatalf("a refresh whose ID token no key signs answered %d", status)
+		}
+		src.set(rs.signer(t), es.signer(t))
+		status, answer := refresh()
+		if status != http.StatusOK || answer.RefreshToken == "" || !signedBy(t, answer.IDToken, es) {
+			t.Fatalf("the refresh token did not refresh once its key was back: %d %+v", status, answer)
+		}
+	})
+
+	t.Run("AK-J55-C12_a_back_channel_logout_is_signed_in_the_algorithm_its_client_has_when_it_is_sent", func(t *testing.T) {
+		es, ed := newSigningKey(t, "es-logout", "ES256"), newSigningKey(t, "ed-logout", "EdDSA")
+		dir := t.TempDir()
+		writeSigningKeys(t, dir, []signingKey{es, ed}, nil)
+		received := make(chan string, 4)
+		receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.ParseForm() == nil {
+				received <- r.PostForm.Get("logout_token")
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(receiver.Close)
+		var merchant iam.Persona
+		f, as := algorithmFixture(t, dir, authtest.WithConfig(func(c *authkit.Config) {
+			merchant = c.Roles.Persona("merchant", authkit.OAuthClients).Persona
+		}))
+		owner := iam.UserSubject(f.user(t).ID)
+		g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
+		noError(t, err)
+		ref := iam.GroupByID(g.ID)
+		c, err := f.auth.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), ref, iam.NewOAuthClient{ClientName: "Shop", RedirectURIs: []string{redirect},
+			TokenEndpointAuthMethod: iam.OAuthClientSecretBasic, Scope: "openid", BackchannelLogoutURI: receiver.URL + "/logout", IDTokenSignedResponseAlg: "ES256"})
+		noError(t, err)
+		u := f.user(t)
+		as.AuthorizeAs(t, authtest.SignIn(t, f.auth, u), authtest.CodeFlow{ClientID: c.ClientID, ClientSecret: *c.ClientSecret, RedirectURI: redirect,
+			Scopes: []string{"openid"}, Consent: true, DPoP: authtest.NewDPoPKey(t)})
+		// The logout is queued while River is stopped; the client then moves to EdDSA.
+		noError(t, f.auth.RevokeConsent(t.Context(), u.ID, c.ClientID))
+		eddsa := "EdDSA"
+		_, err = f.auth.UpdateGroupOAuthClient(t.Context(), iam.SystemIdentity(), ref, c.ClientID, iam.OAuthClientUpdate{IDTokenSignedResponseAlg: &eddsa})
+		noError(t, err)
+		noError(t, f.auth.Start(t.Context()))
+		select {
+		case token := <-received:
+			if !signedBy(t, token, ed) {
+				h, _ := jwtParts(t, token)
+				t.Fatalf("the logout token was signed %v, not in the client's EdDSA", h)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("no back-channel logout arrived")
+		}
+	})
+
+	t.Run("AK-J55-C13_a_keys_json_reload_dropping_an_algorithm_a_recipient_names_is_refused_and_reported_by_a_probe", func(t *testing.T) {
+		es, ed, rs := newSigningKey(t, "es-guard", "ES256"), newSigningKey(t, "ed-guard", "EdDSA"), newSigningKey(t, "rs-guard", "RS256")
+		dir := t.TempDir()
+		writeSigningKeys(t, dir, []signingKey{es, ed, rs}, nil)
+		var merchant iam.Persona
+		f, as := algorithmFixture(t, dir, authtest.WithConfig(func(c *authkit.Config) {
+			merchant = c.Roles.Persona("merchant", authkit.OAuthClients).Persona
+			c.AuthorizationServer.Clients = []authkit.OAuthClientConfig{{ID: "es-web", SecretSHA256: authtest.ClientSecretSHA256(secret),
+				RedirectURIs: []string{redirect}, IDTokenSignedResponseAlg: "ES256"}}
+		}))
+		noError(t, f.auth.Start(t.Context()))
+		owner := iam.UserSubject(f.user(t).ID)
+		g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
+		noError(t, err)
+		_, err = f.auth.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.NewOAuthClient{ClientName: "Shop",
+			RedirectURIs: []string{redirect}, TokenEndpointAuthMethod: iam.OAuthClientSecretBasic, Scope: "openid", IDTokenSignedResponseAlg: "EdDSA"})
+		noError(t, err)
+		probe := func() error {
+			for _, p := range f.auth.Probes() {
+				if p.Name == "authkit_signing_keys" {
+					return p.Check(t.Context())
+				}
+			}
+			t.Fatal("no authkit_signing_keys probe")
+			return nil
+		}
+		noError(t, probe())
+		u := f.user(t)
+		mintedBy := func(k signingKey) bool {
+			minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+			noError(t, err)
+			return signedBy(t, minted.Value, k)
+		}
+		var last time.Time
+		every := func(ready func() bool) func() bool {
+			return func() bool {
+				if time.Since(last) < 250*time.Millisecond {
+					return false
+				}
+				last = time.Now()
+				return ready()
+			}
+		}
+		for _, drop := range []struct {
+			keys []signingKey
+			alg  string
+			kept signingKey
+		}{{[]signingKey{ed, rs}, "ES256", es}, {[]signingKey{es, rs}, "EdDSA", ed}} {
+			writeSigningKeys(t, dir, drop.keys, nil)
+			eventually(t, "a probe reporting the reload refused for "+drop.alg, every(func() bool {
+				err := probe()
+				return err != nil && strings.Contains(err.Error(), drop.alg)
+			}))
+			if _, ok := publishedKeys(t, as)[drop.kept.kid]; !ok {
+				t.Errorf("a refused reload dropped %s from JWKS", drop.kept.kid)
+			}
+			if !mintedBy(es) {
+				t.Error("a refused reload changed the first key")
+			}
+			if err := f.auth.Ready(t.Context()); err != nil {
+				t.Errorf("a refused reload made the deployment unready: %v", err)
+			}
+		}
+		writeSigningKeys(t, dir, []signingKey{rs, es, ed}, nil)
+		eventually(t, "a reload keeping every named algorithm taking effect", every(func() bool { return mintedBy(rs) }))
+		noError(t, probe())
+	})
+
+	t.Run("AK-J55-C14_an_RSA_verify_only_key_names_its_algorithm", func(t *testing.T) {
+		pss, es := newSigningKey(t, "ps-retired", "PS256"), newSigningKey(t, "es-now", "ES256")
+		dir := t.TempDir()
+		// An RSA key may have signed any of RS* and PS*: without alg it is refused.
+		data, err := json.Marshal(map[string]any{
+			"signing_keys": []map[string]string{{"kid": es.kid, "private_key_pem": es.privatePEM(t)}},
+			"verify_keys":  []map[string]string{{"kid": pss.kid, "public_key_pem": pss.publicPEM(t)}},
+		})
+		noError(t, err)
+		writeKeyFile(t, dir, "keys.json", data, 0o600)
+		if src, err := keys.Watch(dir, nil); err == nil {
+			src.Close()
+			t.Fatal("an RSA verify-only key naming no alg was accepted")
+		}
+		writeSigningKeys(t, dir, []signingKey{es}, []signingKey{pss})
+		f, as := algorithmFixture(t, dir)
+		if k := publishedKeys(t, as)[pss.kid]; k.Alg != "PS256" {
+			t.Errorf("JWKS publishes the retired PS256 key as %q", k.Alg)
+		}
+		minted, err := f.auth.MintAccessToken(t.Context(), f.user(t).ID, iam.AccessTokenOptions{})
+		noError(t, err)
+		_, claims := jwtParts(t, minted.Value)
+		header := map[string]any{"typ": "access+jwt"}
+		if _, err := verifyToken(t, f.auth, pss.sign(t, "PS256", header, claims)); err != nil {
+			t.Errorf("the retired PS256 key's token does not verify: %v", err)
+		}
+		_, err = verifyToken(t, f.auth, pss.sign(t, "RS256", header, claims))
+		expectTokenError(t, err, "invalid_token")
 	})
 }
 

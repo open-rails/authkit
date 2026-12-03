@@ -253,5 +253,9 @@
   "AK-J55-C07": "moving an ML-DSA-65 key ahead of an ES256 one in keys.json switches newly issued access tokens, and the ID tokens of a client naming no algorithm when no key has RS256, within the reload window; tokens issued before still verify",
   "AK-J55-C08": "a remote application whose JWKS publishes an AKP key has its ML-DSA-65 tokens accepted, and a private_key_jwt group client authenticates at the token endpoint with an ML-DSA-65 assertion its jwks_uri's AKP key verifies",
   "AK-J55-C09": "a group client registered with no algorithm reads back with id_token_signed_response_alg null, and written back field for field still follows the default: its ID tokens change algorithm when another key moves first",
-  "AK-J55-C10": "keygen makes a seed-only PKCS #8 signing key for every algorithm; a keys.json of them loads and each key's token verifies"
+  "AK-J55-C10": "keygen makes a seed-only PKCS #8 signing key for every algorithm; a keys.json of them loads and each key's token verifies",
+  "AK-J55-C11": "a refresh whose tokens no signing key can sign is refused without rotating its family, and the same refresh token refreshes once the key is back",
+  "AK-J55-C12": "a back-channel logout queued for a group client is signed in the algorithm the client has when it is sent",
+  "AK-J55-C13": "a keys.json reload dropping the algorithm a declared or group client names is refused, keeping the last good keys and JWKS while the deployment stays ready, and an authkit_signing_keys probe names the algorithm; a reload keeping every named algorithm takes effect and clears it",
+  "AK-J55-C14": "an RSA verify-only key in keys.json must name its alg: one without is refused, and a retired PS256 key keeps verifying its PS256 tokens, published as PS256"
 }
