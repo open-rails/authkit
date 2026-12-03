@@ -392,6 +392,145 @@ func TestCriticalRuntime(t *testing.T) {
 			noError(t, client.Close(context.Background()))
 		}
 	})
+	t.Run("AK-J01-C10_development_keys_from_before_v1_65_are_rewritten", func(t *testing.T) {
+		f := newFixture(t)
+		logs := &logRecords{}
+		deps := f.deps
+		deps.KeySource, deps.Logger = nil, slog.New(logs)
+		local := f.cfg
+		local.Issuer, local.FrontendURL = "http://localhost:4781", ""
+		dir := developmentKeyDir(t, local.Issuer)
+		writeKeyFile(t, dir, "keys.json", singleKeyJSON(t, "dev-1700000000", true), 0o600)
+
+		// Two starters at once rewrite the file to the same keys.
+		clients, errs := make([]*authkit.Client, 2), make([]error, 2)
+		var starting sync.WaitGroup
+		for i := range clients {
+			starting.Go(func() { clients[i], errs[i] = authkit.New(t.Context(), local, deps) })
+		}
+		starting.Wait()
+		for i, c := range clients {
+			if errs[i] != nil {
+				t.Fatalf("starter %d: %v", i, errs[i])
+			}
+			t.Cleanup(func() { _ = c.Close(context.Background()) })
+		}
+		user := authtest.NewUser(t, clients[0])
+		for i, c := range clients {
+			token, err := c.MintAccessToken(t.Context(), user.ID, iam.AccessTokenOptions{})
+			noError(t, err)
+			if _, err := verifyToken(t, clients[1-i], token.Value); err != nil {
+				t.Fatalf("starter %d's token does not verify at the other: %v", i, err)
+			}
+		}
+		rewrites := func() int {
+			return len(slices.DeleteFunc(logs.messages(), func(m string) bool { return !strings.Contains(m, "rewrote development keys.json from before v1.65") }))
+		}
+		if n := rewrites(); n < 1 || n > len(clients) {
+			t.Fatalf("%d rewrites logged for %d starters", n, len(clients))
+		}
+
+		// ML-DSA-65 signs first, then the old RSA key under its kid, still
+		// marked as development keys.
+		src := watchKeys(t, dir)
+		if algs := keys.Algorithms(src); !slices.Equal(algs, []string{"ML-DSA-65", "RS256"}) {
+			t.Fatalf("rewritten development keys sign %v, want ML-DSA-65 then RS256", algs)
+		}
+		if kid := keys.SignerFor(src, "RS256").KID(); kid != "dev-1700000000" {
+			t.Fatalf("the RSA key is under kid %q, want its own", kid)
+		}
+		if !src.(*keys.FileSource).Development() {
+			t.Fatal("the rewritten keys lost their development mark")
+		}
+
+		// A restart leaves the rewritten file alone.
+		rewritten, err := os.ReadFile(filepath.Join(dir, "keys.json"))
+		noError(t, err)
+		logged := rewrites()
+		restarted, err := authkit.New(t.Context(), local, deps)
+		noError(t, err)
+		noError(t, restarted.Close(context.Background()))
+		again, err := os.ReadFile(filepath.Join(dir, "keys.json"))
+		noError(t, err)
+		if string(again) != string(rewritten) || rewrites() != logged {
+			t.Fatal("a restart rewrote development keys already in the new shape")
+		}
+	})
+	t.Run("AK-J01-C11_keys_from_before_v1_65_are_refused_naming_the_fix", func(t *testing.T) {
+		f := newFixture(t)
+		deps := f.deps
+		deps.KeySource = nil
+		local := f.cfg
+		local.Issuer, local.FrontendURL = "http://localhost:4782", ""
+		refusesWithFix := func(t *testing.T, err error, file string) {
+			t.Helper()
+			if err == nil {
+				t.Fatalf("keys.json before v1.65 at %s was accepted", file)
+			}
+			for _, want := range []string{file, "AuthKit v1.65.0", "github.com/open-rails/authkit/cmd/keygen", "delete a development issuer's key directory"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("refusal %q does not name %q", err, want)
+				}
+			}
+		}
+
+		// Unmarked keys in a loopback issuer's development directory (from
+		// releases before v1.54) refuse startup and stay as they are.
+		dir := developmentKeyDir(t, local.Issuer)
+		unmarked := singleKeyJSON(t, "dev-1600000000", false)
+		writeKeyFile(t, dir, "keys.json", unmarked, 0o600)
+		client, err := authkit.New(t.Context(), local, deps)
+		if client != nil {
+			_ = client.Close(context.Background())
+		}
+		refusesWithFix(t, err, filepath.Join(dir, "keys.json"))
+		if kept, err := os.ReadFile(filepath.Join(dir, "keys.json")); err != nil || string(kept) != string(unmarked) {
+			t.Fatalf("refused keys were changed: %v", err)
+		}
+
+		// keys.Watch and keys.ParseJSON rewrite nothing, development keys
+		// included.
+		for _, development := range []bool{false, true} {
+			provisioned := t.TempDir()
+			doc := singleKeyJSON(t, "provisioned", development)
+			writeKeyFile(t, provisioned, "keys.json", doc, 0o600)
+			_, err := keys.Watch(provisioned, nil)
+			refusesWithFix(t, err, filepath.Join(provisioned, "keys.json"))
+			_, err = keys.ParseJSON(doc)
+			refusesWithFix(t, err, "")
+		}
+	})
+}
+
+// developmentKeyDir is a loopback issuer's development key directory under
+// a new XDG_STATE_HOME.
+func developmentKeyDir(t *testing.T, issuer string) string {
+	t.Helper()
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	id := sha256.Sum256([]byte(issuer))
+	dir := filepath.Join(state, "authkit", "development", hex.EncodeToString(id[:]))
+	noError(t, os.MkdirAll(dir, 0o700))
+	return dir
+}
+
+// singleKeyJSON is keys.json in its shape before v1.65: an RSA key under kid,
+// marked as AuthKit-generated development keys when development.
+func singleKeyJSON(t *testing.T, kid string, development bool) []byte {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	noError(t, err)
+	doc := map[string]any{
+		"active_key_id":          kid,
+		"active_private_key_pem": string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
+		"public_keys":            map[string]string{},
+	}
+	if development {
+		doc["development"] = true
+	}
+	data, err := json.Marshal(doc)
+	noError(t, err)
+	return data
 }
 
 // logRecords is a slog.Handler keeping every record's message.

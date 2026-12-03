@@ -95,23 +95,44 @@ func (d *developmentKeys) report(log *slog.Logger) {
 // O_EXCL file to concurrent starters, and leaves no stale lock after a crash.
 // created is false when another starter published first.
 func createDevelopmentKey(path string, data []byte) (created bool, _ error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return false, err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".authkit-key-*")
+	staged, err := stageDevelopmentKey(path, data)
 	if err != nil {
 		return false, err
 	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	err = errors.Join(err, f.Close())
-	if err != nil {
-		return false, err
-	}
-	if err = os.Link(f.Name(), path); errors.Is(err, os.ErrExist) {
+	defer os.Remove(staged)
+	if err = os.Link(staged, path); errors.Is(err, os.ErrExist) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// replaceDevelopmentKey atomically replaces path with a complete private
+// file holding data.
+func replaceDevelopmentKey(path string, data []byte) error {
+	staged, err := stageDevelopmentKey(path, data)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(staged)
+	return os.Rename(staged, path)
+}
+
+// stageDevelopmentKey writes data, synced, to a new private file beside path
+// and returns its name; the caller removes it.
+func stageDevelopmentKey(path string, data []byte) (string, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".authkit-key-*")
+	if err != nil {
+		return "", err
+	}
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }

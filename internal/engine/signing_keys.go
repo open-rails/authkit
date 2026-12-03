@@ -2,7 +2,12 @@ package engine
 
 import (
 	"context"
+	"crypto/hkdf"
+	"crypto/mldsa"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -37,6 +42,10 @@ func signingKeys(dev *developmentKeys, log *slog.Logger) (*keys.FileSource, erro
 		}
 	} else if err != nil {
 		return nil, fmt.Errorf("authkit: read signing key directory %s: %w", dev.dir, err)
+	} else if dev.local {
+		if err := dev.rewriteSingleKey(log); err != nil {
+			return nil, err
+		}
 	}
 	if dev.local {
 		if err := generateTOTPKey(dev); err != nil {
@@ -68,6 +77,51 @@ func developmentKeysJSON() ([]byte, error) {
 		signing = append(signing, e)
 	}
 	return json.Marshal(map[string]any{"development": true, "signing_keys": signing, "verify_keys": []any{}})
+}
+
+// rewriteSingleKey rewrites development keys AuthKit generated before v1.65,
+// in keys.json's single-key shape: an ML-DSA-65 key first, then the old RSA
+// key under its kid. The ML-DSA-65 key is derived from the RSA key, which is
+// as secret, so starters at once write the same file. Anything else is left
+// for keys.Watch to refuse.
+func (d *developmentKeys) rewriteSingleKey(log *slog.Logger) error {
+	data, err := keyfile.Read(log, d.dir, "keys.json")
+	if err != nil {
+		return nil
+	}
+	old, single := keyfile.ParseSingleKey(data)
+	if !single || !old.Development {
+		return nil
+	}
+	kept, err := keys.SignerFromPEM(old.ActiveKeyID, "", []byte(old.ActivePrivateKeyPEM))
+	if err != nil {
+		return nil
+	}
+	seed, err := hkdf.Key(sha256.New, []byte(old.ActivePrivateKeyPEM), nil, "authkit development ML-DSA-65 key", 32)
+	if err != nil {
+		return err
+	}
+	key, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), seed)
+	if err != nil {
+		return err
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return err
+	}
+	signing := []keyfile.SigningEntry{
+		{KID: old.ActiveKeyID + "-ml-dsa-65", Alg: "ML-DSA-65", PrivateKeyPEM: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))},
+		{KID: old.ActiveKeyID, Alg: kept.Algorithm(), PrivateKeyPEM: old.ActivePrivateKeyPEM},
+	}
+	rewritten, err := json.Marshal(map[string]any{"development": true, "signing_keys": signing, "verify_keys": []any{}})
+	if err != nil {
+		return err
+	}
+	if err := replaceDevelopmentKey(filepath.Join(d.dir, "keys.json"), rewritten); err != nil {
+		return fmt.Errorf("authkit: rewrite development keys.json under %s: %w", d.dir, err)
+	}
+	log.Info("authkit: rewrote development keys.json from before v1.65: an ML-DSA-65 key signs first, then the old key", "dir", d.dir, "kept_kid", old.ActiveKeyID)
+	return nil
 }
 
 // signer is the signing key for alg, "" the first; nil when there is none,

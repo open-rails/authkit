@@ -340,7 +340,7 @@ func loadFile(log *slog.Logger, path string) (*fileKeys, error) {
 	}
 	ks, development, err := parseJSON(data)
 	if err != nil {
-		return nil, fmt.Errorf("keys.json under %s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", filepath.Join(path, "keys.json"), err)
 	}
 	return &fileKeys{Static: ks, development: development}, nil
 }
@@ -350,9 +350,10 @@ func loadFile(log *slog.Logger, path string) (*fileKeys, error) {
 // algorithm, the first the default; and verify_keys, a list of {kid, alg,
 // public_key_pem}. alg is optional, a key's type default (RS256, ES256,
 // ES384, ES512 by curve, EdDSA, an ML-DSA key's parameter set), except on an
-// RSA verify-only key, which names its own. An unknown member, a key
-// outside the key policy or a document Validate refuses is an error, as is
-// one marked development (served only through Watch).
+// RSA verify-only key, which names its own. An unknown member, the shape
+// before v1.65 (active_key_id), a key outside the key policy or a document
+// Validate refuses is an error, as is one marked development (served only
+// through Watch).
 func ParseJSON(data []byte) (Static, error) {
 	ks, development, err := parseJSON(data)
 	if err == nil && development {
@@ -361,7 +362,13 @@ func ParseJSON(data []byte) (Static, error) {
 	return ks, err
 }
 
+// errSingleKey refuses keys.json's shape before v1.65.
+var errSingleKey = errors.New("active_key_id, active_private_key_pem and public_keys are keys.json's shape before AuthKit v1.65.0, which lists signing_keys and verify_keys instead (docs/keys.md): move the key into signing_keys as {kid, private_key_pem}, or make one with `go run github.com/open-rails/authkit/cmd/keygen@latest -alg ML-DSA-65 -kid <kid>`; or delete a development issuer's key directory, and AuthKit generates new keys")
+
 func parseJSON(data []byte) (Static, bool, error) {
+	if _, single := keyfile.ParseSingleKey(data); single {
+		return Static{}, false, errSingleKey
+	}
 	var doc struct {
 		SigningKeys []keyfile.SigningEntry `json:"signing_keys"`
 		VerifyKeys  []keyfile.VerifyEntry  `json:"verify_keys"`
