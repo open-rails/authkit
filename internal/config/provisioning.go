@@ -30,7 +30,7 @@ type ProvisioningTarget struct {
 	// which gets a full initial sync.
 	Name string `yaml:"name"`
 	// URL is the SCIM base URL, beneath which /Users and /Bulk are served
-	// ("https://billing.example.com/billing/v1/app/scim/v2"). Empty is an
+	// ("https://auth.partner.example/directory/scim/v2"). Empty is an
 	// in-process service provider: Deps.SCIMHandlers[Name].
 	URL string `yaml:"url"`
 	// BearerToken is a static credential sent as Authorization: Bearer.

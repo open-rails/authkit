@@ -15,9 +15,9 @@ What push, pull and in process show of an account: its id, its username (also th
 
 ```go
 cfg.Provisioning = []authkit.ProvisioningTarget{{
-	Name:        "billing",
-	URL:         "https://billing.example.com/billing/v1/app/scim/v2",
-	BearerToken: os.Getenv("BILLING_SCIM_TOKEN"),
+	Name:        "partner",
+	URL:         "https://auth.partner.example/directory/scim/v2",
+	BearerToken: os.Getenv("PARTNER_DIRECTORY_KEY"),
 }}
 ```
 
