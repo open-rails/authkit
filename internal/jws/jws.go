@@ -1,11 +1,16 @@
-// Package jws parses compact JWS strictly, for the JWTs clients sign with
-// their own keys (DPoP proofs, jwt-bearer assertions, device-key
-// capabilities): duplicate members, non-objects and trailing JSON are
-// refused, and only the algorithm each caller names verifies.
+// Package jws parses compact JWS strictly, for every JWT AuthKit verifies:
+// its own tokens, other issuers', and those clients sign with their own keys
+// (DPoP proofs, jwt-bearer assertions, device-key capabilities). Duplicate
+// members, non-objects, trailing JSON, non-string alg, kid or typ and any
+// critical header (RFC 7515 §4.1.11: AuthKit understands no extension) are
+// refused. A signature verifies only under an algorithm of jwa's table that
+// takes the key's type and parameters, and the key's own algorithm when it
+// is bound to one.
 package jws
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -16,7 +21,7 @@ import (
 	"io"
 	"strings"
 
-	jwt "github.com/golang-jwt/jwt/v5"
+	"github.com/open-rails/authkit/internal/jwa"
 )
 
 // ErrInvalid is any malformed or unverified JWS.
@@ -44,10 +49,58 @@ func Parse(compact string) (Parsed, error) {
 		return Parsed{}, ErrInvalid
 	}
 	signature, err := base64.RawURLEncoding.Strict().DecodeString(parts[2])
-	if err != nil {
+	if err != nil || !validHeader(header) {
 		return Parsed{}, ErrInvalid
 	}
 	return Parsed{Header: header, Claims: claims, signingInput: parts[0] + "." + parts[1], signature: signature}, nil
+}
+
+// validHeader: alg a string, kid and typ strings when present, and no crit.
+func validHeader(h map[string]json.RawMessage) bool {
+	if _, crit := h["crit"]; crit || !isString(h["alg"]) {
+		return false
+	}
+	for _, name := range []string{"kid", "typ"} {
+		if raw, ok := h[name]; ok && !isString(raw) {
+			return false
+		}
+	}
+	return true
+}
+
+func isString(raw json.RawMessage) bool {
+	var s string
+	return raw != nil && json.Unmarshal(raw, &s) == nil
+}
+
+// Alg, Kid and Typ are the header's; "" when absent.
+func (p Parsed) Alg() string { return String(p.Header["alg"]) }
+func (p Parsed) Kid() string { return String(p.Header["kid"]) }
+func (p Parsed) Typ() string { return String(p.Header["typ"]) }
+
+// Verify checks the signature by key under the header's alg: one of jwa's
+// algorithms that takes key's type and parameters, and keyAlg when key is
+// bound to one ("" binds none).
+func (p Parsed) Verify(key crypto.PublicKey, keyAlg string) error {
+	alg := p.Alg()
+	a, ok := jwa.Lookup(alg)
+	if !ok || keyAlg != "" && keyAlg != alg || !a.Verify(key, []byte(p.signingInput), p.signature) {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// ClaimSet decodes the claims, numbers as float64.
+func (p Parsed) ClaimSet() (map[string]any, error) {
+	out := make(map[string]any, len(p.Claims))
+	for name, raw := range p.Claims {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, ErrInvalid
+		}
+		out[name] = v
+	}
+	return out, nil
 }
 
 // VerifyEmbeddedES256 verifies an ES256 signature by the public P-256 key
@@ -55,7 +108,7 @@ func Parse(compact string) (Parsed, error) {
 // RFC 7638 thumbprint (unpadded base64url). It proves possession of that
 // key, nothing else.
 func (p Parsed) VerifyEmbeddedES256() (string, error) {
-	if String(p.Header["alg"]) != "ES256" {
+	if p.Alg() != "ES256" {
 		return "", ErrInvalid
 	}
 	jwk, err := Object(p.Header["jwk"])
@@ -69,7 +122,7 @@ func (p Parsed) VerifyEmbeddedES256() (string, error) {
 		return "", ErrInvalid
 	}
 	key, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{4}, xb...), yb...))
-	if err != nil || jwt.SigningMethodES256.Verify(p.signingInput, p.signature, key) != nil {
+	if err != nil || p.Verify(key, "ES256") != nil {
 		return "", ErrInvalid
 	}
 	// RFC 7638: lexicographic member order and only required public members.
@@ -78,12 +131,7 @@ func (p Parsed) VerifyEmbeddedES256() (string, error) {
 }
 
 // VerifyEdDSA verifies an EdDSA (Ed25519) signature by key.
-func (p Parsed) VerifyEdDSA(key ed25519.PublicKey) error {
-	if String(p.Header["alg"]) != "EdDSA" || len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, []byte(p.signingInput), p.signature) {
-		return ErrInvalid
-	}
-	return nil
-}
+func (p Parsed) VerifyEdDSA(key ed25519.PublicKey) error { return p.Verify(key, "EdDSA") }
 
 func decodeObject(encoded string) (map[string]json.RawMessage, error) {
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(encoded)

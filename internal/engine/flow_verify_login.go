@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/secret"
 )
@@ -39,7 +38,7 @@ const (
 // it went out.
 func (s *Engine) sendVerification(ctx context.Context, ch verificationChallenge, send func(code, linkToken string, expires time.Time) error) (string, error) {
 	if !s.useEphemeralStore() {
-		return "", jwt.ErrTokenUnverifiable
+		return "", authflow.ErrProofUnverifiable
 	}
 	if ch.UserID != "" {
 		version, err := s.q.UserCredentialVersion(ctx, ch.UserID)
@@ -102,10 +101,10 @@ func (ch verificationChallenge) names(identifier string) bool {
 // as password and provider login; a contact mutation returns contact_changed.
 func (s *Engine) ConfirmVerification(ctx context.Context, in authflow.VerificationInput) (authflow.LoginOutcome, error) {
 	if in.Token != "" && in.Code != "" || in.Token == "" && (in.Challenge == "" || in.Code == "") {
-		return authflow.LoginOutcome{}, jwt.ErrTokenInvalidClaims
+		return authflow.LoginOutcome{}, authflow.ErrProofMismatch
 	}
 	if !s.useEphemeralStore() {
-		return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 	}
 	handle := in.Challenge
 	if in.Token != "" {
@@ -134,7 +133,7 @@ func (s *Engine) ConfirmVerification(ctx context.Context, in authflow.Verificati
 		if in.Token == "" && s.recordFailedAttempt(ctx, keyVerificationFailures+ch.handle, ch.Kind.defaultTTL(), maxChallengeFailures) {
 			s.deleteVerification(ctx, ch)
 		}
-		return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 	}
 	var pending pendingChange
 	if ch.Kind.isRegister() {
@@ -143,7 +142,7 @@ func (s *Engine) ConfirmVerification(ctx context.Context, in authflow.Verificati
 		}
 		if !ok || pending.ID != ch.PendingID {
 			s.deleteVerification(ctx, ch)
-			return authflow.LoginOutcome{}, jwt.ErrTokenUnverifiable
+			return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 		}
 	}
 	if err := s.claimProof(ctx, keyVerification+ch.handle, ch.expected); err != nil {
@@ -206,5 +205,5 @@ func errOrUnverifiable(err error) error {
 	if err != nil {
 		return err
 	}
-	return jwt.ErrTokenUnverifiable
+	return authflow.ErrProofUnverifiable
 }

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/open-rails/authkit/internal/authflow"
@@ -92,7 +91,7 @@ func (s *Engine) PasswordLogin(ctx context.Context, in authflow.PasswordLoginInp
 		return out, err
 	}
 	out, err := s.finishFirstFactor(ctx, loginProof{Version: version, AuthenticatedAt: time.Now().UTC(), Input: loginSessionInput{UserID: u.ID, AuthMethods: []string{"pwd"}, Event: "password_login", UserAgent: in.UserAgent, IP: in.IP}})
-	if errors.Is(err, errmodel.ErrUserBanned) || errors.Is(err, jwt.ErrTokenUnverifiable) {
+	if errors.Is(err, errmodel.ErrUserBanned) || errors.Is(err, authflow.ErrProofUnverifiable) {
 		return s.rejectLogin(ctx, in, u.ID, loginRejection(err)), nil
 	}
 	return out, err

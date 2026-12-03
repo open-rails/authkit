@@ -10,6 +10,7 @@ import (
 	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/keys"
 	"github.com/open-rails/authkit/provider"
 )
 
@@ -53,7 +54,7 @@ func TestCriticalHTTPAdmission(t *testing.T) {
 		h, cl := jwtParts(t, session.AccessToken)
 		cl["exp"] = time.Now().Add(-2 * time.Minute).Unix()
 		cl["iat"] = time.Now().Add(-time.Hour).Unix()
-		expired := signJWT(t, f.deps.KeySource.ActiveSigner(), h, cl)
+		expired := signJWT(t, keys.SignerFor(f.deps.KeySource, ""), h, cl)
 		revoked := f.signIn(t, outsider)
 		claims, err := verifyToken(t, f.auth, revoked.AccessToken)
 		noError(t, err)

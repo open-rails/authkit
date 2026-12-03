@@ -57,6 +57,9 @@ type flowsBackend interface {
 	HasPassword(ctx context.Context, userID string) (bool, error)
 	HasProviderLink(ctx context.Context, userID, issuer, providerSlug string) (bool, error)
 	JWKS() keys.JWKS
+	// SigningAlgorithms are the signing keys' JWS algorithms, the first
+	// key's first.
+	SigningAlgorithms() []string
 	LinkSolanaWallet(ctx context.Context, userID string, output siws.SignInOutput) (authflow.SolanaLinkedAccount, error)
 	ListPasskeys(ctx context.Context, userID string) ([]iam.Passkey, error)
 	LogSessionFailed(ctx context.Context, userID string, sessionID string, reason *string, ip *string, ua *string)

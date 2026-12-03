@@ -1,14 +1,13 @@
 // Package jose is AuthKit's JWT mechanics: signing with a keys.Signer,
-// signature verification, the token types, claim readers, sender-binding
-// (cnf) claims and JWKS serving. golang-jwt stays behind it, out of the public
-// API. It holds no policy: which issuers, audiences and token profiles are
-// trusted is verify's and the engine's.
+// signature verification through jws and jwa, the token types, claim
+// readers, sender-binding (cnf) claims and JWKS serving. It holds no policy:
+// which issuers, audiences and token profiles are trusted is verify's and
+// the engine's.
 package jose
 
 import (
 	"bytes"
 	"context"
-	"crypto"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -17,7 +16,8 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
+	"github.com/open-rails/authkit/internal/jwa"
+	"github.com/open-rails/authkit/internal/jws"
 	"github.com/open-rails/authkit/keys"
 )
 
@@ -29,9 +29,9 @@ const (
 	ResourceAccessTokenType = "at+jwt"
 )
 
-// Algorithms are the JWS algorithms AuthKit verifies: asymmetric only, so
-// "none" and HS* never pass.
-var Algorithms = []string{"RS256", "ES256", "ES384", "ES512", "EdDSA"}
+// Algorithms are the JWS algorithms AuthKit verifies, jwa's: asymmetric
+// only, so "none" and HS* never pass.
+func Algorithms() []string { return jwa.Names() }
 
 var b64 = base64.RawURLEncoding
 
@@ -65,35 +65,43 @@ func Sign(ctx context.Context, signer keys.Signer, typ string, claims map[string
 	return input + "." + b64.EncodeToString(sig), nil
 }
 
-// ErrSignature is a signature that does not verify under the key it names.
+// ErrSignature is a signature that does not verify under the key it names,
+// or a key of another algorithm, type or parameters than the token's alg.
 var ErrSignature = errors.New("jose: invalid signature")
+
+// ErrAlgorithm is an alg AuthKit never verifies (jwa).
+var ErrAlgorithm = errors.New("jose: unsupported signature algorithm")
 
 // KeyFunc returns the key a token's signature must verify under, from its
 // header alg and kid and its unverified claims.
-type KeyFunc func(alg, kid string, claims map[string]any) (crypto.PublicKey, error)
+type KeyFunc func(alg, kid string, claims map[string]any) (keys.PublicKey, error)
 
-// Verify checks token's signature with the key keyFor returns, for an alg in
-// Algorithms. It returns the header typ and the claims; on error the claims
-// are set when the token parsed, only for choosing an error to report. A
-// signature failure is ErrSignature; keyFor's error is returned wrapped.
+// Verify parses token strictly (jws) and checks its signature with the key
+// keyFor returns, under the token's alg: one of Algorithms that takes the
+// key's type and parameters, and the key's own alg when it is bound to one.
+// It returns the header typ and the claims; on error the claims are set when
+// the token parsed, only for choosing an error to report. An unknown alg is
+// ErrAlgorithm, before keyFor runs; a signature or key mismatch is
+// ErrSignature; keyFor's error is returned as is.
 func Verify(token string, keyFor KeyFunc) (typ string, claims map[string]any, err error) {
-	mc := jwt.MapClaims{}
-	parser := jwt.NewParser(jwt.WithoutClaimsValidation(), jwt.WithValidMethods(Algorithms))
-	tok, err := parser.ParseWithClaims(token, mc, func(t *jwt.Token) (any, error) {
-		alg, _ := t.Header["alg"].(string)
-		kid, _ := t.Header["kid"].(string)
-		return keyFor(alg, kid, mc)
-	})
-	switch {
-	case errors.Is(err, jwt.ErrTokenSignatureInvalid):
-		return "", mc, ErrSignature
-	case err != nil:
-		return "", mc, err
-	case tok == nil || !tok.Valid:
-		return "", mc, ErrSignature
+	p, err := jws.Parse(token)
+	if err != nil {
+		return "", nil, err
 	}
-	typ, _ = tok.Header["typ"].(string)
-	return typ, mc, nil
+	if claims, err = p.ClaimSet(); err != nil {
+		return "", nil, err
+	}
+	if _, ok := jwa.Lookup(p.Alg()); !ok {
+		return "", claims, ErrAlgorithm
+	}
+	key, err := keyFor(p.Alg(), p.Kid(), claims)
+	if err != nil {
+		return "", claims, err
+	}
+	if p.Verify(key.Key, key.Alg) != nil {
+		return "", claims, ErrSignature
+	}
+	return p.Typ(), claims, nil
 }
 
 // Unverified decodes token's header typ and claims WITHOUT checking the

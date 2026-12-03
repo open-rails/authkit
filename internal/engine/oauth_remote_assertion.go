@@ -59,7 +59,7 @@ func (s *Engine) OAuthRemoteAssertion(ctx context.Context, in authflow.OAuthJWTB
 			return authflow.OAuthTokens{}, authflow.NewOAuthError(authflow.OAuthInvalidScope, "unknown scope "+strconv.Quote(scope))
 		}
 	}
-	signer := s.keys.ActiveSigner()
+	signer := s.resourceSigner(s.cfg.Resource.ID)
 	if signer == nil {
 		return authflow.OAuthTokens{}, iam.ErrSigningNotConfigured
 	}

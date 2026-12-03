@@ -25,17 +25,15 @@ func Ed25519(kid string) keys.Signer {
 	return must(key, err)(kid)
 }
 
-// Source is a key source whose only key is s.
-func Source(s keys.Signer) keys.Static {
-	return keys.Static{Active: s, Public: map[string]crypto.PublicKey{s.KID(): s.Public()}}
-}
+// Source is a key source signing with signers, the first the default.
+func Source(signers ...keys.Signer) keys.Static { return keys.Static{Signing: signers} }
 
 func must[K crypto.Signer](key K, err error) func(kid string) keys.Signer {
 	if err != nil {
 		panic(err)
 	}
 	return func(kid string) keys.Signer {
-		s, err := keys.SignerFromKey(kid, key)
+		s, err := keys.SignerFromKey(kid, "", key)
 		if err != nil {
 			panic(err)
 		}

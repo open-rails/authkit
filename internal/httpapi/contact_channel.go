@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	jwt "github.com/golang-jwt/jwt/v5"
-
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/errmodel"
@@ -147,7 +145,7 @@ func (s *Service) handleVerifyConfirmPOST(w http.ResponseWriter, r *http.Request
 	out, err := s.svc.ConfirmVerification(r.Context(), in)
 	if err != nil {
 		switch {
-		case !errors.Is(err, jwt.ErrTokenUnverifiable) && !errors.Is(err, jwt.ErrTokenInvalidClaims):
+		case !errors.Is(err, authflow.ErrProofUnverifiable) && !errors.Is(err, authflow.ErrProofMismatch):
 			s.writeError(w, err)
 		case in.Token == "":
 			s.fail(w, errmodel.CodeInvalidCode)

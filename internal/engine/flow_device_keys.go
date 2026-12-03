@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -36,7 +35,7 @@ const (
 )
 
 var (
-	errDeviceKeyInvalid  = jwt.ErrTokenUnverifiable
+	errDeviceKeyInvalid  = authflow.ErrProofUnverifiable
 	errDeviceKeyNotFound = errmodel.E(errmodel.CodeNotFound)
 )
 
@@ -101,7 +100,7 @@ func (s *Engine) BeginDeviceKeyEnrollment(ctx context.Context, email, publicKey,
 		return authflow.DeviceKeyChallenge{}, s.requirePG()
 	}
 	if !s.useEphemeralStore() {
-		return authflow.DeviceKeyChallenge{}, jwt.ErrTokenUnverifiable
+		return authflow.DeviceKeyChallenge{}, authflow.ErrProofUnverifiable
 	}
 	email = contact.NormalizeEmail(email)
 	if err := contact.ValidateEmail(email); err != nil {
@@ -499,7 +498,7 @@ func (s *Engine) BeginDeviceKeyLogin(ctx context.Context, deviceKeyID string) (a
 		return authflow.DeviceKeyChallenge{}, errDeviceKeyInvalid
 	}
 	if !s.useEphemeralStore() {
-		return authflow.DeviceKeyChallenge{}, jwt.ErrTokenUnverifiable
+		return authflow.DeviceKeyChallenge{}, authflow.ErrProofUnverifiable
 	}
 	record := deviceKeyLogin{DeviceKeyID: deviceKeyID}
 	if key, err := s.q.DeviceKeyActive(ctx, deviceKeyID); err == nil {

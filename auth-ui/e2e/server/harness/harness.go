@@ -3,7 +3,6 @@ package harness
 
 import (
 	"context"
-	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"log/slog"
@@ -76,7 +75,7 @@ func New(ctx context.Context, origin, schema string, pool *pgxpool.Pool, profile
 	if err != nil {
 		return nil, err
 	}
-	signer, err := keys.SignerFromKey("critical-browser", private)
+	signer, err := keys.SignerFromKey("critical-browser", "", private)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +131,7 @@ func New(ctx context.Context, origin, schema string, pool *pgxpool.Pool, profile
 	deps := authkit.Deps{
 		Logger:        slog.New(setup),
 		Postgres:      pool,
-		KeySource:     keys.Static{Active: signer, Public: map[string]crypto.PublicKey{signer.KID(): signer.Public()}, TOTP: totpKey},
+		KeySource:     keys.Static{Signing: []keys.Signer{signer}, TOTP: totpKey},
 		RequestTenant: requestTenant,
 		Email:         outbox.Email(), SMS: outbox.SMS(),
 	}

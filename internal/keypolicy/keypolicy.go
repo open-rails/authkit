@@ -1,6 +1,6 @@
 // Package keypolicy is AuthKit's one public-key policy, applied to every
 // signing and verification key: RSA of 2048-8192 bits with a sane exponent,
-// P-256/384/521, or Ed25519.
+// P-256/384/521, Ed25519, or ML-DSA-44/65/87.
 package keypolicy
 
 import (
@@ -8,6 +8,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"errors"
 	"fmt"
@@ -52,6 +53,15 @@ func Validate(pub crypto.PublicKey) error {
 			return errors.New("bad_ed25519_key_length")
 		}
 		return nil
+	case *mldsa.PublicKey:
+		if k == nil {
+			return errors.New("invalid_mldsa_key")
+		}
+		switch k.Parameters() {
+		case mldsa.MLDSA44(), mldsa.MLDSA65(), mldsa.MLDSA87():
+			return nil
+		}
+		return fmt.Errorf("unsupported_mldsa_parameters: %s", k.Parameters())
 	default:
 		return fmt.Errorf("unsupported public key type %T", pub)
 	}

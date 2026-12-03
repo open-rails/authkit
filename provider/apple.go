@@ -9,7 +9,8 @@ import (
 	"fmt"
 	"time"
 
-	jwt "github.com/golang-jwt/jwt/v5"
+	"github.com/open-rails/authkit/internal/jose"
+	"github.com/open-rails/authkit/keys"
 )
 
 // newAppleClientSecretMinter parses the developer .p8 key and returns a
@@ -35,20 +36,22 @@ func newAppleClientSecretMinter(teamID, keyID, clientID string, privateKeyPEM []
 	if !ok {
 		return nil, fmt.Errorf("%w: apple private key is not ECDSA", ErrInvalid)
 	}
+	signer, err := keys.SignerFromKey(keyID, "ES256", ecKey)
+	if err != nil {
+		return nil, fmt.Errorf("%w: apple private key: %v", ErrInvalid, err)
+	}
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
-	return func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
 		now := time.Now()
-		token := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{
+		signed, err := jose.Sign(ctx, signer, "JWT", map[string]any{
 			"iss": teamID,
 			"iat": now.Unix(),
 			"exp": now.Add(ttl).Unix(),
 			"aud": "https://appleid.apple.com",
 			"sub": clientID,
 		})
-		token.Header["kid"] = keyID
-		signed, err := token.SignedString(ecKey)
 		if err != nil {
 			return "", errors.New("apple: sign client secret: " + err.Error())
 		}
