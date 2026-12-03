@@ -1,0 +1,408 @@
+package critical_test
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/asn1"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"maps"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/open-rails/authkit"
+	"github.com/open-rails/authkit/authtest"
+	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/verify"
+)
+
+// signingKey is a key the test holds: its kid, the JWS alg keys.json binds
+// it to, and its private half.
+type signingKey struct {
+	kid, alg string
+	private  crypto.Signer
+}
+
+func newSigningKey(t *testing.T, kid, alg string) signingKey {
+	t.Helper()
+	var key crypto.Signer
+	var err error
+	switch alg {
+	case "RS256", "PS256":
+		key, err = rsa.GenerateKey(rand.Reader, 2048)
+	case "ES256":
+		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	case "ES384":
+		key, err = ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	case "EdDSA":
+		_, key, err = ed25519.GenerateKey(rand.Reader)
+	default:
+		t.Fatalf("no test key for %s", alg)
+	}
+	noError(t, err)
+	return signingKey{kid: kid, alg: alg, private: key}
+}
+
+func (k signingKey) privatePEM(t *testing.T) string {
+	t.Helper()
+	der, err := x509.MarshalPKCS8PrivateKey(k.private)
+	noError(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+func (k signingKey) publicPEM(t *testing.T) string {
+	t.Helper()
+	der, err := x509.MarshalPKIXPublicKey(k.private.Public())
+	noError(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+}
+
+// sign signs a JWT with k's private key under alg, which need not be the
+// one k is bound to; header names k's kid unless it names another.
+func (k signingKey) sign(t *testing.T, alg string, header, claims map[string]any) string {
+	t.Helper()
+	header = maps.Clone(header)
+	header["alg"] = alg
+	if _, ok := header["kid"]; !ok {
+		header["kid"] = k.kid
+	}
+	input := encodeJWT(t, header, claims)
+	if alg == "EdDSA" {
+		return input + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(k.private.(ed25519.PrivateKey), []byte(input)))
+	}
+	hash := map[string]crypto.Hash{"256": crypto.SHA256, "384": crypto.SHA384, "512": crypto.SHA512}[alg[2:]]
+	h := hash.New()
+	h.Write([]byte(input))
+	digest := h.Sum(nil)
+	var sig []byte
+	var err error
+	switch alg[:2] {
+	case "RS":
+		sig, err = rsa.SignPKCS1v15(rand.Reader, k.private.(*rsa.PrivateKey), hash, digest)
+	case "PS":
+		sig, err = rsa.SignPSS(rand.Reader, k.private.(*rsa.PrivateKey), hash, digest, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash})
+	case "ES":
+		key := k.private.(*ecdsa.PrivateKey)
+		der, signErr := ecdsa.SignASN1(rand.Reader, key, digest)
+		noError(t, signErr)
+		var rs struct{ R, S *big.Int }
+		_, err = asn1.Unmarshal(der, &rs)
+		size := (key.Curve.Params().BitSize + 7) / 8
+		sig = make([]byte, 2*size)
+		rs.R.FillBytes(sig[:size])
+		rs.S.FillBytes(sig[size:])
+	default:
+		t.Fatalf("cannot sign %s", alg)
+	}
+	noError(t, err)
+	return input + "." + base64.RawURLEncoding.EncodeToString(sig)
+}
+
+// writeSigningKeys writes dir's keys.json: signing keys in order, the first
+// the default, then verify-only keys. A key of its type's default algorithm
+// (RS256, ES256, EdDSA) names none.
+func writeSigningKeys(t *testing.T, dir string, signing, verifyOnly []signingKey) {
+	t.Helper()
+	entry := func(k signingKey, member, pemText string) map[string]any {
+		e := map[string]any{"kid": k.kid, member: pemText}
+		if k.alg == "PS256" || k.alg == "ES384" {
+			e["alg"] = k.alg
+		}
+		return e
+	}
+	doc := map[string][]map[string]any{"signing_keys": {}, "verify_keys": {}}
+	for _, k := range signing {
+		doc["signing_keys"] = append(doc["signing_keys"], entry(k, "private_key_pem", k.privatePEM(t)))
+	}
+	for _, k := range verifyOnly {
+		doc["verify_keys"] = append(doc["verify_keys"], entry(k, "public_key_pem", k.publicPEM(t)))
+	}
+	data, err := json.Marshal(doc)
+	noError(t, err)
+	writeKeyFile(t, dir, "keys.json", data, 0o600)
+}
+
+// algorithmFixture serves an AuthKit signing with dir's keys.json, through
+// keys.Watch, at an issuer of its own: as.URL.
+func algorithmFixture(t *testing.T, dir string, options ...authtest.Option) (*fixture, *authtest.AuthorizationServer) {
+	t.Helper()
+	var selected atomic.Pointer[http.Handler]
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h := selected.Load(); h != nil {
+			(*h).ServeHTTP(w, r)
+			return
+		}
+		http.Error(w, "starting", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(front.Close)
+	src := watchKeys(t, dir)
+	f := newFixture(t, append([]authtest.Option{
+		authtest.WithConfig(func(c *authkit.Config) { c.Issuer = front.URL }),
+		authtest.WithDeps(func(d *authkit.Deps) { d.KeySource = src }),
+	}, options...)...)
+	h := f.auth.Handler()
+	selected.Store(&h)
+	return f, authtest.Attach(t, f.auth, front)
+}
+
+// publishedKey is one JWKS member, as a verifier reads it.
+type publishedKey struct {
+	Kty string `json:"kty"`
+	Use string `json:"use"`
+	Kid string `json:"kid"`
+	Alg string `json:"alg"`
+	Crv string `json:"crv"`
+}
+
+func publishedKeys(t *testing.T, as *authtest.AuthorizationServer) map[string]publishedKey {
+	t.Helper()
+	r := oauthGet(t, as, iam.JWKSPath, "")
+	r.want(t, http.StatusOK, "")
+	var set struct {
+		Keys []publishedKey `json:"keys"`
+	}
+	decode(t, r.body, &set)
+	out := map[string]publishedKey{}
+	for _, k := range set.Keys {
+		out[k.Kid] = k
+	}
+	return out
+}
+
+// signedBy reports whether a JWT's header names k's kid and alg.
+func signedBy(t *testing.T, token string, k signingKey) bool {
+	t.Helper()
+	h, _ := jwtParts(t, token)
+	return h["kid"] == k.kid && h["alg"] == k.alg
+}
+
+// TestCriticalSigningAlgorithms covers algorithm-agile signing: several
+// signing keys, one per algorithm; each token's algorithm as its recipient
+// registered it; and one strict verification path.
+func TestCriticalSigningAlgorithms(t *testing.T) {
+	t.Parallel()
+	const secret = "a confidential client's secret of at least 32 bytes"
+	const redirect = "https://client.example/callback"
+	const api, apiEd = "https://api.example", "https://ed.api.example"
+	rs, es := newSigningKey(t, "rs-2026-12", "RS256"), newSigningKey(t, "es-2026-12", "ES256")
+	ed, ps := newSigningKey(t, "ed-2026-12", "EdDSA"), newSigningKey(t, "ps-2026-12", "PS256")
+	retired := newSigningKey(t, "es384-2026-06", "ES384")
+	dir := t.TempDir()
+	writeSigningKeys(t, dir, []signingKey{es, rs, ed, ps}, []signingKey{retired})
+	var merchant iam.Persona
+	f, as := algorithmFixture(t, dir, authtest.WithConfig(func(c *authkit.Config) {
+		merchant = c.Roles.Persona("merchant", authkit.OAuthClients).Persona
+		c.AuthorizationServer.Resources = []authkit.ResourceServerConfig{
+			{ID: api, Scopes: []string{"orders:read"}},
+			{ID: apiEd, Scopes: []string{"orders:read"}, AccessTokenSigningAlg: "EdDSA"},
+		}
+		c.AuthorizationServer.Clients = []authkit.OAuthClientConfig{
+			{ID: "web", SecretSHA256: authtest.ClientSecretSHA256(secret), RedirectURIs: []string{redirect}},
+			{ID: "es-web", SecretSHA256: authtest.ClientSecretSHA256(secret), RedirectURIs: []string{redirect}, IDTokenSignedResponseAlg: "ES256"},
+			{ID: "service", SecretSHA256: authtest.ClientSecretSHA256(secret), Resources: []string{api, apiEd},
+				GrantTypes: []authkit.OAuthGrantType{authkit.GrantClientCredentials}},
+		}
+	}))
+
+	t.Run("AK-J55-C01_keys_json_holds_one_signing_key_per_algorithm_and_the_first_signs_AuthKits_own_tokens", func(t *testing.T) {
+		published := publishedKeys(t, as)
+		want := map[string]publishedKey{
+			rs.kid:      {Kty: "RSA", Use: "sig", Kid: rs.kid, Alg: "RS256"},
+			es.kid:      {Kty: "EC", Use: "sig", Kid: es.kid, Alg: "ES256", Crv: "P-256"},
+			ed.kid:      {Kty: "OKP", Use: "sig", Kid: ed.kid, Alg: "EdDSA", Crv: "Ed25519"},
+			ps.kid:      {Kty: "RSA", Use: "sig", Kid: ps.kid, Alg: "PS256"},
+			retired.kid: {Kty: "EC", Use: "sig", Kid: retired.kid, Alg: "ES384", Crv: "P-384"},
+		}
+		if !maps.Equal(published, want) {
+			t.Fatalf("JWKS publishes %+v, want every signing key and the verify-only one with its alg: %+v", published, want)
+		}
+		var metadata struct {
+			IDTokenAlgs []string `json:"id_token_signing_alg_values_supported"`
+		}
+		r := oauthGet(t, as, iam.OpenIDConfigurationPath, "")
+		r.want(t, http.StatusOK, "")
+		decode(t, r.body, &metadata)
+		slices.Sort(metadata.IDTokenAlgs)
+		if !slices.Equal(metadata.IDTokenAlgs, []string{"EdDSA", "ES256", "PS256", "RS256"}) {
+			t.Fatalf("discovery lists %v, want the signing keys' algorithms alone", metadata.IDTokenAlgs)
+		}
+
+		u := f.user(t)
+		minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+		noError(t, err)
+		if !signedBy(t, minted.Value, es) {
+			t.Fatalf("AuthKit's access token is not signed by the first key: %v", minted.Value)
+		}
+		_, err = verifyToken(t, f.auth, minted.Value)
+		noError(t, err)
+
+		v := verify.NewVerifier(verify.WithHTTPClient(as.HTTPClient()))
+		defer v.Close()
+		noError(t, v.AddIssuer(as.URL, []string{api, apiEd}, verify.IssuerOptions{JWKSURI: as.URL + iam.JWKSPath}))
+		for resource, want := range map[string]signingKey{api: es, apiEd: ed} {
+			tokens := as.ClientCredentials(t, "service", secret, resource, []string{"orders:read"}, nil)
+			if !signedBy(t, tokens.AccessToken, want) {
+				t.Errorf("%s's access token is not signed %s by %s", resource, want.alg, want.kid)
+			}
+			if _, err := v.Verify(t.Context(), tokens.AccessToken); err != nil {
+				t.Errorf("%s's access token does not verify from the JWKS: %v", resource, err)
+			}
+		}
+	})
+
+	t.Run("AK-J55-C02_a_client_gets_ID_tokens_in_the_algorithm_it_registered_RS256_by_default_and_one_no_key_signs_is_refused", func(t *testing.T) {
+		u := f.user(t)
+		for client, want := range map[string]signingKey{"web": rs, "es-web": es} {
+			tokens := as.Authorize(t, u, authtest.CodeFlow{ClientID: client, ClientSecret: secret, RedirectURI: redirect, Scopes: []string{"openid"}})
+			if !signedBy(t, tokens.IDToken, want) {
+				t.Errorf("%s's ID token is not signed %s by %s", client, want.alg, want.kid)
+			}
+			if !signedBy(t, tokens.AccessToken, es) {
+				t.Errorf("%s's userinfo access token is not signed by the first key", client)
+			}
+			if _, err := f.auth.VerifyIDToken(t.Context(), tokens.IDToken); err != nil {
+				t.Errorf("%s's ID token does not verify: %v", client, err)
+			}
+		}
+
+		owner := iam.UserSubject(f.user(t).ID)
+		g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
+		noError(t, err)
+		register := func(alg string) (iam.OAuthClientCreated, error) {
+			return f.auth.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.NewOAuthClient{ClientName: "Shop",
+				RedirectURIs: []string{redirect}, TokenEndpointAuthMethod: iam.OAuthClientSecretBasic, Scope: "openid", IDTokenSignedResponseAlg: alg})
+		}
+		session := authtest.SignIn(t, f.auth, u)
+		for alg, want := range map[string]signingKey{"": rs, "ES256": es, "EdDSA": ed} {
+			c, err := register(alg)
+			noError(t, err)
+			if c.IDTokenSignedResponseAlg != want.alg {
+				t.Errorf("a client registered for %q is registered for %q, want %s", alg, c.IDTokenSignedResponseAlg, want.alg)
+			}
+			tokens := as.AuthorizeAs(t, session, authtest.CodeFlow{ClientID: c.ClientID, ClientSecret: *c.ClientSecret, RedirectURI: redirect,
+				Scopes: []string{"openid"}, Consent: true, DPoP: authtest.NewDPoPKey(t)})
+			if !signedBy(t, tokens.IDToken, want) {
+				t.Errorf("a group client registered for %q got an ID token not signed %s by %s", alg, want.alg, want.kid)
+			}
+		}
+		// ES384 only verifies; RS512 has no key; HS256 and none are never signed.
+		for _, alg := range []string{"ES384", "RS512", "HS256", "none"} {
+			_, err := register(alg)
+			if e, ok := iam.AsError(err); !ok || e.Code() != "invalid_oauth_client" {
+				t.Errorf("a client registered for %s = %v, want invalid_oauth_client", alg, err)
+			}
+		}
+
+		for name, edit := range map[string]func(*authkit.Config){
+			"client": func(c *authkit.Config) { c.AuthorizationServer.Clients[0].IDTokenSignedResponseAlg = "ES384" },
+			"resource": func(c *authkit.Config) {
+				c.AuthorizationServer.Resources[0].AccessTokenSigningAlg = "ES384"
+			},
+		} {
+			cfg := f.cfg
+			cfg.AuthorizationServer.Clients = slices.Clone(cfg.AuthorizationServer.Clients)
+			cfg.AuthorizationServer.Resources = slices.Clone(cfg.AuthorizationServer.Resources)
+			edit(&cfg)
+			t.Run(name, func(t *testing.T) { startRefused(t, cfg, f.deps, "ES384") })
+		}
+	})
+
+	t.Run("AK-J55-C03_each_key_verifies_its_own_algorithm_alone_and_alg_none_is_refused", func(t *testing.T) {
+		u := f.user(t)
+		minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+		noError(t, err)
+		_, claims := jwtParts(t, minted.Value)
+		header := map[string]any{"typ": "access+jwt"}
+		for _, k := range []signingKey{rs, es, ed, ps, retired} {
+			if _, err := verifyToken(t, f.auth, k.sign(t, k.alg, header, claims)); err != nil {
+				t.Errorf("%s's own %s token does not verify: %v", k.kid, k.alg, err)
+			}
+		}
+		other := func(k signingKey) map[string]any { return map[string]any{"typ": "access+jwt", "kid": k.kid} }
+		for name, token := range map[string]string{
+			"RS256 key, PS256 signature":                rs.sign(t, "PS256", header, claims),
+			"RS256 key, RS512 signature":                rs.sign(t, "RS512", header, claims),
+			"PS256 key, RS256 signature":                ps.sign(t, "RS256", header, claims),
+			"P-256 key, ES384":                          es.sign(t, "ES384", header, claims),
+			"Ed25519 signature under the RSA key's kid": ed.sign(t, "EdDSA", other(rs), claims),
+			"RSA signature under the Ed25519 key's kid": rs.sign(t, "RS256", other(ed), claims),
+			"P-384 signature under the P-256 key's kid": retired.sign(t, "ES384", other(es), claims),
+			"a critical header it does not understand":  rs.sign(t, "RS256", map[string]any{"typ": "access+jwt", "crit": []string{"x-test"}, "x-test": true}, claims),
+			"none":             encodeJWT(t, map[string]any{"alg": "none", "kid": rs.kid, "typ": "access+jwt"}, claims) + ".",
+			"none, upper case": encodeJWT(t, map[string]any{"alg": "NONE", "kid": rs.kid, "typ": "access+jwt"}, claims) + ".",
+			"HS256 keyed with the RSA key's public PEM": hmacJWT(t, []byte(rs.publicPEM(t)), map[string]any{"alg": "HS256", "kid": rs.kid, "typ": "access+jwt"}, claims),
+		} {
+			_, err := verifyToken(t, f.auth, token)
+			if e, ok := iam.AsError(err); !ok || e.Code() != "invalid_token" {
+				t.Errorf("%s = %v, want invalid_token", name, err)
+			}
+		}
+	})
+
+	t.Run("AK-J55-C04_a_key_removed_from_signing_stops_signing_within_the_reload_window_and_verifies_while_kept_verify_only", func(t *testing.T) {
+		first, second := newSigningKey(t, "first", "RS256"), newSigningKey(t, "second", "ES256")
+		dir := t.TempDir()
+		writeSigningKeys(t, dir, []signingKey{first, second}, nil)
+		f, as := algorithmFixture(t, dir)
+		u := f.user(t)
+		mint := func() string {
+			minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+			noError(t, err)
+			return minted.Value
+		}
+		before := mint()
+		if !signedBy(t, before, first) {
+			t.Fatal("the first key does not sign")
+		}
+
+		writeSigningKeys(t, dir, []signingKey{second}, []signingKey{first})
+		var last time.Time
+		eventually(t, "the second key signing once the first is verify-only", func() bool {
+			if time.Since(last) < 250*time.Millisecond {
+				return false
+			}
+			last = time.Now()
+			return signedBy(t, mint(), second)
+		})
+		if _, ok := publishedKeys(t, as)[first.kid]; !ok {
+			t.Error("JWKS dropped a verify-only key")
+		}
+		if _, err := verifyToken(t, f.auth, before); err != nil {
+			t.Errorf("a token signed before the key became verify-only does not verify: %v", err)
+		}
+
+		writeSigningKeys(t, dir, []signingKey{second}, nil)
+		eventually(t, "JWKS dropping the removed key", func() bool {
+			if time.Since(last) < 250*time.Millisecond {
+				return false
+			}
+			last = time.Now()
+			_, ok := publishedKeys(t, as)[first.kid]
+			return !ok
+		})
+		_, err := verifyToken(t, f.auth, before)
+		expectTokenError(t, err, "invalid_token")
+	})
+}
+
+// hmacJWT is a JWT MACed with secret.
+func hmacJWT(t *testing.T, secret []byte, header, claims map[string]any) string {
+	t.Helper()
+	input := encodeJWT(t, header, claims)
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(input))
+	return input + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}

@@ -470,6 +470,7 @@ export type NewOAuthClient = {
   jwks_uri?: string
   scope?: string
   backchannel_logout_uri?: string
+  id_token_signed_response_alg?: string
 }
 
 export type OAuthApproveRequest = {
@@ -512,6 +513,7 @@ export type OAuthClient = {
   jwks_uri: string | null
   scope: string
   backchannel_logout_uri: string | null
+  id_token_signed_response_alg: string
   disabled: boolean
   created_at: string
   updated_at: string
@@ -532,6 +534,7 @@ export type OAuthClientCreated = {
   jwks_uri: string | null
   scope: string
   backchannel_logout_uri: string | null
+  id_token_signed_response_alg: string
   disabled: boolean
   created_at: string
   updated_at: string
@@ -554,6 +557,7 @@ export type OAuthClientUpdate = {
   jwks_uri?: string | null
   scope?: string | null
   backchannel_logout_uri?: string | null
+  id_token_signed_response_alg?: string | null
   disabled?: boolean | null
 }
 

@@ -9755,6 +9755,9 @@
           },
           "backchannel_logout_uri": {
             "type": "string"
+          },
+          "id_token_signed_response_alg": {
+            "type": "string"
           }
         }
       },
@@ -9970,6 +9973,9 @@
               }
             ]
           },
+          "id_token_signed_response_alg": {
+            "type": "string"
+          },
           "disabled": {
             "type": "boolean"
           },
@@ -10010,6 +10016,7 @@
           "jwks_uri",
           "scope",
           "backchannel_logout_uri",
+          "id_token_signed_response_alg",
           "disabled",
           "created_at",
           "updated_at",
@@ -10111,6 +10118,9 @@
               }
             ]
           },
+          "id_token_signed_response_alg": {
+            "type": "string"
+          },
           "disabled": {
             "type": "boolean"
           },
@@ -10161,6 +10171,7 @@
           "jwks_uri",
           "scope",
           "backchannel_logout_uri",
+          "id_token_signed_response_alg",
           "disabled",
           "created_at",
           "updated_at",
@@ -10279,6 +10290,16 @@
             ]
           },
           "backchannel_logout_uri": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id_token_signed_response_alg": {
             "oneOf": [
               {
                 "type": "string"

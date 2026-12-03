@@ -109,6 +109,10 @@ type OAuthClientConfig struct {
 	// current versions, before approving the client's sign-in: approval
 	// answers agreement_required until they do.
 	Agreements []string `yaml:"agreements"`
+	// IDTokenSignedResponseAlg is the JWS alg of the client's ID and logout
+	// tokens (OIDC Registration's id_token_signed_response_alg); empty is
+	// RS256. New refuses one no signing key has.
+	IDTokenSignedResponseAlg string `yaml:"id_token_signed_response_alg"`
 }
 
 // ResourceServerConfig registers one resource server: an API that accepts
@@ -127,6 +131,10 @@ type ResourceServerConfig struct {
 	// with this ceiling, so the resource server authorizes from the token.
 	// Empty mints tokens with no permissions.
 	Permissions []string `yaml:"permissions"`
+	// AccessTokenSigningAlg is the JWS alg of the access tokens minted for
+	// it; empty is the first signing key's. New refuses one no signing key
+	// has.
+	AccessTokenSigningAlg string `yaml:"access_token_signing_alg"`
 }
 
 // OAuthGrantType is an OAuth 2.0 grant type a client may use.
