@@ -288,8 +288,10 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		r := oauthGet(t, as, iam.OpenIDConfigurationPath, "")
 		r.want(t, http.StatusOK, "")
 		decode(t, r.body, &metadata)
+		signing := []string{es.alg, rs.alg, ed.alg, ps.alg}
+		slices.Sort(signing)
 		slices.Sort(metadata.IDTokenAlgs)
-		if !slices.Equal(metadata.IDTokenAlgs, []string{"EdDSA", "ES256", "PS256", "RS256"}) {
+		if !slices.Equal(metadata.IDTokenAlgs, signing) {
 			t.Fatalf("discovery lists %v, want the signing keys' algorithms alone", metadata.IDTokenAlgs)
 		}
 
