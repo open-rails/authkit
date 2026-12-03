@@ -20,7 +20,7 @@ const (
 	// MessageWelcome follows a completed registration (email only).
 	MessageWelcome MessageKind = "welcome"
 	// MessageContactChanged goes to the address or number an account just
-	// replaced: ContactChange.
+	// replaced or removed, whoever changed it: ContactChange.
 	MessageContactChanged MessageKind = "contact_changed"
 	// MessageDeviceKeyEnrolled tells an existing account that a device key can
 	// now sign in as it (email only): DeviceKey.
@@ -39,6 +39,21 @@ const (
 	// resets the password. When the sender refuses this kind, AuthKit sends
 	// MessagePasswordReset with the same Link instead.
 	MessageAccountExists MessageKind = "account_exists"
+
+	// The account notices below go to the account's email, else its phone,
+	// once the change is committed, and carry no code or link.
+
+	// MessagePasswordChanged: the account's password was changed, reset or
+	// set by the host.
+	MessagePasswordChanged MessageKind = "password_changed"
+	// MessageTwoFactorDisabled: the account's last second factor was removed.
+	MessageTwoFactorDisabled MessageKind = "two_factor_disabled"
+	// MessageNewSignIn: the account signed in from a browser it has not used
+	// in 30 days: SignIn.
+	MessageNewSignIn MessageKind = "new_sign_in"
+	// MessageDeletionRequested: the account was deleted and will be erased:
+	// Deletion.
+	MessageDeletionRequested MessageKind = "deletion_requested"
 )
 
 // VerificationPurpose says what a MessageVerification proves the contact for.
@@ -68,6 +83,8 @@ type EmailMessage struct {
 	Purpose       VerificationPurpose
 	ContactChange *ContactChange
 	DeviceKey     *DeviceKeyNotice
+	SignIn        *SignInNotice
+	Deletion      *DeletionNotice
 }
 
 // SMSMessage is one text message AuthKit asks Deps.SMS to deliver. Fields a
@@ -81,6 +98,8 @@ type SMSMessage struct {
 	Link          string
 	Purpose       VerificationPurpose
 	ContactChange *ContactChange
+	SignIn        *SignInNotice
+	Deletion      *DeletionNotice
 	// UserID is the account the message is for; empty before one exists.
 	UserID string
 	// Domain is the host a Code is entered on (FrontendURL's). A body
@@ -104,7 +123,8 @@ func (m SMSMessage) OriginBoundLine() string {
 // the account's real owner.
 type ContactChange struct {
 	Field ContactField
-	// NewValue is the replacement address as stored.
+	// NewValue is the replacement address as stored; empty when the address
+	// was removed.
 	NewValue string
 }
 
@@ -122,4 +142,20 @@ const (
 type DeviceKeyNotice struct {
 	Label     string
 	CreatedAt time.Time
+}
+
+// SignInNotice describes a sign-in from a new browser.
+type SignInNotice struct {
+	At        time.Time
+	IP        string
+	UserAgent string
+}
+
+// DeletionNotice describes an account deletion.
+type DeletionNotice struct {
+	// PurgeAt is when the account is erased for good.
+	PurgeAt time.Time
+	// SignInRestores: the account deleted itself, and signing in before
+	// PurgeAt restores it; otherwise only staff can.
+	SignInRestores bool
 }

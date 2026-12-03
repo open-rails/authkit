@@ -350,20 +350,9 @@ func deviceFixture(t *testing.T) *fixture {
 func (f *fixture) deviceStep(t *testing.T, u authtest.User) (deviceStep, string) {
 	t.Helper()
 	// A cookieless native client is deliberately recognized by its address.
-	// Obtain a fresh server-issued device cookie for a distinct browser, then
-	// present it with this account's password. The cookie itself grants nothing.
-	probe := f.call(t, "POST", "/password/login", "", map[string]string{"identifier": "new-browser-probe@example.com", "password": "invalid-password"})
-	probe.want(t, http.StatusUnauthorized, "invalid_credentials")
-	var sentCookies []string
-	for _, cookie := range (&http.Response{Header: probe.header}).Cookies() {
-		if cookie.Value != "" && cookie.MaxAge >= 0 {
-			sentCookies = append(sentCookies, cookie.Name+"="+cookie.Value)
-		}
-	}
-	cookie := strings.Join(sentCookies, "; ")
-	if cookie == "" {
-		t.Fatal("server did not issue the new device's opaque cookie")
-	}
+	// Present a distinct browser's server-issued device cookie with this
+	// account's password. The cookie itself grants nothing.
+	cookie := f.browser(t)
 	r, err := f.requestHeaders(t.Context(), "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}, http.Header{"Cookie": {cookie}})
 	noError(t, err)
 	r.want(t, http.StatusOK, "")

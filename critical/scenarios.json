@@ -237,5 +237,9 @@
   "AK-J52-C01": "an account active on two UTC days counts once on each, through sign-in, requests, a refresh and a second replica; after its first activity of a day its requests write nothing more",
   "AK-J52-C02": "imported accounts, with no, a legacy or a recent creation time, are counted as imported on the day of the import and add no registrations; a merge onto a registered account leaves it a registration",
   "AK-J52-C03": "GET /admin/metrics/users answers every date of a range once and in order, as the Go API does, defaults to the 30 days ending today, and refuses a reversed or too long range, a malformed date and a caller without root:users:read",
-  "AK-J52-C04": "the maintenance sweep deletes activity older than 400 days and keeps the 400th day; purging an account removes its activity"
+  "AK-J52-C04": "the maintenance sweep deletes activity older than 400 days and keeps the 400th day; purging an account removes its activity",
+  "AK-J53-C01": "each account notice (password changed, reset or set by the host; two-factor turned off) goes once to the account's email, else its phone, with no code, link or token; a sender that refuses it leaves the change committed",
+  "AK-J53-C02": "a contact change by the account, the host or staff tells the replaced address, and so does a phone removal",
+  "AK-J53-C03": "a sign-in from a browser the account has not used tells the account when, from which address and user agent; the registering browser, a known one, a cookieless client and an imported account's first browser tell nobody",
+  "AK-J53-C04": "deleting an account tells it when it will be erased and whether signing in restores it; a repeated deletion tells nobody"
 }

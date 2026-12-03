@@ -28,6 +28,8 @@ type Message struct {
 	Token         string               `json:"token,omitempty"`
 	ContactChange *iam.ContactChange   `json:"contact_change,omitempty"`
 	DeviceKey     *iam.DeviceKeyNotice `json:"device_key,omitempty"`
+	SignIn        *iam.SignInNotice    `json:"sign_in,omitempty"`
+	Deletion      *iam.DeletionNotice  `json:"deletion,omitempty"`
 	// UserID and Domain are an SMS's account and the origin its code is
 	// bound to (iam.SMSMessage).
 	UserID string    `json:"user_id,omitempty"`
@@ -81,7 +83,7 @@ type emailSender struct{ o *Outbox }
 
 func (s emailSender) Send(_ context.Context, m iam.EmailMessage) error {
 	return s.o.add(Message{Channel: "email", Kind: m.Kind, To: m.To, Language: m.Language, Purpose: m.Purpose,
-		Code: m.Code, Link: m.Link, ContactChange: m.ContactChange, DeviceKey: m.DeviceKey})
+		Code: m.Code, Link: m.Link, ContactChange: m.ContactChange, DeviceKey: m.DeviceKey, SignIn: m.SignIn, Deletion: m.Deletion})
 }
 
 func (s emailSender) CheckHealth(context.Context) error {
@@ -94,7 +96,7 @@ type smsSender struct{ o *Outbox }
 
 func (s smsSender) Send(_ context.Context, m iam.SMSMessage) error {
 	return s.o.add(Message{Channel: "sms", Kind: m.Kind, To: m.To, Language: m.Language, Purpose: m.Purpose,
-		Code: m.Code, Link: m.Link, ContactChange: m.ContactChange, UserID: m.UserID, Domain: m.Domain})
+		Code: m.Code, Link: m.Link, ContactChange: m.ContactChange, SignIn: m.SignIn, Deletion: m.Deletion, UserID: m.UserID, Domain: m.Domain})
 }
 
 func (s smsSender) CheckHealth(context.Context) error {
