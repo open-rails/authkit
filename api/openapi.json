@@ -9492,6 +9492,9 @@
           },
           "y": {
             "type": "string"
+          },
+          "pub": {
+            "type": "string"
           }
         },
         "required": [

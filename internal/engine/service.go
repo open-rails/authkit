@@ -52,7 +52,7 @@ type Engine struct {
 	// fleetProducers route credential and protocol work to another issuer's fleet.
 	fleetProducers sync.Map
 
-	// keys is read per-operation (ActiveSigner/PublicKeys), never snapshotted:
+	// keys is read per-operation (Signers/VerifyKeys), never snapshotted:
 	// a live keys.Source (e.g. the reloadable file source) hot-swaps keys
 	// behind an atomic pointer, and the engine must observe every swap (#238).
 	keys keys.Source

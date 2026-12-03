@@ -401,6 +401,7 @@ export type JWK = {
   crv?: string
   x?: string
   y?: string
+  pub?: string
 }
 
 export type JWKS = {

@@ -1299,6 +1299,7 @@ pkg authkit/iam, type JWK struct, E string `json:"e,omitempty"`
 pkg authkit/iam, type JWK struct, Kid string `json:"kid,omitempty"`
 pkg authkit/iam, type JWK struct, Kty string `json:"kty"`
 pkg authkit/iam, type JWK struct, N string `json:"n,omitempty"`
+pkg authkit/iam, type JWK struct, Pub string `json:"pub,omitempty"`
 pkg authkit/iam, type JWK struct, Use string `json:"use,omitempty"`
 pkg authkit/iam, type JWK struct, X string `json:"x,omitempty"`
 pkg authkit/iam, type JWK struct, Y string `json:"y,omitempty"`
