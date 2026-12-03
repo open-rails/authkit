@@ -2,7 +2,7 @@ package engine
 
 import (
 	"crypto"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -58,15 +58,15 @@ func signingKeys(dev *developmentKeys, log *slog.Logger) (*keys.FileSource, erro
 	return src, nil
 }
 
-// developmentKeysJSON is a loopback issuer's keys.json: an RSA key first,
-// so ID tokens and AuthKit's own tokens sign RS256, then an Ed25519 key, so
-// development signs with more than one key.
+// developmentKeysJSON is a loopback issuer's keys.json: an ML-DSA-65 key
+// first, AuthKit's default, then an RSA key, so a client naming no algorithm
+// gets OIDC's RS256 ID tokens.
 func developmentKeysJSON() ([]byte, error) {
-	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	pqKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		return nil, fmt.Errorf("authkit: generate development signing key: %w", err)
 	}
-	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		return nil, fmt.Errorf("authkit: generate development signing key: %w", err)
 	}
@@ -75,7 +75,7 @@ func developmentKeysJSON() ([]byte, error) {
 	for _, k := range []struct {
 		kid string
 		key crypto.Signer
-	}{{fmt.Sprintf("dev-rs256-%d", stamp), rsaKey}, {fmt.Sprintf("dev-eddsa-%d", stamp), edKey}} {
+	}{{fmt.Sprintf("dev-mldsa65-%d", stamp), pqKey}, {fmt.Sprintf("dev-rs256-%d", stamp), rsaKey}} {
 		der, err := x509.MarshalPKCS8PrivateKey(k.key)
 		if err != nil {
 			return nil, fmt.Errorf("authkit: encode development signing key: %w", err)

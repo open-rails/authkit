@@ -1,6 +1,6 @@
 // Package jwa is AuthKit's one table of JWS algorithms (RFC 7518 §3, RFC
-// 8037 §3.1): for each alg, the key type and parameters it takes, how it
-// signs and how it verifies. Only asymmetric algorithms are listed, so none
+// 8037 §3.1, RFC 9964): for each alg, the key type and parameters it takes,
+// how it signs and how it verifies. Only asymmetric algorithms are listed, so none
 // and HS* never sign or verify. A new algorithm is one more table entry.
 package jwa
 
@@ -9,6 +9,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	_ "crypto/sha256"
@@ -38,6 +39,9 @@ var table = []Algorithm{
 	ecdsaP("ES384", elliptic.P384(), crypto.SHA384),
 	ecdsaP("ES512", elliptic.P521(), crypto.SHA512),
 	eddsa(),
+	mldsaP("ML-DSA-44", mldsa.MLDSA44()),
+	mldsaP("ML-DSA-65", mldsa.MLDSA65()),
+	mldsaP("ML-DSA-87", mldsa.MLDSA87()),
 }
 
 // Lookup is the algorithm named name; alg values are case-sensitive (RFC
@@ -61,9 +65,10 @@ func Names() []string {
 }
 
 // Default is the algorithm a key signs with when none is named: RS256 for
-// RSA, ES256, ES384 or ES512 by curve, EdDSA for Ed25519; "" for any other.
+// RSA, ES256, ES384 or ES512 by curve, EdDSA for Ed25519, an ML-DSA key's
+// own parameter set; "" for any other.
 func Default(pub crypto.PublicKey) string {
-	for _, name := range []string{"RS256", "ES256", "ES384", "ES512", "EdDSA"} {
+	for _, name := range []string{"RS256", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"} {
 		if a, _ := Lookup(name); a.accepts(pub) {
 			return name
 		}
@@ -182,6 +187,24 @@ func eddsa() Algorithm {
 		},
 		verify: func(pub crypto.PublicKey, input, sig []byte) bool {
 			return ed25519.Verify(pub.(ed25519.PublicKey), input, sig)
+		},
+	}
+}
+
+// mldsaP is pure ML-DSA with the empty context (RFC 9964 §3, FIPS 204
+// Algorithm 2), one parameter set per alg.
+func mldsaP(name string, params mldsa.Parameters) Algorithm {
+	return Algorithm{
+		Name: name,
+		accepts: func(pub crypto.PublicKey) bool {
+			k, ok := pub.(*mldsa.PublicKey)
+			return ok && k != nil && k.Parameters() == params
+		},
+		sign: func(key crypto.Signer, input []byte) ([]byte, error) {
+			return key.Sign(rand.Reader, input, &mldsa.Options{})
+		},
+		verify: func(pub crypto.PublicKey, input, sig []byte) bool {
+			return mldsa.Verify(pub.(*mldsa.PublicKey), input, sig, nil) == nil
 		},
 	}
 }

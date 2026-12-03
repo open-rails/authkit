@@ -10,8 +10,8 @@ import (
 )
 
 // ParsePublicPEM parses a PKIX/SPKI, certificate or PKCS #1 RSA public key
-// PEM under AuthKit's key policy: RSA of 2048-8192 bits, P-256/384/521 or
-// Ed25519.
+// PEM under AuthKit's key policy: RSA of 2048-8192 bits, P-256/384/521,
+// Ed25519 or ML-DSA-44/65/87.
 func ParsePublicPEM(pemBytes []byte) (crypto.PublicKey, error) {
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {

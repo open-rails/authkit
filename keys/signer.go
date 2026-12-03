@@ -16,8 +16,8 @@ import (
 // Signer signs JWS signing input with one private key AuthKit never sees, so
 // an HSM, KMS or Vault key implements it directly.
 type Signer interface {
-	// Algorithm is the JWS alg: RS256/384/512, PS256/384/512, ES256/384/512
-	// or EdDSA.
+	// Algorithm is the JWS alg: RS256/384/512, PS256/384/512, ES256/384/512,
+	// EdDSA or ML-DSA-44/65/87.
 	Algorithm() string
 	// KID is the key id stamped into the header and published in the JWKS.
 	KID() string
@@ -25,14 +25,16 @@ type Signer interface {
 	Public() crypto.PublicKey
 	// Sign returns the JWS signature over signingInput (the encoded header
 	// and payload joined by "."): PKCS #1 v1.5 for RS*, PSS for PS*, the
-	// fixed-width R||S pair for ES*, and the raw signature for EdDSA.
+	// fixed-width R||S pair for ES*, the raw signature for EdDSA, and pure
+	// ML-DSA with the empty context for ML-DSA-* (signingInput itself, opts
+	// *mldsa.Options).
 	Sign(ctx context.Context, signingInput []byte) ([]byte, error)
 }
 
 // SignerFromKey wraps key, an in-process private key or any crypto.Signer (a
 // KMS client), as a Signer for alg, which must take the key's type and
 // parameters. alg "" is the key's default: RS256 for RSA, ES256, ES384 or
-// ES512 by curve, EdDSA for Ed25519.
+// ES512 by curve, EdDSA for Ed25519, an ML-DSA key's parameter set.
 func SignerFromKey(kid, alg string, key crypto.Signer) (Signer, error) {
 	if kid == "" || kid != strings.TrimSpace(kid) {
 		return nil, errors.New("signer kid required without surrounding whitespace")
@@ -59,7 +61,7 @@ func SignerFromKey(kid, alg string, key crypto.Signer) (Signer, error) {
 
 // SignerFromPEM builds a Signer for alg ("" the key's default, as
 // SignerFromKey) from a PEM private key: PKCS #1 or PKCS #8 RSA, SEC 1 or
-// PKCS #8 EC, or PKCS #8 Ed25519.
+// PKCS #8 EC, or PKCS #8 Ed25519 or ML-DSA.
 func SignerFromPEM(kid, alg string, pemBytes []byte) (Signer, error) {
 	blk, _ := pem.Decode(pemBytes)
 	if blk == nil {

@@ -58,7 +58,7 @@ Additive: new routes, optional request members, response members, error codes an
 
 ## Tokens
 
-Other services verify AuthKit's JWTs, so these are covered: each token's `typ` header, its claim names and meanings, the signature algorithms (RS256/384/512, PS256/384/512, ES256/384/512, EdDSA), and JWKS at the issuer plus `/.well-known/jwks.json`.
+Other services verify AuthKit's JWTs, so these are covered: each token's `typ` header, its claim names and meanings, the signature algorithms (ML-DSA-44/65/87, RS256/384/512, PS256/384/512, ES256/384/512, EdDSA), and JWKS at the issuer plus `/.well-known/jwks.json`.
 
 | `typ` | Minted by | Claims |
 |---|---|---|

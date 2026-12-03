@@ -322,7 +322,7 @@ func loadFile(log *slog.Logger, path string) (*fileKeys, error) {
 // a list of {kid, alg, private_key_pem}, at least one and at most one per
 // algorithm, the first the default; and verify_keys, a list of {kid, alg,
 // public_key_pem}. alg is optional: a key's type default (RS256, ES256,
-// ES384, ES512 by curve, EdDSA) unless named. An unknown member, a key
+// ES384, ES512 by curve, EdDSA, an ML-DSA key's parameter set) unless named. An unknown member, a key
 // outside the key policy or a document Validate refuses is an error, as is
 // one marked development (served only through Watch).
 func ParseJSON(data []byte) (Static, error) {

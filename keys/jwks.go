@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"encoding/base64"
 	"errors"
@@ -17,7 +18,7 @@ import (
 	"github.com/open-rails/authkit/internal/keypolicy"
 )
 
-// JWK is a JSON Web Key (RSA, EC or OKP).
+// JWK is a JSON Web Key (RSA, EC, OKP or AKP).
 type JWK = iam.JWK
 
 // JWKS is a JSON Web Key Set.
@@ -55,6 +56,12 @@ func PublicJWK(pub crypto.PublicKey, kid, alg string) JWK {
 			Crv: "Ed25519",
 			X:   base64.RawURLEncoding.EncodeToString(k),
 		}
+	case *mldsa.PublicKey:
+		// An AKP key always names its alg (RFC 9964 §4).
+		if alg == "" {
+			alg = k.Parameters().String()
+		}
+		return JWK{Kty: "AKP", Use: "sig", Kid: kid, Alg: alg, Pub: base64.RawURLEncoding.EncodeToString(k.Bytes())}
 	default:
 		return JWK{Kid: kid, Alg: alg}
 	}
@@ -142,12 +149,33 @@ func publicKey(j JWK) (crypto.PublicKey, error) {
 			return nil, errors.New("bad_ed25519_jwk_x")
 		}
 		return ed25519.PublicKey(xBytes), nil
+	case "AKP":
+		params, ok := mldsaParameters[j.Alg]
+		if !ok {
+			return nil, fmt.Errorf("%w: AKP alg %q", errUnsupportedJWK, j.Alg)
+		}
+		raw, err := base64.RawURLEncoding.Strict().DecodeString(j.Pub)
+		if err != nil {
+			return nil, err
+		}
+		pub, err := mldsa.NewPublicKey(params, raw)
+		if err != nil {
+			return nil, fmt.Errorf("bad_akp_pub: %w", err)
+		}
+		return pub, nil
 	default:
 		return nil, fmt.Errorf("%w: %s", errUnsupportedJWK, j.Kty)
 	}
 }
 
 var errUnsupportedJWK = errors.New("unsupported_jwk")
+
+// mldsaParameters are the AKP algs AuthKit takes (RFC 9964 §8.1.4).
+var mldsaParameters = map[string]mldsa.Parameters{
+	"ML-DSA-44": mldsa.MLDSA44(),
+	"ML-DSA-65": mldsa.MLDSA65(),
+	"ML-DSA-87": mldsa.MLDSA87(),
+}
 
 // ParseJWKS is a JWKS's usable keys by kid ("default" for a key without
 // one), each bound to its alg as ParsePublicJWK. Malformed, weak, unsupported

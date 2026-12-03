@@ -17,22 +17,24 @@ AuthKit marks what it generates: `"development": true` in `keys.json`, and a `de
 ```json
 {
   "signing_keys": [
-    {"kid": "es256-2026-12", "private_key_pem": "-----BEGIN PRIVATE KEY-----\n…"},
+    {"kid": "mldsa65-2026-12", "private_key_pem": "-----BEGIN PRIVATE KEY-----\n…"},
     {"kid": "rs256-2026-12", "private_key_pem": "-----BEGIN PRIVATE KEY-----\n…"}
   ],
   "verify_keys": [
-    {"kid": "rs256-2026-06", "public_key_pem": "-----BEGIN PUBLIC KEY-----\n…"}
+    {"kid": "es256-2026-06", "public_key_pem": "-----BEGIN PUBLIC KEY-----\n…"}
   ]
 }
 ```
 
-- Each key has one algorithm, `alg`, or its type's default: RSA (2048–8192 bits) signs RS256, P-256/384/521 ES256/384/512, and Ed25519 EdDSA. An RSA key may name RS384, RS512 or PS256/384/512 instead. No key appears twice, under any `kid` or algorithm.
+- Each key has one algorithm, `alg`, or its type's default: an ML-DSA key signs its own parameter set (ML-DSA-44, ML-DSA-65 or ML-DSA-87), RSA (2048–8192 bits) RS256, P-256/384/521 ES256/384/512, and Ed25519 EdDSA. An RSA key may name RS384, RS512 or PS256/384/512 instead. No key appears twice, under any `kid` or algorithm.
+- Keys are PEM: PKCS #8 (`PRIVATE KEY`) for every type, PKCS #1 or SEC 1 for RSA and EC; an ML-DSA private key is the seed-only PKCS #8 form (RFC 9881's `seed`), which Go's `x509.MarshalPKCS8PrivateKey` writes. OpenSSL 3.5 writes the seed and the expanded key by default; `openssl pkey -provparam ml-dsa.output_formats=seed-only` converts one. Public halves are SPKI (`PUBLIC KEY`).
+- ML-DSA-65 is AuthKit's default: put an ML-DSA-65 key first ([post-quantum signing](#post-quantum-signing)).
 - `signing_keys` sign, at most one per algorithm and at least one. The first is the default: it signs AuthKit's own access tokens and the tokens of any recipient that names no algorithm. Switching the default algorithm is moving another key first.
 - A client's ID and logout tokens use its `id_token_signed_response_alg`, a resource's access tokens its `access_token_signing_alg` ([authorization server](authorization-server.md#signing-algorithms)). `New` refuses a declared client or resource whose algorithm no signing key has, and so does a group client's registration.
 - `verify_keys` only verify: retired signing keys, published in JWKS so the tokens they signed keep verifying until they expire.
 - JWKS publishes every key with its `alg`; discovery's `id_token_signing_alg_values_supported` lists the signing keys' algorithms.
 - A key verifies only its own algorithm. A token whose `alg` is another, `none`, an HMAC, or which carries a `crit` header, is refused.
-- `development` is `true` only in a file AuthKit generated for a loopback issuer; omit it in provisioned keys. Development keys are an RSA key, then an Ed25519 key.
+- `development` is `true` only in a file AuthKit generated for a loopback issuer; omit it in provisioned keys. Development keys are an ML-DSA-65 key, then an RSA key.
 - An unknown member is refused, and so is the single-key shape before v1.65 (`active_key_id`, `active_private_key_pem`, `public_keys`).
 - With no `keys.json`, `New` fails, unless the issuer is loopback (development keys).
 - A source with no signing key only verifies: AuthKit mints nothing (`iam.ErrSigningNotConfigured`), and JWKS serves the verify-only keys alone. `keys.ParseJSON` reads the same document into a `keys.Static`.
@@ -42,6 +44,14 @@ AuthKit marks what it generates: `"development": true` in `keys.json`, and a `de
 Both files may be 0600, 0400 or 0440 (group-read, as a Kubernetes secret volume with `fsGroup` mounts them). World-read logs a warning; a group or world write bit refuses to boot. Both are read inside the key directory: a symlink that leaves it is refused.
 
 To keep the private keys out of the process entirely, set `Deps.KeySource` to your own `keys.Source`: an HSM, KMS or Vault key implements `keys.Signer`. `keys.Validate` states the rules a source keeps, and `New` refuses one that breaks them. Without `keys.TOTPSource`, TOTP is unavailable. A fixed source can't rotate without a restart.
+
+## Post-quantum signing
+
+ML-DSA (FIPS 204) signs as pure ML-DSA with an empty context, and JWKS publishes it as an `AKP` key with its `alg` and `pub` (RFC 9964). Verifiers need AuthKit built with Go 1.27 or later; remote applications and `private_key_jwt` clients may sign with ML-DSA keys too.
+
+- Tokens grow: an ML-DSA-65 signature is 3,309 bytes, 4,412 characters in the token. With typical claims an access token is about 5.0 KB (RS256: 0.95 KB, ES256: 0.7 KB), a resource's access token 5.2 KB and an ID token 5.0 KB; ML-DSA-44 makes them about 3.8 KB and ML-DSA-87 6.8 KB. They travel in the `Authorization` header and never in a cookie, within every common header limit.
+- DPoP proofs stay ES256: browsers cannot sign ML-DSA yet, and AuthKit's own tokens bind to the browser's key either way.
+- OpenID Connect requires RS256 ID tokens of a provider (Core §15.1): keep an RS256 key second for relying parties outside your deployment that expect it. A client naming no algorithm gets RS256 while a key has it, else the first key's algorithm.
 
 ## How rotation works
 

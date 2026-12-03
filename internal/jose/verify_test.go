@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -36,9 +37,17 @@ func TestEveryAlgorithmVerifiesOnlyUnderItsOwnKey(t *testing.T) {
 		}
 		return k
 	}
+	pq := func(p mldsa.Parameters) crypto.Signer {
+		k, err := mldsa.GenerateKey(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
 	keyFor := map[string]crypto.Signer{
 		"RS256": rsaKey, "RS384": rsaKey, "RS512": rsaKey, "PS256": rsaKey, "PS384": rsaKey, "PS512": rsaKey,
 		"ES256": ec(elliptic.P256()), "ES384": ec(elliptic.P384()), "ES512": ec(elliptic.P521()), "EdDSA": edKey,
+		"ML-DSA-44": pq(mldsa.MLDSA44()), "ML-DSA-65": pq(mldsa.MLDSA65()), "ML-DSA-87": pq(mldsa.MLDSA87()),
 	}
 	claims := map[string]any{"sub": "u", "n": 1.5}
 	for _, alg := range jwa.Names() {
