@@ -8147,7 +8147,6 @@
             "enum": [
               "group.created",
               "group.deleted",
-              "group.persona_migrated",
               "group.purged",
               "group.role_created",
               "group.role_deleted",

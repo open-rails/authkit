@@ -85,7 +85,6 @@ pkg authkit, method (*Client) ListRemoteApplications(context.Context, iam.GroupR
 pkg authkit, method (*Client) ListSessionEvents(context.Context, string, iam.SessionEventQuery) (iam.ListPage[iam.SessionEvent], error)
 pkg authkit, method (*Client) ListUsers(context.Context, iam.UserQuery) (iam.ListPage[iam.UserEntry], error)
 pkg authkit, method (*Client) Logger() *slog.Logger
-pkg authkit, method (*Client) MigrateGroupPersona(context.Context, iam.GroupPersonaMigration) (iam.GroupPersonaMigrationReport, error)
 pkg authkit, method (*Client) MintAccessToken(context.Context, string, iam.AccessTokenOptions, ...Option) (iam.Token, error)
 pkg authkit, method (*Client) Mount(*http.ServeMux) error
 pkg authkit, method (*Client) NewVerifier([]string, ...verify.VerifierOption) (*Verifier, error)
@@ -742,7 +741,6 @@ pkg authkit/iam, const CredentialSystem auth.CredentialKind = "system"
 pkg authkit/iam, const DefaultPageLimit untyped int = 50
 pkg authkit/iam, const EventGroupCreated EventKind = "group.created"
 pkg authkit/iam, const EventGroupDeleted EventKind = "group.deleted"
-pkg authkit/iam, const EventGroupPersonaMigrated EventKind = "group.persona_migrated"
 pkg authkit/iam, const EventGroupPurged EventKind = "group.purged"
 pkg authkit/iam, const EventGroupRoleCreated EventKind = "group.role_created"
 pkg authkit/iam, const EventGroupRoleDeleted EventKind = "group.role_deleted"
@@ -1154,30 +1152,6 @@ pkg authkit/iam, type GroupMember struct
 pkg authkit/iam, type GroupMember struct, Role Role `json:"role"`
 pkg authkit/iam, type GroupMember struct, Subject Subject `json:"subject"`
 pkg authkit/iam, type GroupMember struct, User *PublicUser `json:"user"`
-pkg authkit/iam, type GroupPersonaMigration struct
-pkg authkit/iam, type GroupPersonaMigration struct, Apply bool
-pkg authkit/iam, type GroupPersonaMigration struct, ExpectedFingerprint string
-pkg authkit/iam, type GroupPersonaMigration struct, From Persona
-pkg authkit/iam, type GroupPersonaMigration struct, Group GroupRef
-pkg authkit/iam, type GroupPersonaMigration struct, Permissions map[Perm]Perm
-pkg authkit/iam, type GroupPersonaMigration struct, Roles map[Role]Role
-pkg authkit/iam, type GroupPersonaMigration struct, To Persona
-pkg authkit/iam, type GroupPersonaMigrationReport struct
-pkg authkit/iam, type GroupPersonaMigrationReport struct, AlreadyTarget bool `json:"already_target"`
-pkg authkit/iam, type GroupPersonaMigrationReport struct, Applied bool `json:"applied"`
-pkg authkit/iam, type GroupPersonaMigrationReport struct, Counts map[string]int `json:"counts"`
-pkg authkit/iam, type GroupPersonaMigrationReport struct, Fingerprint string `json:"fingerprint"`
-pkg authkit/iam, type GroupPersonaMigrationReport struct, From Persona `json:"from"`
-pkg authkit/iam, type GroupPersonaMigrationReport struct, GroupID string `json:"group_id"`
-pkg authkit/iam, type GroupPersonaMigrationReport struct, Issuers []string `json:"issuers"`
-pkg authkit/iam, type GroupPersonaMigrationReport struct, RequiresTokenReissue bool `json:"requires_token_reissue"`
-pkg authkit/iam, type GroupPersonaMigrationReport struct, Roles []GroupPersonaRoleChange `json:"roles"`
-pkg authkit/iam, type GroupPersonaMigrationReport struct, TenantID TenantID `json:"tenant_id"`
-pkg authkit/iam, type GroupPersonaMigrationReport struct, To Persona `json:"to"`
-pkg authkit/iam, type GroupPersonaRoleChange struct
-pkg authkit/iam, type GroupPersonaRoleChange struct, From Role `json:"from"`
-pkg authkit/iam, type GroupPersonaRoleChange struct, Permissions []Perm `json:"permissions"`
-pkg authkit/iam, type GroupPersonaRoleChange struct, To Role `json:"to"`
 pkg authkit/iam, type GroupQuery struct
 pkg authkit/iam, type GroupQuery struct, IncludeDeleted bool
 pkg authkit/iam, type GroupQuery struct, Ownerless bool
@@ -1684,8 +1658,6 @@ pkg authkit/iam, var ErrEventCursorExpired Error
 pkg authkit/iam, var ErrExternalInvitesDisabled Error
 pkg authkit/iam, var ErrGroupConflict Error
 pkg authkit/iam, var ErrGroupNotFound Error
-pkg authkit/iam, var ErrGroupPersonaFingerprint error
-pkg authkit/iam, var ErrGroupPersonaMigration error
 pkg authkit/iam, var ErrInsufficientAuthority Error
 pkg authkit/iam, var ErrInvalidIDToken Error
 pkg authkit/iam, var ErrInvalidOAuthClient Error

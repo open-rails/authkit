@@ -102,7 +102,7 @@
   "AK-J15-C02": "cross-group/tenant/issuer and wrong subject kind",
   "AK-J15-C03": "custom-role create/update/delete and immutable declared roles",
   "AK-J15-C04": "concurrent last-owner changes",
-  "AK-J15-C05": "group create/list/delete/purge and persona migration",
+  "AK-J15-C05": "group create, delete and purge",
   "AK-J15-C06": "host transaction rollback and IfRole precondition",
   "AK-J15-C07": "Can/CanDirect and missing optional capability",
   "AK-J15-C08": "remote invitation acceptance refuses another catalog's invitation, a role that would demote, and disabled invitations, as native redemption does",
