@@ -471,6 +471,16 @@ type oauthMint struct {
 	decision    *authflow.OAuthGrantDecision
 }
 
+// oauthCanSign reports iam.ErrSigningNotConfigured unless the tokens for
+// resource and scopes can be signed now: the resource's access token and,
+// with openid, the client's ID token.
+func (s *Engine) oauthCanSign(client authflow.OAuthClient, resource string, scopes []string) error {
+	if s.resourceSigner(resource) == nil || slices.Contains(scopes, "openid") && s.idTokenSigner(client.IDTokenSignedResponseAlg) == nil {
+		return iam.ErrSigningNotConfigured
+	}
+	return nil
+}
+
 // mintOAuthTokens mints the access token for m's resource (or, with none,
 // for userinfo) and, for a user with the openid scope, the ID token. The
 // permissions are read live: the user's root grants, or the client's own,

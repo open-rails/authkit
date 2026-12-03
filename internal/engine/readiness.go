@@ -13,8 +13,8 @@ import (
 // Probe checks one optional dependency or degraded feature.
 type Probe struct {
 	// Name is stable for dashboards: authkit_config, authkit_email,
-	// authkit_sms, authkit_redis, authkit_two_factor, authkit_issuer_keys and
-	// authkit_provider_<name>.
+	// authkit_sms, authkit_redis, authkit_two_factor, authkit_issuer_keys,
+	// authkit_signing_keys and authkit_provider_<name>.
 	Name string
 	// Check returns nil while the dependency is usable; it honors ctx.
 	Check func(context.Context) error
@@ -42,8 +42,7 @@ func (s *Engine) Ready(ctx context.Context) error {
 	if s.signs && len(s.keys.Signers()) == 0 {
 		return errors.New("authkit: signing keys: the key source has no signing key")
 	}
-	// A reload may have dropped a declared recipient's algorithm.
-	return missingSigningAlgorithm(s.cfg, s.keys, s.signs)
+	return nil
 }
 
 func (s *Engine) riverReady() error {
@@ -95,6 +94,7 @@ func (s *Engine) Probes() []Probe {
 		out = append(out, Probe{Name: "authkit_two_factor", Check: func(context.Context) error { return s.secondFactorProblem() }})
 	}
 	out = append(out, Probe{Name: "authkit_issuer_keys", Check: s.checkIssuerKeys})
+	out = append(out, Probe{Name: "authkit_signing_keys", Check: s.signingKeysProblem})
 	listed := map[string]bool{}
 	for _, p := range s.configuredProviders {
 		name := p.Name()

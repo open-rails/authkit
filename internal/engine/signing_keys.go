@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,4 +126,52 @@ func missingSigningAlgorithm(cfg config.Config, src keys.Source, signs bool) err
 		}
 	}
 	return nil
+}
+
+// guardKeyReload refuses a keys.json reload that drops an algorithm a
+// declared client or resource, or a group client, names: the last good keys
+// stay, and authkit_signing_keys reports it until a reload passes.
+func (s *Engine) guardKeyReload(next keys.Source) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := s.missingRecipientAlgorithm(ctx, next)
+	if err != nil {
+		refused := fmt.Errorf("authkit: keys.json reload refused, keeping the last good keys: %w", err)
+		s.keysRefused.Store(&refused)
+		return err
+	}
+	s.keysRefused.Store(nil)
+	return nil
+}
+
+// missingRecipientAlgorithm is missingSigningAlgorithm with the algorithms
+// group clients registered, read from the store.
+func (s *Engine) missingRecipientAlgorithm(ctx context.Context, src keys.Source) error {
+	if err := missingSigningAlgorithm(s.cfg, src, true); err != nil {
+		return err
+	}
+	if !config.GroupClientsEnabled(s.cfg.AuthorizationServer) || s.pg == nil {
+		return nil
+	}
+	registered, err := s.q.GroupOAuthClientSigningAlgs(ctx)
+	if err != nil {
+		return fmt.Errorf("authkit: read the algorithms group clients registered: %w", err)
+	}
+	have := keys.Algorithms(src)
+	for _, alg := range registered {
+		if !slices.Contains(have, alg) {
+			return fmt.Errorf("authkit: a group OAuth client registered id_token_signed_response_alg %s: no signing key signs it (signing keys: %s)", alg, strings.Join(have, ", "))
+		}
+	}
+	return nil
+}
+
+// signingKeysProblem is the authkit_signing_keys probe: a refused reload, or
+// a declared client or resource whose algorithm the current keys lack (a
+// host's own source, which no guard holds).
+func (s *Engine) signingKeysProblem(context.Context) error {
+	if refused := s.keysRefused.Load(); refused != nil {
+		return *refused
+	}
+	return missingSigningAlgorithm(s.cfg, s.keys, s.signs)
 }

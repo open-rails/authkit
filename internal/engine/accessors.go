@@ -49,6 +49,9 @@ func (s *Engine) Close(ctx context.Context) error {
 }
 
 func (s *Engine) close(ctx context.Context) error {
+	if s.unguardKeys != nil {
+		s.unguardKeys()
+	}
 	s.stopSenderHealth()
 	s.clientAssertionVerifier().v.Close()
 	if s.resource != nil {

@@ -164,6 +164,11 @@ func New(ctx context.Context, cfg config.Config, deps config.Deps) (_ *Engine, e
 			return nil, err
 		}
 	}
+	// A keys.Watch source, the host's too, refuses a reload that drops an
+	// algorithm a client or resource names.
+	if watched, ok := src.(*keys.FileSource); ok && signs {
+		s.unguardKeys = watched.Guard(s.guardKeyReload)
+	}
 	return s, nil
 }
 

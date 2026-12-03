@@ -3,6 +3,7 @@ package keys
 import (
 	"bytes"
 	"crypto"
+	"crypto/rsa"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -172,8 +173,10 @@ type FileSource struct {
 	totp     []byte
 	totpDev  bool
 
-	mu      sync.Mutex // serializes Reload and guards lastMod
-	lastMod time.Time
+	mu        sync.Mutex // serializes Reload; guards lastMod and guards
+	lastMod   time.Time
+	guards    map[int]func(Source) error
+	nextGuard int
 
 	done chan struct{}
 	once sync.Once
@@ -244,8 +247,32 @@ func (r *FileSource) Reload() error {
 	if loaded.development && !r.cur.Load().development {
 		return fmt.Errorf("%s now holds development keys: refusing them in place of provisioned keys", r.keyFilePath())
 	}
+	for _, check := range r.guards {
+		if err := check(loaded); err != nil {
+			return fmt.Errorf("%s refused: %w", r.keyFilePath(), err)
+		}
+	}
 	r.cur.Store(loaded)
 	return nil
+}
+
+// Guard has check pass every reload first: one it refuses keeps the current
+// keys, as a malformed file does, and is logged. AuthKit's engine guards the
+// algorithms its clients and resources name. remove ends the guard.
+func (r *FileSource) Guard(check func(Source) error) (remove func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.guards == nil {
+		r.guards = map[int]func(Source) error{}
+	}
+	id := r.nextGuard
+	r.nextGuard++
+	r.guards[id] = check
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.guards, id)
+	}
 }
 
 // Close stops the background poller. Safe to call multiple times; optional for
@@ -321,8 +348,9 @@ func loadFile(log *slog.Logger, path string) (*fileKeys, error) {
 // ParseJSON parses keys.json's document, as Watch reads it: signing_keys,
 // a list of {kid, alg, private_key_pem}, at least one and at most one per
 // algorithm, the first the default; and verify_keys, a list of {kid, alg,
-// public_key_pem}. alg is optional: a key's type default (RS256, ES256,
-// ES384, ES512 by curve, EdDSA, an ML-DSA key's parameter set) unless named. An unknown member, a key
+// public_key_pem}. alg is optional, a key's type default (RS256, ES256,
+// ES384, ES512 by curve, EdDSA, an ML-DSA key's parameter set), except on an
+// RSA verify-only key, which names its own. An unknown member, a key
 // outside the key policy or a document Validate refuses is an error, as is
 // one marked development (served only through Watch).
 func ParseJSON(data []byte) (Static, error) {
@@ -364,6 +392,10 @@ func parseJSON(data []byte) (Static, bool, error) {
 			return Static{}, false, fmt.Errorf("verify_keys[%d] (%q): %w", i, k.KID, err)
 		}
 		alg := k.Alg
+		if _, isRSA := pub.(*rsa.PublicKey); isRSA && alg == "" {
+			// It may have signed any of RS* and PS*: a default could disown its tokens.
+			return Static{}, false, fmt.Errorf("verify_keys[%d] (%q): an RSA key names its alg", i, k.KID)
+		}
 		if alg == "" {
 			alg = jwa.Default(pub)
 		}

@@ -249,6 +249,19 @@ func (q *Queries) GroupOAuthClientSetSecret(ctx context.Context, arg GroupOAuthC
 	return result.RowsAffected(), nil
 }
 
+const groupOAuthClientSigningAlgs = `-- name: GroupOAuthClientSigningAlgs :one
+SELECT coalesce(array_agg(DISTINCT id_token_signed_response_alg) FILTER (WHERE id_token_signed_response_alg IS NOT NULL), '{}')::text[] AS algs
+FROM group_oauth_clients
+`
+
+// Every algorithm a group client registered, for a keys.json reload to keep.
+func (q *Queries) GroupOAuthClientSigningAlgs(ctx context.Context) ([]string, error) {
+	row := q.db.QueryRow(ctx, groupOAuthClientSigningAlgs)
+	var algs []string
+	err := row.Scan(&algs)
+	return algs, err
+}
+
 const groupOAuthClientUpdate = `-- name: GroupOAuthClientUpdate :one
 UPDATE group_oauth_clients SET
     client_name = $1, logo_uri = $2, client_uri = $3,

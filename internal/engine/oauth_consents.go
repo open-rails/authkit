@@ -196,7 +196,7 @@ func (s *Engine) WithdrawConsent(ctx context.Context, who auth.Identity, userID,
 				return err
 			}
 		}
-		args := backchannelLogoutArgs{Schema: s.dbSchema(), Issuer: s.cfg.Issuer, ClientID: clientID, UserID: userID, Subject: subject, URI: uri, Alg: deref(client.IDTokenSignedResponseAlg)}
+		args := backchannelLogoutArgs{Schema: s.dbSchema(), Issuer: s.cfg.Issuer, ClientID: clientID, UserID: userID, Subject: subject, URI: uri}
 		if _, err := producer.InsertTx(ctx, tx, args, &river.InsertOpts{Queue: maintenanceQueue(s.dbSchema()), MaxAttempts: 8}); err != nil {
 			return err
 		}
@@ -240,9 +240,6 @@ type backchannelLogoutArgs struct {
 	// user id); empty in jobs queued before it existed.
 	Subject string `json:"subject,omitempty"`
 	URI     string `json:"uri"`
-	// Alg signs the logout token, as the client's ID tokens (OIDC
-	// Back-Channel Logout 1.0 §2.4): its id_token_signed_response_alg.
-	Alg string `json:"alg,omitempty"`
 }
 
 func (backchannelLogoutArgs) Kind() string { return "authkit_backchannel_logout" }
@@ -267,7 +264,16 @@ func (w *backchannelLogoutWorker) Work(ctx context.Context, job *river.Job[backc
 // sendBackchannelLogout posts a logout token (OIDC Back-Channel Logout 1.0
 // §2.4) naming the user to the client's endpoint.
 func (s *Engine) sendBackchannelLogout(ctx context.Context, a backchannelLogoutArgs) error {
-	signer := s.idTokenSigner(a.Alg)
+	// Signed as the client's ID tokens are when it is sent (OIDC Back-Channel
+	// Logout 1.0 §2.4); a client deleted since follows the default.
+	registered := ""
+	switch client, err := s.q.GroupOAuthClientByID(ctx, a.ClientID); {
+	case err == nil:
+		registered = deref(client.IDTokenSignedResponseAlg)
+	case !errors.Is(err, pgx.ErrNoRows):
+		return err
+	}
+	signer := s.idTokenSigner(registered)
 	if signer == nil {
 		return iam.ErrSigningNotConfigured
 	}

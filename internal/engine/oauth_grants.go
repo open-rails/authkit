@@ -152,6 +152,11 @@ func (s *Engine) RefreshOAuthTokens(ctx context.Context, in authflow.OAuthRefres
 	if f.JKT != "" {
 		jkt = f.JKT
 	}
+	// Rotate only what can be minted: a retry after a failed mint would be
+	// reuse, revoking the family.
+	if err := s.oauthCanSign(client, f.Resource, scopes); err != nil {
+		return authflow.OAuthTokens{}, err
+	}
 	next := f
 	token := next.rotate(id)
 	updated, err := json.Marshal(next)

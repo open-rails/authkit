@@ -26,7 +26,7 @@ AuthKit marks what it generates: `"development": true` in `keys.json`, and a `de
 }
 ```
 
-- Each key has one algorithm, `alg`, or its type's default: an ML-DSA key signs its own parameter set (ML-DSA-44, ML-DSA-65 or ML-DSA-87), RSA (2048–8192 bits) RS256, P-256/384/521 ES256/384/512, and Ed25519 EdDSA. An RSA key may name RS384, RS512 or PS256/384/512 instead. No key appears twice, under any `kid` or algorithm.
+- Each key has one algorithm, `alg`, or its type's default: an ML-DSA key signs its own parameter set (ML-DSA-44, ML-DSA-65 or ML-DSA-87), RSA (2048–8192 bits) RS256, P-256/384/521 ES256/384/512, and Ed25519 EdDSA. An RSA key may name RS384, RS512 or PS256/384/512 instead, and an RSA key in `verify_keys` must name its `alg`: it may have signed any of them. No key appears twice, under any `kid` or algorithm.
 - Keys are PEM: PKCS #8 (`PRIVATE KEY`) for every type, PKCS #1 or SEC 1 for RSA and EC; an ML-DSA private key is the seed-only PKCS #8 form (RFC 9881's `seed`), which [`keygen`](#making-keys) writes. OpenSSL 3.5 writes the seed and the expanded key by default; `openssl pkey -provparam ml-dsa.output_formats=seed-only` converts one. Public halves are SPKI (`PUBLIC KEY`).
 - ML-DSA-65 is AuthKit's default: put an ML-DSA-65 key first ([post-quantum signing](#post-quantum-signing)).
 - `signing_keys` sign, at most one per algorithm and at least one. The first is the default: it signs AuthKit's own access tokens and the tokens of any recipient that names no algorithm. Switching the default algorithm is moving another key first.
@@ -55,7 +55,7 @@ ML-DSA (FIPS 204) signs as pure ML-DSA with an empty context, and JWKS publishes
 
 ## How rotation works
 
-- **The issuer.** AuthKit reads `keys.json` through `keys.Watch`, which checks the file every 10 seconds and swaps in a changed one. A malformed, unreadable or group/world-writable file is logged and ignored; the last good keys stay. Minting and JWKS read the current keys on every call.
+- **The issuer.** AuthKit reads `keys.json` through `keys.Watch`, which checks the file every 10 seconds and swaps in a changed one. A malformed, unreadable or group/world-writable file is logged and ignored, and so is one dropping an algorithm a client or resource names (the `authkit_signing_keys` probe reports it); the last good keys stay. Minting and JWKS read the current keys on every call.
 - **Verifiers.** A verifier that meets an unknown `kid` refetches the issuer's JWKS once, rate-limited, so other services pick up a new key when its first token arrives. This applies to issuers registered with a `JWKSURI`. Static `IssuerOptions.Keys` never refresh; call `AddIssuer` again with the new keys.
 - **Delivery.** `keys.json` must be re-rendered in place while the server runs: a Vault Agent sidecar, or a Kubernetes Secret volume (which syncs within about a minute). An init container that renders the file once defeats hot reload.
 

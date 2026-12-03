@@ -61,6 +61,11 @@ type Engine struct {
 	// totpKey encrypts stored authenticator-app secrets (keys.TOTPSource).
 	totpKey []byte
 
+	// keysRefused is the last keys.json reload guardKeyReload refused, nil
+	// once one passes; unguardKeys ends the guard.
+	keysRefused atomic.Pointer[error]
+	unguardKeys func()
+
 	// Only resources allocated by New are closed with the client.
 	ownedKeySource *keys.FileSource
 

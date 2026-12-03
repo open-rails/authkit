@@ -1753,6 +1753,7 @@ pkg authkit/keys, func VerificationKeys(Source) map[string]PublicKey
 pkg authkit/keys, func Watch(string, *slog.Logger) (*FileSource, error)
 pkg authkit/keys, method (*FileSource) Close()
 pkg authkit/keys, method (*FileSource) Development() bool
+pkg authkit/keys, method (*FileSource) Guard(func(Source) error) func()
 pkg authkit/keys, method (*FileSource) Reload() error
 pkg authkit/keys, method (*FileSource) Signers() []Signer
 pkg authkit/keys, method (*FileSource) TOTPKey() []byte

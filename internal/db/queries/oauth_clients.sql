@@ -44,6 +44,11 @@ UPDATE group_oauth_clients SET secret_hash = sqlc.arg(secret_hash), updated_at =
 WHERE client_id = sqlc.arg(client_id) AND permission_group_id = sqlc.arg(group_id)::uuid
   AND token_endpoint_auth_method = 'client_secret_basic';
 
+-- name: GroupOAuthClientSigningAlgs :one
+-- Every algorithm a group client registered, for a keys.json reload to keep.
+SELECT coalesce(array_agg(DISTINCT id_token_signed_response_alg) FILTER (WHERE id_token_signed_response_alg IS NOT NULL), '{}')::text[] AS algs
+FROM group_oauth_clients;
+
 -- name: GroupOAuthClientDelete :execrows
 DELETE FROM group_oauth_clients WHERE client_id = sqlc.arg(client_id) AND permission_group_id = sqlc.arg(group_id)::uuid;
 
