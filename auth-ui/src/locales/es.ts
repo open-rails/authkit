@@ -728,6 +728,8 @@ export const es: AuthUiMessageBundle = {
       "El filtrado por derechos no está disponible.",
     event_cursor_expired:
       "Este cursor de eventos ya no se conserva. Vuelve a sincronizar desde el estado actual.",
+    event_kind_removed:
+      "El filtro kind se eliminó: filtra los eventos con type, una vez por tipo de evento.",
     external_invites_disabled:
       "Los enlaces de invitación están deshabilitados.",
     forbidden: "No tienes permiso para hacer eso.",

@@ -10,6 +10,11 @@ import (
 )
 
 func (s *Service) handleEventsGET(w http.ResponseWriter, r *http.Request) {
+	// kind was type's old name: refused, so an old client never reads every type.
+	if r.URL.Query().Has("kind") {
+		s.fail(w, errmodel.CodeEventKindRemoved)
+		return
+	}
 	var query EventQuery
 	if !s.readQuery(w, r, &query) {
 		return

@@ -703,6 +703,8 @@ export const ja: AuthUiMessageBundle = {
       "利用権によるフィルタリングは利用できません。",
     event_cursor_expired:
       "このイベントカーソルは保持されていません。現在の状態から再同期してください。",
+    event_kind_removed:
+      "kind フィルターは削除されました。イベントの種類ごとに type で絞り込んでください。",
     external_invites_disabled: "招待リンクは無効になっています。",
     forbidden: "この操作を行う権限がありません。",
     group_conflict:

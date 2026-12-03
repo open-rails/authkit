@@ -24,7 +24,8 @@ The response has `events`, `next_cursor`, `has_more`, and `retention_seconds`.
 Events use the existing typed `iam.Event` shape (`type`, `id`, `tenant_id`, actor
 and affected-subject fields) with payload `version: 1`. Unknown types and
 additive payload fields may appear. `type` is an optional repeated filter; the
-cursor is bound to its normalized type set and scope. The browser SDK exposes
+cursor is bound to its normalized type set and scope. The removed `kind` filter
+is refused with 400 `event_kind_removed`. The browser SDK exposes
 the same single request as `client.listEvents(...)`.
 
 Omitting `after` starts at the oldest retained event. An empty page still returns

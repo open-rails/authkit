@@ -47,6 +47,7 @@ export type AuthErrorCode =
   | "email_unavailable"
   | "entitlement_filter_unavailable"
   | "event_cursor_expired"
+  | "event_kind_removed"
   | "external_invites_disabled"
   | "forbidden"
   | "group_conflict"
@@ -228,6 +229,7 @@ export const AUTH_ERROR_STATUS: Readonly<Record<AuthErrorCode, number>> = {
   email_unavailable: 503,
   entitlement_filter_unavailable: 400,
   event_cursor_expired: 410,
+  event_kind_removed: 400,
   external_invites_disabled: 403,
   forbidden: 403,
   group_conflict: 409,
@@ -410,6 +412,7 @@ export const AUTH_ERROR_MESSAGES = {
   email_unavailable: "Email is unavailable right now.",
   entitlement_filter_unavailable: "Entitlement filtering is unavailable.",
   event_cursor_expired: "This event cursor is no longer retained. Resynchronize from current state.",
+  event_kind_removed: "The kind filter was removed: filter events with type, once per event type.",
   external_invites_disabled: "Invite links are disabled.",
   forbidden: "You don't have permission to do that.",
   group_conflict: "The group id is taken by a deleted group or a group of another persona.",

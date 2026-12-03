@@ -14269,6 +14269,10 @@
       "status": 410,
       "message": "This event cursor is no longer retained. Resynchronize from current state."
     },
+    "event_kind_removed": {
+      "status": 400,
+      "message": "The kind filter was removed: filter events with type, once per event type."
+    },
     "external_invites_disabled": {
       "status": 403,
       "message": "Invite links are disabled."

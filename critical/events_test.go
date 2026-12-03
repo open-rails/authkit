@@ -242,4 +242,20 @@ func TestCriticalRetainedEvents(t *testing.T) {
 			t.Fatal("an event stored with kind alone lost its type")
 		}
 	})
+	t.Run("AK-J26-C08_a_request_filtering_by_the_removed_kind_is_refused_naming_it", func(t *testing.T) {
+		f := newFixture(t)
+		reader := f.user(t)
+		authtest.GrantRole(t, f.auth, iam.RootGroup(), iam.UserSubject(reader.ID), f.rootReader)
+		session := f.signIn(t, reader)
+		f.call(t, "GET", "/events?type=user.registered", session.AccessToken, nil).want(t, 200, "")
+		for _, query := range []string{"kind=user.registered", "type=user.registered&kind=user.registered", "kind="} {
+			r := f.call(t, "GET", "/events?"+query, session.AccessToken, nil)
+			r.want(t, 400, "event_kind_removed")
+			var env iam.ErrorEnvelope
+			decode(t, r.body, &env)
+			if env.Error.Param == nil || *env.Error.Param != "kind" {
+				t.Fatalf("?%s was refused without naming kind: %s", query, r.body)
+			}
+		}
+	})
 }

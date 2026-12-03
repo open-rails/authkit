@@ -746,6 +746,8 @@ export const de: AuthUiMessageBundle = {
       "Die Filterung nach Berechtigungen ist nicht verfügbar.",
     event_cursor_expired:
       "Dieser Ereignis-Cursor wird nicht mehr vorgehalten. Synchronisiere ausgehend vom aktuellen Stand neu.",
+    event_kind_removed:
+      "Der Filter kind wurde entfernt: Filtere Ereignisse mit type, einmal pro Ereignistyp.",
     external_invites_disabled: "Einladungslinks sind deaktiviert.",
     forbidden: "Dazu haben Sie keine Berechtigung.",
     group_conflict:

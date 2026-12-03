@@ -643,6 +643,8 @@ export const zh: AuthUiMessageBundle = {
     email_unavailable: "邮件服务暂不可用。",
     entitlement_filter_unavailable: "权益筛选暂不可用。",
     event_cursor_expired: "此事件游标已不再保留。请从当前状态重新同步。",
+    event_kind_removed:
+      "kind 筛选已移除：请使用 type 筛选事件，每种事件类型一个。",
     external_invites_disabled: "邀请链接已停用。",
     forbidden: "你没有执行此操作的权限。",
     group_conflict: "该群组 ID 已被已删除的群组或其他身份的群组占用。",

@@ -692,6 +692,8 @@ export const ko: AuthUiMessageBundle = {
     entitlement_filter_unavailable: "권한 필터링을 사용할 수 없습니다.",
     event_cursor_expired:
       "이 이벤트 커서는 더 이상 보관되지 않습니다. 현재 상태에서 다시 동기화하세요.",
+    event_kind_removed:
+      "kind 필터는 제거되었습니다. 이벤트 유형마다 type으로 필터링하세요.",
     external_invites_disabled: "초대 링크가 비활성화되어 있습니다.",
     forbidden: "이 작업을 수행할 권한이 없습니다.",
     group_conflict:
