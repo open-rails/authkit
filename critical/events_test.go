@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/authtest"
@@ -223,18 +224,35 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		if id == "" {
 			t.Fatalf("the account's user.registered is missing: %s", r.body)
 		}
-		// A payload stored before 2026-10-22 named its type only as kind.
-		tag, err := f.pool.Exec(t.Context(), "UPDATE "+pgx.Identifier{f.schema, "eventlog_events"}.Sanitize()+
-			` SET data=(data-'type')||'{"kind":"user.registered"}'::jsonb WHERE id=$1`, id)
+		// A payload stored before 2026-10-22 named its type only as kind. Facts
+		// are immutable, so append one of that shape through the log's own
+		// queue, whose commit flush gives it a position.
+		legacy := uuid.Must(uuid.NewV7()).String()
+		events := pgx.Identifier{f.schema, "eventlog_events"}.Sanitize()
+		tag, err := f.pool.Exec(t.Context(), "INSERT INTO "+pgx.Identifier{f.schema, "eventlog_pending"}.Sanitize()+
+			` (source, scope, id, event_source, event_type, version, occurred_at, subject_type, subject_id, data)
+			SELECT source, scope, $2::text, event_source, event_type, version, occurred_at, subject_type, subject_id,
+				(data-'type')||jsonb_build_object('kind', event_type, 'id', $2::text)
+			FROM `+events+` WHERE id=$1`, id, legacy)
 		noError(t, err)
 		if tag.RowsAffected() != 1 {
-			t.Fatalf("rewrote %d stored events", tag.RowsAffected())
+			t.Fatalf("appended %d legacy events", tag.RowsAffected())
+		}
+		var stored struct {
+			Type *string `json:"type"`
+			Kind string  `json:"kind"`
+		}
+		var data []byte
+		noError(t, f.pool.QueryRow(t.Context(), "SELECT data FROM "+events+" WHERE id=$1", legacy).Scan(&data))
+		decode(t, data, &stored)
+		if stored.Type != nil || stored.Kind != string(iam.EventUserRegistered) {
+			t.Fatalf("the appended fact is not kind-only: %s", data)
 		}
 		page, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Types: []string{string(iam.EventUserRegistered)}})
 		noError(t, err)
 		found := false
 		for _, e := range page.Events {
-			if e.ID == id {
+			if e.ID == legacy {
 				found = e.Type == iam.EventUserRegistered && e.UserID == u.ID
 			}
 		}

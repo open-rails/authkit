@@ -260,8 +260,11 @@ func TestCriticalTransport(t *testing.T) {
 			r, err := f.requestHeaders(t.Context(), "POST", "/token", "", map[string]string{"grant_type": "refresh_token"}, http.Header{"Cookie": {name + "=" + token}})
 			noError(t, err)
 			r.want(t, 401, "no_session")
-			if len(r.header.Values("Set-Cookie")) != 0 {
-				t.Fatalf("a refresh under %s set cookies: %v", name, r.header.Values("Set-Cookie"))
+			// The device cookies are the browser's, not the session's.
+			for _, c := range (&http.Response{Header: r.header}).Cookies() {
+				if strings.Contains(c.Name, "authkit_rt") || strings.Contains(c.Name, "authkit_tenant") {
+					t.Fatalf("a refresh under %s set or expired the session cookie %s", name, c.Name)
+				}
 			}
 		}
 		tokensFrom(t, f.call(t, "POST", "/token", "", map[string]string{"grant_type": "refresh_token", "refresh_token": token}), u.ID)
