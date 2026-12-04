@@ -4,7 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:-all}
-case "$mode" in all|workflows|contracts|light) ;; *) echo 'usage: scripts/check.sh [all|workflows|contracts|light]' >&2; exit 2 ;; esac
+# CI runs workflows as shards (scripts/critical_shards.py K/N) and checks
+# their reports together.
+shard=${2:-}
+case "$mode" in all|workflows|contracts|light) ;; *) echo 'usage: scripts/check.sh [all|workflows [K/N]|contracts|light]' >&2; exit 2 ;; esac
 export GOMAXPROCS=${GOMAXPROCS:-2}
 export GOWORK=off
 
@@ -20,11 +23,17 @@ fi
 
 if [[ "$mode" == all || "$mode" == workflows ]]; then
   # Every package; each test makes its own schema, so journeys run in
-  # parallel. Explicit -timeout: they run for minutes.
+  # parallel. Explicit -timeout: they run for minutes, a shard for about one.
   mkdir -p .reports
-  go test -race -count=1 -p 1 -parallel 4 -timeout 20m -json ./... \
+  selection=(-timeout 20m ./...)
+  if [[ -n "$shard" ]]; then
+    planned=$(python3 scripts/critical_shards.py "$shard")
+    mapfile -t selection <<< "$planned"
+    selection=(-timeout 8m "${selection[@]}")
+  fi
+  go test -race -count=1 -p 1 -parallel 4 -json "${selection[@]}" \
     | tee .reports/go-test.json | jq -rj 'select(.Output != null) | .Output'
-  python3 scripts/check_critical_results.py .reports/go-test.json
+  [[ -n "$shard" ]] || python3 scripts/check_critical_results.py .reports/go-test.json
 fi
 
 if [[ "$mode" != workflows ]]; then
