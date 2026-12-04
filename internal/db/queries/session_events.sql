@@ -40,6 +40,10 @@ WHERE id IN (
     LIMIT sqlc.arg(batch_size)::bigint
 );
 
+-- name: SessionEventsDeleteByUser :exec
+-- A purged account's history, its IP addresses and user agents, goes with it.
+DELETE FROM session_events WHERE user_id = $1;
+
 -- name: SessionEventsByUser :many
 -- One page of an account's history, newest first, after the (after_at,
 -- after_id) keyset cursor when after_at is set; no kinds means every kind.

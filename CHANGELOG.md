@@ -4,6 +4,7 @@
 
 - `Client.Contacts()` is the directory as a Helpers `message.Contacts` (AuthKit requires Helpers v1.28.0): where User Intelligence's inbox and OpenRails' built-in notifier reach a person. The host's own accounts answer with their verified email, verified phone and username; an issuer's users, from the directory of the group `Scope.Tenant` names ([SCIM](docs/scim.md#in-process)).
 - A `Selected` provisioning target receives only the accounts the host selects for it: `Client.ProvisionUsers` and `Client.DeprovisionUsers` (a deselected or purged account is deleted there). `Selected` is fixed under the target's name; renaming forgets the old name without a `DELETE`, so what it pushed stays at the receiver for its operator to remove. Migration 0009 adds `provisioning_targets.selected` and `provisioning_selections`.
+- Purging an account erases its sign-in history (`ListSessionEvents`: IP addresses and user agents) in the purge's transaction, rather than keeping it for the 365-day session-event retention.
 - `examples/reddit` and the README name the email brand (`email.Brand`), as Helpers' `message/email` does since v1.26.0.
 
 - **Breaking:** AuthKit hands every email and text to its host as a Helpers `message.Message` (Helpers' `message` package; AuthKit requires Helpers v1.24.0).

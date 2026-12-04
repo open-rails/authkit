@@ -126,6 +126,7 @@
   "AK-J25-C06": "duplicate/late jobs and terminal receipts",
   "AK-J25-C07": "banned/deleted user-owned credential families refused; unrelated group keys survive",
   "AK-J25-C08": "an account's purge runs at its purge_at and never before, a restore before it leaves the run nothing, and no batch job exists while no deletion is pending",
+  "AK-J25-C09": "a purged account leaves no session events, native or imported, in the purge's own transaction: a purge a host reference fails keeps them, and another account's stay",
   "AK-J26-C01": "commit/rollback event visibility and ordering",
   "AK-J26-C02": "filtered incremental replay across page boundaries",
   "AK-J26-C03": "embedded versus RemoteEventReader results",
