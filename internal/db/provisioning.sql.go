@@ -39,6 +39,22 @@ func (q *Queries) ProvisioningAccept(ctx context.Context, arg ProvisioningAccept
 	return err
 }
 
+const provisioningDeselect = `-- name: ProvisioningDeselect :exec
+DELETE FROM provisioning_selections
+WHERE issuer = $1 AND target = $2 AND user_id = ANY($3::uuid[])
+`
+
+type ProvisioningDeselectParams struct {
+	Issuer string
+	Target string
+	Users  []string
+}
+
+func (q *Queries) ProvisioningDeselect(ctx context.Context, arg ProvisioningDeselectParams) error {
+	_, err := q.db.Exec(ctx, provisioningDeselect, arg.Issuer, arg.Target, arg.Users)
+	return err
+}
+
 const provisioningDueWindow = `-- name: ProvisioningDueWindow :many
 SELECT user_id FROM provisioning_changes
 WHERE issuer = $1 AND target = $2 AND due_at <= $3
@@ -213,7 +229,8 @@ func (q *Queries) ProvisioningReconcileListed(ctx context.Context, arg Provision
 const provisioningReconcileUnlinked = `-- name: ProvisioningReconcileUnlinked :exec
 INSERT INTO provisioning_changes (issuer, target, user_id,tenant_id)
 SELECT $1::text, $2::text, u.id,u.tenant_id FROM users u
-WHERE u.tenant_id=(SELECT tenant_id FROM provisioning_targets WHERE issuer=$1 AND name=$2)
+JOIN provisioning_targets t ON t.issuer=$1 AND t.name=$2 AND t.tenant_id=u.tenant_id
+WHERE (NOT t.selected OR EXISTS (SELECT 1 FROM provisioning_selections s WHERE s.issuer=t.issuer AND s.target=t.name AND s.user_id=u.id))
 AND NOT EXISTS (SELECT 1 FROM provisioning_resources r WHERE r.issuer = $1 AND r.target = $2 AND r.user_id = u.id)
   AND NOT EXISTS (SELECT 1 FROM provisioning_changes c WHERE c.issuer = $1 AND c.target = $2 AND c.user_id = u.id)
 `
@@ -223,7 +240,8 @@ type ProvisioningReconcileUnlinkedParams struct {
 	Target string
 }
 
-// Accounts the target holds no resource for, and none is pending for.
+// Accounts the target receives but holds no resource for, and none is
+// pending for.
 func (q *Queries) ProvisioningReconcileUnlinked(ctx context.Context, arg ProvisioningReconcileUnlinkedParams) error {
 	_, err := q.db.Exec(ctx, provisioningReconcileUnlinked, arg.Issuer, arg.Target)
 	return err
@@ -424,6 +442,59 @@ func (q *Queries) ProvisioningSchedule(ctx context.Context, arg ProvisioningSche
 	return err
 }
 
+const provisioningSelect = `-- name: ProvisioningSelect :exec
+INSERT INTO provisioning_selections (issuer, target, user_id, tenant_id)
+SELECT t.issuer, t.name, u.id, t.tenant_id FROM provisioning_targets t
+JOIN users u ON u.tenant_id = t.tenant_id
+WHERE t.issuer = $1 AND t.name = $2 AND t.selected AND u.id = ANY($3::uuid[])
+ON CONFLICT (issuer, target, user_id) DO NOTHING
+`
+
+type ProvisioningSelectParams struct {
+	Issuer string
+	Target string
+	Users  []string
+}
+
+// Selects the target's tenant's accounts among users for a selected target;
+// an account of another tenant, unknown or selected already is skipped.
+func (q *Queries) ProvisioningSelect(ctx context.Context, arg ProvisioningSelectParams) error {
+	_, err := q.db.Exec(ctx, provisioningSelect, arg.Issuer, arg.Target, arg.Users)
+	return err
+}
+
+const provisioningSelected = `-- name: ProvisioningSelected :many
+SELECT user_id FROM provisioning_selections
+WHERE issuer = $1 AND target = $2 AND user_id = ANY($3::uuid[])
+`
+
+type ProvisioningSelectedParams struct {
+	Issuer string
+	Target string
+	Users  []string
+}
+
+// Which of users the target is selected for.
+func (q *Queries) ProvisioningSelected(ctx context.Context, arg ProvisioningSelectedParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, provisioningSelected, arg.Issuer, arg.Target, arg.Users)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var user_id string
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const provisioningSyncAdvance = `-- name: ProvisioningSyncAdvance :exec
 UPDATE provisioning_targets SET sync_after = $1::uuid
 WHERE issuer = $2 AND name = $3
@@ -458,7 +529,8 @@ func (q *Queries) ProvisioningSyncDone(ctx context.Context, arg ProvisioningSync
 const provisioningSyncPage = `-- name: ProvisioningSyncPage :many
 INSERT INTO provisioning_changes (issuer, target, user_id, tenant_id)
 SELECT $1::text, $2::text, u.id,u.tenant_id FROM users u
-WHERE u.tenant_id=(SELECT tenant_id FROM provisioning_targets WHERE issuer=$1 AND name=$2)
+JOIN provisioning_targets t ON t.issuer=$1 AND t.name=$2 AND t.tenant_id=u.tenant_id
+WHERE (NOT t.selected OR EXISTS (SELECT 1 FROM provisioning_selections s WHERE s.issuer=t.issuer AND s.target=t.name AND s.user_id=u.id))
 AND ($3::uuid IS NULL OR u.id > $3::uuid)
 ORDER BY u.id
 LIMIT $4
@@ -472,7 +544,8 @@ type ProvisioningSyncPageParams struct {
 	PageSize int64
 }
 
-// The initial sync's next page: every account after sync_after, in id order.
+// The initial sync's next page: every account the target receives after
+// sync_after, in id order.
 func (q *Queries) ProvisioningSyncPage(ctx context.Context, arg ProvisioningSyncPageParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, provisioningSyncPage,
 		arg.Issuer,
@@ -499,7 +572,7 @@ func (q *Queries) ProvisioningSyncPage(ctx context.Context, arg ProvisioningSync
 }
 
 const provisioningTarget = `-- name: ProvisioningTarget :one
-SELECT issuer, name, created_at, sync_after, synced_at, reconciled_at, reconcile_started_at, reconcile_next_index, reconcile_listed_at, last_success_at, failing_since, failures, retry_at, last_error, tenant_id FROM provisioning_targets WHERE issuer = $1 AND name = $2
+SELECT issuer, name, created_at, sync_after, synced_at, reconciled_at, reconcile_started_at, reconcile_next_index, reconcile_listed_at, last_success_at, failing_since, failures, retry_at, last_error, tenant_id, selected FROM provisioning_targets WHERE issuer = $1 AND name = $2
 `
 
 type ProvisioningTargetParams struct {
@@ -526,6 +599,7 @@ func (q *Queries) ProvisioningTarget(ctx context.Context, arg ProvisioningTarget
 		&i.RetryAt,
 		&i.LastError,
 		&i.TenantID,
+		&i.Selected,
 	)
 	return i, err
 }
@@ -592,9 +666,9 @@ func (q *Queries) ProvisioningTargetRan(ctx context.Context, arg ProvisioningTar
 
 const provisioningTargetRegister = `-- name: ProvisioningTargetRegister :one
 
-INSERT INTO provisioning_targets (issuer, name, tenant_id) VALUES ($1, $2,$3)
+INSERT INTO provisioning_targets (issuer, name, tenant_id, selected) VALUES ($1, $2,$3, $4)
 ON CONFLICT (issuer,name) DO UPDATE SET name=EXCLUDED.name
-WHERE provisioning_targets.tenant_id=EXCLUDED.tenant_id
+WHERE provisioning_targets.tenant_id=EXCLUDED.tenant_id AND provisioning_targets.selected=EXCLUDED.selected
 RETURNING tenant_id::text
 `
 
@@ -602,12 +676,18 @@ type ProvisioningTargetRegisterParams struct {
 	Issuer   string
 	Name     string
 	TenantID string
+	Selected bool
 }
 
 // SCIM provisioning (Config.Provisioning): targets, the outbox the users
 // triggers write, and what each target holds.
 func (q *Queries) ProvisioningTargetRegister(ctx context.Context, arg ProvisioningTargetRegisterParams) (string, error) {
-	row := q.db.QueryRow(ctx, provisioningTargetRegister, arg.Issuer, arg.Name, arg.TenantID)
+	row := q.db.QueryRow(ctx, provisioningTargetRegister,
+		arg.Issuer,
+		arg.Name,
+		arg.TenantID,
+		arg.Selected,
+	)
 	var tenant_id string
 	err := row.Scan(&tenant_id)
 	return tenant_id, err

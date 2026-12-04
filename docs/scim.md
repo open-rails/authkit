@@ -4,9 +4,9 @@ AuthKit is the directory: other services learn who a user is from it, four ways.
 
 | Way | For |
 |---|---|
-| [Push](#push) | a service that keeps its own copy: AuthKit sends every account to its SCIM 2.0 endpoint, such as another AuthKit's [directory](#directory) |
+| [Push](#push) | a service that keeps its own copy: AuthKit sends every account, or those the host selects, to its SCIM 2.0 endpoint, such as another AuthKit's [directory](#directory) |
 | [Pull](#pull) | a service that reads on demand: AuthKit's read-only SCIM 2.0 endpoint |
-| [In process](#in-process) | a library embedded in the same binary: `Client.UserInfo()` is a `authkit/userinfo.Lookup` |
+| [In process](#in-process) | a library embedded in the same binary: `Client.UserInfo()` is a `authkit/userinfo.Lookup`, `Client.Contacts()` a `helpers/message.Contacts` |
 | [Token claims](#token-claims) | a resource server that meets a user on the user's first request |
 
 What push, pull and in process show of an account: its id, its username (also the name; AuthKit keeps no other), its email **only once verified** (an unproven address may be someone else's), and whether it is active (neither deleted nor banned).
@@ -27,8 +27,9 @@ cfg.Provisioning = []authkit.ProvisioningTarget{{
 - An account the target does not hold yet is `POST /Users` with `externalId` = the account id; afterwards `PUT /Users/{the target's id}`. Every resource carries `meta.lastModified`, when what it shows last changed, so a target keeps the newest of what it hears. A purged account is `DELETE`d. Deletion within its 30 days and bans push `active: false`; a temporary ban's end pushes `active: true`.
 - Only what the target accepted leaves the outbox. An unreachable target, or one refusing a whole request, is retried from a second doubling up to an hour; a refused account waits its own backoff while the rest go on. Each retry, a temporary ban's end and a run that stopped at its 4-minute budget is scheduled at the instant it is due. A create the target answers 409 is matched to its user by `externalId` and replaced.
 - A new target first gets every account (the initial sync, in bulk too). Nothing lists a target's users on a schedule: work follows changes, and a failed push stays pending until its retry is due.
+- A `Selected` target gets only the accounts the host selects for it with `Client.ProvisionUsers(ctx, name, ids)`, such as a customer when their billing relationship begins, so a billing service never holds the rest. `Client.DeprovisionUsers` ends a selection, and the target is sent `DELETE`; a purged account leaves its selections the same way. `Selected` is fixed under the target's name: changing it refuses `New` until the target is renamed (a new target, synced afresh). The old name is then a removed target (below), so nothing is deleted at the receiver: turning an every-account target into a `Selected` one leaves every account it already pushed there, and the receiver's operator removes those (another AuthKit's directory: delete the remote application's users, or the application).
 - Status: `Client.ProvisioningTargets` and `GET /auth/v1/admin/provisioning/targets` (`root:users:read`) give each target's `last_success_at`, `failing_since`, `last_error` and `backlog` (accounts waiting).
-- A target removed from the configuration is forgotten, with its outbox, when its app's River fleet starts. Apps sharing one account store each push to their own targets; every app's changes reach every target.
+- A target removed from the configuration is forgotten, with its outbox, when its app's River fleet starts. AuthKit sends it no `DELETE`: what it holds stays there until its operator removes it. Apps sharing one account store each push to their own targets; every app's changes reach every target.
 
 ## Pull
 
@@ -57,6 +58,8 @@ Errors are SCIM's (`application/scim+json`): 401 and 403 with a `WWW-Authenticat
 ## In process
 
 `Client.UserInfo()` returns a `userinfo.Lookup` (`github.com/open-rails/authkit/userinfo`): its `Get(ctx, ids)` returns the live accounts among ids, and `Search(ctx, query, limit)` those whose verified email or username contains query. Each read is current; nothing is copied. An embedded OpenRails takes `Deps.UserInfo: auth.UserInfo()`.
+
+`Client.Contacts()` returns a `message.Contacts` (`github.com/open-rails/helpers/message`), where a sender reaches a person: User Intelligence's inbox and OpenRails' built-in notifier take it. `Recipients(ctx, scope, ids)` answers the host's own accounts (`scope.Issuer` empty) with their verified email, verified phone and username as the name, and an issuer's users (`scope.Issuer` set) from the [directory](#directory) of the group whose id is `scope.Tenant`, as `RemoteUserInfo` reads it. So a customer an application pushed reads like a native one.
 
 ## Token claims
 

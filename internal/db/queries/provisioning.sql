@@ -2,9 +2,9 @@
 -- triggers write, and what each target holds.
 
 -- name: ProvisioningTargetRegister :one
-INSERT INTO provisioning_targets (issuer, name, tenant_id) VALUES (sqlc.arg(issuer), sqlc.arg(name),sqlc.arg(tenant_id))
+INSERT INTO provisioning_targets (issuer, name, tenant_id, selected) VALUES (sqlc.arg(issuer), sqlc.arg(name),sqlc.arg(tenant_id), sqlc.arg(selected))
 ON CONFLICT (issuer,name) DO UPDATE SET name=EXCLUDED.name
-WHERE provisioning_targets.tenant_id=EXCLUDED.tenant_id
+WHERE provisioning_targets.tenant_id=EXCLUDED.tenant_id AND provisioning_targets.selected=EXCLUDED.selected
 RETURNING tenant_id::text;
 
 -- name: ProvisioningTargetsPrune :many
@@ -24,10 +24,12 @@ WHERE t.issuer = sqlc.arg(issuer) AND t.name = ANY(sqlc.arg(names)::text[])
 ORDER BY t.name;
 
 -- name: ProvisioningSyncPage :many
--- The initial sync's next page: every account after sync_after, in id order.
+-- The initial sync's next page: every account the target receives after
+-- sync_after, in id order.
 INSERT INTO provisioning_changes (issuer, target, user_id, tenant_id)
 SELECT sqlc.arg(issuer)::text, sqlc.arg(target)::text, u.id,u.tenant_id FROM users u
-WHERE u.tenant_id=(SELECT tenant_id FROM provisioning_targets WHERE issuer=sqlc.arg(issuer) AND name=sqlc.arg(target))
+JOIN provisioning_targets t ON t.issuer=sqlc.arg(issuer) AND t.name=sqlc.arg(target) AND t.tenant_id=u.tenant_id
+WHERE (NOT t.selected OR EXISTS (SELECT 1 FROM provisioning_selections s WHERE s.issuer=t.issuer AND s.target=t.name AND s.user_id=u.id))
 AND (sqlc.narg(after)::uuid IS NULL OR u.id > sqlc.narg(after)::uuid)
 ORDER BY u.id
 LIMIT sqlc.arg(page_size)
@@ -144,10 +146,12 @@ ORDER BY user_id
 LIMIT sqlc.arg(max_rows);
 
 -- name: ProvisioningReconcileUnlinked :exec
--- Accounts the target holds no resource for, and none is pending for.
+-- Accounts the target receives but holds no resource for, and none is
+-- pending for.
 INSERT INTO provisioning_changes (issuer, target, user_id,tenant_id)
 SELECT sqlc.arg(issuer)::text, sqlc.arg(target)::text, u.id,u.tenant_id FROM users u
-WHERE u.tenant_id=(SELECT tenant_id FROM provisioning_targets WHERE issuer=sqlc.arg(issuer) AND name=sqlc.arg(target))
+JOIN provisioning_targets t ON t.issuer=sqlc.arg(issuer) AND t.name=sqlc.arg(target) AND t.tenant_id=u.tenant_id
+WHERE (NOT t.selected OR EXISTS (SELECT 1 FROM provisioning_selections s WHERE s.issuer=t.issuer AND s.target=t.name AND s.user_id=u.id))
 AND NOT EXISTS (SELECT 1 FROM provisioning_resources r WHERE r.issuer = sqlc.arg(issuer) AND r.target = sqlc.arg(target) AND r.user_id = u.id)
   AND NOT EXISTS (SELECT 1 FROM provisioning_changes c WHERE c.issuer = sqlc.arg(issuer) AND c.target = sqlc.arg(target) AND c.user_id = u.id);
 
@@ -179,3 +183,21 @@ SET failures = 0, retry_at = NULL,
         SELECT 1 FROM provisioning_changes c WHERE c.issuer = t.issuer AND c.target = t.name AND c.attempts > 0)
       THEN NULL ELSE COALESCE(sqlc.narg(last_error), t.last_error) END
 WHERE t.issuer = sqlc.arg(issuer) AND t.name = sqlc.arg(name);
+
+-- name: ProvisioningSelect :exec
+-- Selects the target's tenant's accounts among users for a selected target;
+-- an account of another tenant, unknown or selected already is skipped.
+INSERT INTO provisioning_selections (issuer, target, user_id, tenant_id)
+SELECT t.issuer, t.name, u.id, t.tenant_id FROM provisioning_targets t
+JOIN users u ON u.tenant_id = t.tenant_id
+WHERE t.issuer = sqlc.arg(issuer) AND t.name = sqlc.arg(target) AND t.selected AND u.id = ANY(sqlc.arg(users)::uuid[])
+ON CONFLICT (issuer, target, user_id) DO NOTHING;
+
+-- name: ProvisioningDeselect :exec
+DELETE FROM provisioning_selections
+WHERE issuer = sqlc.arg(issuer) AND target = sqlc.arg(target) AND user_id = ANY(sqlc.arg(users)::uuid[]);
+
+-- name: ProvisioningSelected :many
+-- Which of users the target is selected for.
+SELECT user_id FROM provisioning_selections
+WHERE issuer = sqlc.arg(issuer) AND target = sqlc.arg(target) AND user_id = ANY(sqlc.arg(users)::uuid[]);

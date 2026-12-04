@@ -38,6 +38,7 @@ pkg authkit, method (*Client) CheckRecentSignIn(context.Context, verify.Claims) 
 pkg authkit, method (*Client) CheckSession(context.Context, verify.Claims) error
 pkg authkit, method (*Client) CheckUsername(context.Context, string) error
 pkg authkit, method (*Client) Close(context.Context) error
+pkg authkit, method (*Client) Contacts() message.Contacts
 pkg authkit, method (*Client) CreateAPIKey(context.Context, auth.Identity, iam.GroupRef, iam.NewAPIKey, ...Option) (iam.APIKeyCreated, error)
 pkg authkit, method (*Client) CreateGroup(context.Context, iam.NewGroup, ...Option) (iam.Group, error)
 pkg authkit, method (*Client) CreateGroupOAuthClient(context.Context, auth.Identity, iam.GroupRef, iam.NewOAuthClient, ...Option) (iam.OAuthClientCreated, error)
@@ -52,6 +53,7 @@ pkg authkit, method (*Client) DeleteGroupOAuthClient(context.Context, auth.Ident
 pkg authkit, method (*Client) DeleteGroupRole(context.Context, auth.Identity, iam.GroupRef, iam.Role, ...Option) error
 pkg authkit, method (*Client) DeleteRemoteApplication(context.Context, auth.Identity, iam.GroupRef, string, ...Option) error
 pkg authkit, method (*Client) DeleteUsers(context.Context, auth.Identity, []string, ...Option) ([]iam.OpResult, error)
+pkg authkit, method (*Client) DeprovisionUsers(context.Context, string, []string) error
 pkg authkit, method (*Client) DeviceKeys(context.Context, string) ([]iam.DeviceKey, error)
 pkg authkit, method (*Client) EffectivePermissions(context.Context, auth.Identity, []iam.GroupRef) (map[string][]iam.Perm, error)
 pkg authkit, method (*Client) EmailAvailable() bool
@@ -93,6 +95,7 @@ pkg authkit, method (*Client) PatchPublicMetadata(context.Context, auth.Identity
 pkg authkit, method (*Client) Permission(string) (iam.Perm, error)
 pkg authkit, method (*Client) Persona(string) (iam.Persona, error)
 pkg authkit, method (*Client) Probes() []Probe
+pkg authkit, method (*Client) ProvisionUsers(context.Context, string, []string) error
 pkg authkit, method (*Client) ProvisioningTargets(context.Context) ([]iam.ProvisioningTarget, error)
 pkg authkit, method (*Client) PublicAPIBase() string
 pkg authkit, method (*Client) PublicUsers(context.Context, []string) (map[string]iam.PublicUser, error)
@@ -350,6 +353,7 @@ pkg authkit, type ProvisioningTarget struct, BearerToken string `yaml:"bearer_to
 pkg authkit, type ProvisioningTarget struct, ClientID string `yaml:"client_id"`
 pkg authkit, type ProvisioningTarget struct, ClientSecret string `yaml:"client_secret"`
 pkg authkit, type ProvisioningTarget struct, Name string `yaml:"name"`
+pkg authkit, type ProvisioningTarget struct, Selected bool `yaml:"selected"`
 pkg authkit, type ProvisioningTarget struct, TenantID iam.TenantID `yaml:"tenant_id"`
 pkg authkit, type ProvisioningTarget struct, URL string `yaml:"url"`
 pkg authkit, type RemoteApplicationConfig = config.RemoteApplicationConfig

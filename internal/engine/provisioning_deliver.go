@@ -152,6 +152,22 @@ func (r *provisioningRun) batch(ctx context.Context) (int, error) {
 	for _, res := range resources {
 		held[res.UserID] = res
 	}
+	if r.target.selected {
+		// An account the target is no longer selected for is gone from it.
+		selected, err := s.q.ProvisioningSelected(ctx, db.ProvisioningSelectedParams{Issuer: issuer, Target: name, Users: users})
+		if err != nil {
+			return 0, err
+		}
+		in := make(map[string]bool, len(selected))
+		for _, id := range selected {
+			in[id] = true
+		}
+		for id := range byID {
+			if !in[id] {
+				delete(byID, id)
+			}
+		}
+	}
 	ops := make([]*provisioningOp, 0, len(through))
 	for _, p := range through {
 		op := &provisioningOp{userID: p.UserID, through: p.Through}

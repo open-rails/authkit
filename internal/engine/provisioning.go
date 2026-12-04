@@ -8,7 +8,10 @@ package engine
 // user is retried with backoff, an unreachable target as a whole, each run at
 // the instant it is due: a failed push stays pending until it lands. A new
 // target first queues every account. Nothing sweeps a target's users: work
-// follows changes.
+// follows changes. A selected target receives only the accounts the host
+// selects for it (provisioning_selections, whose trigger records a change on
+// selecting and deselecting); one it holds that is no longer selected is
+// deleted there.
 
 import (
 	"bytes"
@@ -56,9 +59,10 @@ const (
 
 // provisioningTarget is a configured target and its client.
 type provisioningTarget struct {
-	name   string
-	tenant iam.TenantID
-	client *scim.Client
+	name     string
+	tenant   iam.TenantID
+	selected bool
+	client   *scim.Client
 	// invalid disables a misconfigured target (config.TargetInvalid): its
 	// changes stay pending.
 	invalid error
@@ -74,12 +78,16 @@ func (s *Engine) initProvisioning(ctx context.Context) error {
 		if _, err := s.Tenant(ctx, t.TenantID); err != nil {
 			return fmt.Errorf("authkit: provisioning target %s tenant: %w", t.Name, err)
 		}
-		pt := &provisioningTarget{name: t.Name, tenant: t.TenantID, invalid: config.TargetInvalid(t)}
+		pt := &provisioningTarget{name: t.Name, tenant: t.TenantID, selected: t.Selected, invalid: config.TargetInvalid(t)}
 		if pt.invalid == nil {
 			pt.client = provisioningClient(t, s.scimHandlers[t.Name])
 		}
 		s.provisioning = append(s.provisioning, pt)
-		if _, err := s.q.ProvisioningTargetRegister(ctx, db.ProvisioningTargetRegisterParams{Issuer: s.cfg.Issuer, Name: t.Name, TenantID: t.TenantID.String()}); err != nil {
+		_, err := s.q.ProvisioningTargetRegister(ctx, db.ProvisioningTargetRegisterParams{Issuer: s.cfg.Issuer, Name: t.Name, TenantID: t.TenantID.String(), Selected: t.Selected})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("authkit: provisioning target %s is registered with another tenant or Selected; give it a new name to change either", t.Name)
+		}
+		if err != nil {
 			return fmt.Errorf("authkit: register provisioning target %s: %w", t.Name, err)
 		}
 	}
@@ -374,6 +382,49 @@ func (s *Engine) queueInitialSync(ctx context.Context, t *provisioningTarget, af
 			return err
 		}
 	}
+}
+
+// ProvisionUsers selects the accounts among userIDs for the selected target
+// named target: each is sent to it and kept current there. An account of
+// another tenant, unknown, malformed or selected already is skipped.
+func (s *Engine) ProvisionUsers(ctx context.Context, target string, userIDs []string) error {
+	t, ids, err := s.selection(target, userIDs)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	return s.q.ProvisioningSelect(ctx, db.ProvisioningSelectParams{Issuer: s.cfg.Issuer, Target: t.name, Users: ids})
+}
+
+// DeprovisionUsers ends the selection of the accounts among userIDs for the
+// selected target named target: each it holds is deleted there.
+func (s *Engine) DeprovisionUsers(ctx context.Context, target string, userIDs []string) error {
+	t, ids, err := s.selection(target, userIDs)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	return s.q.ProvisioningDeselect(ctx, db.ProvisioningDeselectParams{Issuer: s.cfg.Issuer, Target: t.name, Users: ids})
+}
+
+// selection is the selected target named name and the well-formed ids among
+// userIDs.
+func (s *Engine) selection(name string, userIDs []string) (*provisioningTarget, []string, error) {
+	if err := s.requirePG(); err != nil {
+		return nil, nil, err
+	}
+	t := s.provisioningTarget(name)
+	switch {
+	case t == nil:
+		return nil, nil, fmt.Errorf("authkit: no provisioning target %q is configured", name)
+	case !t.selected:
+		return nil, nil, fmt.Errorf("authkit: provisioning target %q receives every account; set Selected to choose them", name)
+	}
+	ids := make([]string, 0, len(userIDs))
+	for _, id := range userIDs {
+		if id, ok := canonicalUUID(id); ok {
+			ids = append(ids, id)
+		}
+	}
+	return t, ids, nil
 }
 
 // ProvisioningTargets reports each configured target's delivery.
