@@ -142,6 +142,10 @@ func (s *Engine) finalizeAccountDeletion(ctx context.Context, id string, purge b
 	if err := s.releaseDeletedName(ctx, tx, userID, deref(user.Username)); err != nil {
 		return err
 	}
+	// Its sign-in history (IP addresses, user agents) goes with it.
+	if err := q.SessionEventsDeleteByUser(ctx, userID); err != nil {
+		return err
+	}
 	if err := q.UserDeleteHard(ctx, userID); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23503" {

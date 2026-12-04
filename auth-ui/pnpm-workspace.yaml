@@ -22,4 +22,5 @@ blockExoticSubdeps: true
 
 # A patched version its parents' ranges allow but resolution keeps old.
 overrides:
+  cross-spawn: "^7.1.0"
   source-map-js: "^1.2.4"

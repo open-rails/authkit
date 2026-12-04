@@ -122,4 +122,6 @@ type Operations interface {
 
 	// SCIM provisioning.
 	ProvisioningTargets(ctx context.Context) ([]iam.ProvisioningTarget, error)
+	ProvisionUsers(ctx context.Context, target string, userIDs []string) error
+	DeprovisionUsers(ctx context.Context, target string, userIDs []string) error
 }
