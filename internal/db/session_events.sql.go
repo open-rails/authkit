@@ -157,6 +157,16 @@ func (q *Queries) SessionEventsByUser(ctx context.Context, arg SessionEventsByUs
 	return items, nil
 }
 
+const sessionEventsDeleteByUser = `-- name: SessionEventsDeleteByUser :exec
+DELETE FROM session_events WHERE user_id = $1
+`
+
+// A purged account's history, its IP addresses and user agents, goes with it.
+func (q *Queries) SessionEventsDeleteByUser(ctx context.Context, userID string) error {
+	_, err := q.db.Exec(ctx, sessionEventsDeleteByUser, userID)
+	return err
+}
+
 const sessionEventsPruneBatch = `-- name: SessionEventsPruneBatch :execrows
 DELETE FROM session_events
 WHERE id IN (

@@ -260,8 +260,9 @@ const (
 )
 
 // SessionEvent is one entry of an account's sign-in and session history, kept
-// for the session-event retention (365 days). Method is how a session was created;
-// Reason why one was revoked or a sign-in failed.
+// for the session-event retention (365 days) or until the account is purged.
+// Method is how a session was created; Reason why one was revoked or a sign-in
+// failed.
 type SessionEvent struct {
 	Kind       SessionEventKind `json:"kind"`
 	OccurredAt time.Time        `json:"occurred_at"`

@@ -3,6 +3,7 @@ package critical_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -495,6 +496,56 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 			return len(outstanding(f.ownedJobs(t, fleet, kind))) == 0 && counter.count(kind) == 1
 		})
 		t.Logf("purged %s after purge_at by the batch's one run; the restored account kept", at.Sub(purgeAt).Round(time.Millisecond))
+	})
+	t.Run("AK-J25-C09_a_purged_account_leaves_no_session_events", func(t *testing.T) {
+		logs := &logRecords{}
+		f := newFixture(t, authtest.WithDeps(func(d *authkit.Deps) { d.Logger = slog.New(logs) }))
+		fleet := f.startFleet(t)
+		// No public read reaches a purged account's history: count its rows.
+		events := func(userID string) int {
+			t.Helper()
+			var n int
+			noError(t, f.pool.QueryRow(t.Context(), "SELECT count(*) FROM "+pgx.Identifier{f.schema, "session_events"}.Sanitize()+" WHERE user_id=$1", userID).Scan(&n))
+			return n
+		}
+		gone, kept := f.user(t), f.user(t)
+		before := map[string]int{}
+		for _, u := range []authtest.User{gone, kept} {
+			f.signIn(t, u)
+			got, err := f.auth.ImportSessionEvents(t.Context(), []iam.ImportSessionEvent{{UserID: u.ID, ID: "legacy-sign-in", Kind: iam.SessionEventCreated,
+				OccurredAt: time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond), Method: "legacy-logins", IP: "192.0.2.47", UserAgent: "legacy browser"}})
+			noError(t, err)
+			if len(got.Rows) != 1 || got.Rows[0].Status != iam.SessionEventImported {
+				t.Fatalf("history import: %+v", got)
+			}
+			if before[u.ID] = events(u.ID); before[u.ID] < 2 {
+				t.Fatalf("%s has %d session events, want its sign-in and its imported entry", u.ID, before[u.ID])
+			}
+		}
+		// A host reference the purge cannot remove fails it, and the history stays.
+		hold := pgx.Identifier{f.schema, "purge_hold"}.Sanitize()
+		_, err := f.pool.Exec(t.Context(), "CREATE TABLE "+hold+" (user_id uuid NOT NULL REFERENCES "+pgx.Identifier{f.schema, "users"}.Sanitize()+" (id))")
+		noError(t, err)
+		_, err = f.pool.Exec(t.Context(), "INSERT INTO "+hold+" VALUES ($1)", gone.ID)
+		noError(t, err)
+		rows, err := f.auth.PurgeUsers(t.Context(), []string{gone.ID})
+		goodBatch(t, rows, err)
+		eventually(t, "the purge refused by the host's reference", func() bool { return logs.has("failed; will retry") })
+		_, err = f.auth.User(t.Context(), iam.UserByID(gone.ID), authkit.IncludeDeleted())
+		noError(t, err)
+		if n := events(gone.ID); n < before[gone.ID] {
+			t.Fatalf("a failed purge erased %d of %d session events", before[gone.ID]-n, before[gone.ID])
+		}
+		_, err = f.pool.Exec(t.Context(), "DROP TABLE "+hold)
+		noError(t, err)
+		f.retrySweep(t, fleet, "authkit_account_delete_due", authtest.Issuer)
+		f.purged(t, gone.ID)
+		if n := events(gone.ID); n != 0 {
+			t.Fatalf("the purged account left %d session events", n)
+		}
+		if n := events(kept.ID); n != before[kept.ID] {
+			t.Fatalf("another account's history changed with the purge: %d events, want %d", n, before[kept.ID])
+		}
 	})
 }
 
