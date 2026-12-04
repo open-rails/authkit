@@ -46,7 +46,9 @@ type ProvisioningTarget struct {
 	// Selected sends only the accounts the host selects for the target
 	// (Client.ProvisionUsers), such as the people a billing service bills;
 	// false sends every account. It is fixed under the target's name:
-	// changing it refuses New until the target is renamed.
+	// changing it refuses New until the target is renamed, and the renamed
+	// target's old name is forgotten without a DELETE, so the accounts it
+	// pushed stay at the receiver until its operator removes them.
 	Selected bool `yaml:"selected"`
 
 	// invalid disables a misconfigured target: it stays registered, so its

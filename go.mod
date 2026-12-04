@@ -9,7 +9,7 @@ require (
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/mr-tron/base58 v1.3.0
 	github.com/nyaruka/phonenumbers v1.8.1
-	github.com/open-rails/helpers v1.27.1-0.20261204044441-a5b8dd48914e
+	github.com/open-rails/helpers v1.28.0
 	github.com/open-rails/migratekit v1.13.0
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/riverqueue/river v0.49.0
