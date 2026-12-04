@@ -194,6 +194,8 @@
   "AK-J41-C02": "an unreachable target is retried at its retry_at, doubling, and a change during the backoff waits for it",
   "AK-J41-C03": "an idle target is never swept: no run, request or listing follows its initial sync",
   "AK-J41-C04": "a change written while the provisioning listener is disconnected reaches the target when it reconnects",
+  "AK-J41-C05": "a Selected target receives only the accounts the host selects for it: an unselected account's changes are never sent, deselecting or purging a selected one deletes it there, an undeclared target takes no selection, and redeclaring the target to receive every account under its name refuses New",
+  "AK-J41-C06": "Contacts reads the host's own users by verified email, verified phone and username, and the customers another AuthKit's Selected target pushed into a group's directory by group and issuer: an unselected account, another group, another issuer and the host's own directory hold none of them, and a deselected customer leaves",
   "AK-J42-C01": "a page PasskeyTopOrigin admits frames passkey creation and sign-in, a frame that names no page (Safari) passes on the RP origin alone, an unadmitted or non-https page is refused, and the creation window is served on the RP origin unframeable",
   "AK-J42-C02": "without PasskeyTopOrigin no passkey ceremony passes in a cross-origin iframe, with or without topOrigin, while top-level ones do",
   "AK-J42-C03": "a top-level passkey challenge answers one sign-in: the same answer, a fresh signature over it and a registration's challenge are refused",

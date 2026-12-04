@@ -12,9 +12,10 @@ import (
 )
 
 // ProvisioningTarget is one SCIM 2.0 service provider (RFC 7643, RFC 7644)
-// AuthKit pushes the accounts to: each target receives every account and
-// keeps it current. A change to what a SCIM User shows (email, username,
-// display name, deletion, ban) is recorded in the change's transaction, which
+// AuthKit pushes the accounts to: each target receives every account, or
+// only those the host selects for it (Selected), and keeps it current. A
+// change to what a SCIM User shows (email, username, display name, deletion,
+// ban) is recorded in the change's transaction, which
 // wakes a River job that sends the target its pending users' latest state in
 // SCIM bulk requests; a failed push is retried, with backoff, when it is due.
 // It needs Deps.Postgres and Start. A target removed from the list is
@@ -42,6 +43,11 @@ type ProvisioningTarget struct {
 	// metadata (RFC 8414).
 	ClientID     string `yaml:"client_id"`
 	ClientSecret string `yaml:"client_secret"`
+	// Selected sends only the accounts the host selects for the target
+	// (Client.ProvisionUsers), such as the people a billing service bills;
+	// false sends every account. It is fixed under the target's name:
+	// changing it refuses New until the target is renamed.
+	Selected bool `yaml:"selected"`
 
 	// invalid disables a misconfigured target: it stays registered, so its
 	// pending changes wait for a fixed configuration.

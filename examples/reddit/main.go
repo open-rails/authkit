@@ -55,7 +55,7 @@ func newAuth(ctx context.Context, db *pgxpool.Pool) (*authkit.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	mail, err := email.New(email.Config{Transport: server, AppName: "MyApp"})
+	mail, err := email.New(email.Config{Transport: server, Brand: email.Brand{Name: "MyApp"}})
 	if err != nil {
 		return nil, err
 	}

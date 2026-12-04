@@ -114,6 +114,8 @@ type ProvisioningTarget struct {
 	RetryAt            *time.Time
 	LastError          *string
 	TenantID           string
+	// The target receives only the accounts in provisioning_selections; false: every account of its tenant. Fixed under the target's name.
+	Selected bool
 }
 
 // Registered applications: external systems that authenticate by signing JWTs verified against configured keys.
