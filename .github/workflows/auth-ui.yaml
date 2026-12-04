@@ -74,7 +74,16 @@ jobs:
             go.sum
             auth-ui/e2e/server/go.sum
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm exec playwright install --with-deps chromium
+      # The e2e server compiles and PostgreSQL's image downloads while the
+      # browser installs; the suite's setup then only links and starts them.
+      - run: |
+          (cd e2e/server && GOWORK=off go build -o /dev/null ./cmd/server) &
+          compile=$!
+          docker pull -q postgres:18-alpine >/dev/null &
+          pull=$!
+          pnpm exec playwright install --with-deps chromium
+          wait "$compile"
+          wait "$pull"
       # Builds the SDK once, exercises actual HTTP/browser flows, then verifies
       # every required scenario ID and selected public client method.
       - run: pnpm test
