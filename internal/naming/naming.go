@@ -20,21 +20,6 @@ const (
 	MaxImportLength = 64
 )
 
-// Retention is how long a name its owner let go of stays reserved: Forever,
-// or For.
-type Retention struct {
-	Forever bool
-	For     time.Duration
-}
-
-// FormerNames and DeletedNames are the policy's retentions: a name renamed
-// away from forwards for naming.FormerNameReservation; a deleted owner's
-// stays reserved forever.
-var (
-	FormerNames  = Retention{For: naming.FormerNameReservation}
-	DeletedNames = Retention{Forever: true}
-)
-
 // UsernamePattern is the fixed character rule for interactive usernames,
 // compatible with Go RE2 and JavaScript `u`/`v` regular expressions and HTML
 // `pattern`. Length is governed separately.
@@ -99,16 +84,6 @@ func CheckRename(lastRenamedAt *time.Time, now time.Time) error {
 	return nil
 }
 
-// ExpiresAt is the promise made when a name is let go of: nil means forever.
-// Later policy changes never rewrite it.
-func ExpiresAt(r Retention, now time.Time) *time.Time {
-	if r.Forever {
-		return nil
-	}
-	deadline := now.Add(r.For)
-	return &deadline
-}
-
 // Alias is a former username that still resolves to its owner.
 type Alias struct {
 	Name      string     `json:"name"`
@@ -116,8 +91,8 @@ type Alias struct {
 }
 
 // PolicyInfo is the naming policy account UIs show: renames, and how long a
-// renamed-away or purged account's name stays reserved ("finite" with its
-// seconds, or "forever" with 0). Rename timing is reported by
+// name stays reserved ("finite" with its seconds): a former name from its
+// rename, a deleted account's from its deletion. Rename timing is reported by
 // State.NextRenameAt and RetryAfterSeconds.
 type PolicyInfo struct {
 	Enabled                     bool   `json:"enabled"`
@@ -138,10 +113,11 @@ type State struct {
 
 // Policy is the policy as PolicyInfo shows it.
 var Policy = PolicyInfo{
-	Enabled:                    true,
-	FormerNameRetentionMode:    "finite",
-	FormerNameRetentionSeconds: int64(naming.FormerNameReservation / time.Second),
-	DeletedNameRetentionMode:   "forever",
+	Enabled:                     true,
+	FormerNameRetentionMode:     "finite",
+	FormerNameRetentionSeconds:  int64(naming.FormerNameReservation / time.Second),
+	DeletedNameRetentionMode:    "finite",
+	DeletedNameRetentionSeconds: int64(naming.DeletedNameReservation / time.Second),
 }
 
 // NewState is the rename state of an account last renamed at last.

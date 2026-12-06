@@ -46,9 +46,15 @@ WHERE c.tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND c.key=sqlc.arg(
 SELECT claim_canonical_name(NULLIF(sqlc.arg(tenant_id)::text,'')::uuid,sqlc.arg(key)::text,sqlc.arg(name)::text,sqlc.arg(owner_id)::uuid,sqlc.arg(at_time)::timestamptz);
 
 -- name: NameClaimRetire :exec
--- The canonical name becomes an alias until expires_at (NULL: kept for good).
-UPDATE name_claims SET canonical = false, expires_at = sqlc.narg(expires_at)
+-- The canonical name becomes an alias until expires_at.
+UPDATE name_claims SET canonical = false, expires_at = sqlc.arg(expires_at)::timestamptz
 WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND key = sqlc.arg(key)::text AND owner_id = sqlc.arg(owner_id) AND canonical;
+
+-- name: NameClaimsRetireOwner :exec
+-- A purged account's username, and any reservation it held without an end,
+-- reserved until expires_at; its former names keep their own expiry.
+UPDATE name_claims SET canonical = false, expires_at = sqlc.arg(expires_at)::timestamptz
+WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND owner_id = sqlc.arg(owner_id) AND (canonical OR expires_at IS NULL);
 
 -- name: NameClaimTaken :one
 SELECT EXISTS(SELECT 1 FROM name_claims WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND key = sqlc.arg(key)::text
