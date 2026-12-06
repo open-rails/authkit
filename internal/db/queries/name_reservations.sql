@@ -1,0 +1,30 @@
+-- name: NameReservations :many
+-- The tenant's live claims of the given holds, by key after a cursor, each
+-- with what holds it, classified as ImportHitsByName does (the filter repeats
+-- it). A live account's current name is none of them.
+SELECT c.key, c.name, c.owner_id::text AS owner_id, c.expires_at, u.deleted_at,
+       (CASE
+         WHEN c.canonical THEN 'deleted'
+         WHEN u.id IS NOT NULL THEN 'former'
+         WHEN c.expires_at <= sqlc.arg(pending_until)::timestamptz THEN 'pending'
+         ELSE 'purged'
+       END)::text AS hold
+FROM name_claims c LEFT JOIN users u ON u.id = c.owner_id AND u.tenant_id = c.tenant_id
+WHERE c.tenant_id = sqlc.arg(tenant_id)::uuid
+  AND (c.canonical OR c.expires_at IS NULL OR c.expires_at > sqlc.arg(now)::timestamptz)
+  AND (NOT c.canonical OR u.deleted_at IS NOT NULL)
+  AND (sqlc.narg(key)::text IS NULL OR c.key = sqlc.narg(key)::text)
+  AND c.key > sqlc.arg(after)::text
+  AND (CASE
+         WHEN c.canonical THEN 'deleted'
+         WHEN u.id IS NOT NULL THEN 'former'
+         WHEN c.expires_at <= sqlc.arg(pending_until)::timestamptz THEN 'pending'
+         ELSE 'purged'
+       END) = ANY(sqlc.arg(holds)::text[])
+ORDER BY c.key
+LIMIT sqlc.arg(page_limit)::bigint;
+
+-- name: NameReservationsRelease :execrows
+-- Frees reservations; an account's name, canonical, is never one.
+DELETE FROM name_claims
+WHERE tenant_id = sqlc.arg(tenant_id)::uuid AND key = ANY(sqlc.arg(keys)::text[]) AND NOT canonical;

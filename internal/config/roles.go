@@ -338,7 +338,7 @@ type UserPerms struct {
 	Resource
 	Read   iam.Perm // look through accounts and their sign-in history
 	Ban    iam.Perm // ban and unban
-	Delete iam.Perm // delete an account, or restore it within its 30 days
+	Delete iam.Perm // delete an account, or restore it within its 30 days; release a reserved name
 	Manage iam.Perm // edit someone else's account and sign them out everywhere
 	Invite iam.Perm // invite someone to create an account
 }

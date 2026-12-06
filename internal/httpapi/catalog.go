@@ -385,6 +385,12 @@ func Catalog() []RouteSpec {
 			Responses: replyNoContent, serve: handle((*Service).handleAdminUserSessionsDELETE)},
 		{Method: GET, Path: "/admin/users/{user_id}/session-events", Group: admin, Auth: permission, Perm: usersRead, Bucket: RLAdminRead,
 			Query: SessionEventQuery{}, Responses: replyOK(iam.ListPage[iam.SessionEvent]{}), serve: handle((*Service).handleAdminUserSessionEventsGET)},
+		// Reserved names: listed under root:users:read, released by a person
+		// who signed in recently; the engine checks root:users:delete first.
+		{Method: GET, Path: "/admin/usernames/reservations", Group: admin, Auth: permission, Perm: usersRead, Bucket: RLAdminRead,
+			Query: NameReservationListQuery{}, Responses: replyOK(iam.ListPage[iam.NameReservation]{}), serve: handle((*Service).handleAdminNameReservationsGET)},
+		{Method: POST, Path: "/admin/usernames/reservations/release", Group: admin, Auth: session, StepUp: true, Perm: ident.RootUsersDelete.String(), Bucket: RLAdminWrite,
+			Request: NameReleaseRequest{}, Responses: replyOK(iam.NameReleaseResult{}), serve: handle((*Service).handleAdminNameReleasePOST)},
 		// Each Config.Provisioning target's delivery.
 		{Method: GET, Path: "/admin/provisioning/targets", Group: admin, Auth: permission, Perm: usersRead, Bucket: RLAdminRead,
 			Responses: replyOK(iam.ListPage[iam.ProvisioningTarget]{}), serve: handle((*Service).handleAdminProvisioningTargetsGET)},

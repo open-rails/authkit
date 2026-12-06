@@ -318,6 +318,23 @@ type UserMetricsQuery struct {
 	To   string `query:"to"`
 }
 
+// NameReservationListQuery is GET /admin/usernames/reservations: one name
+// (compared by key) and holds (hold repeats; none is every hold).
+type NameReservationListQuery struct {
+	PageQuery
+	Name  string   `query:"name"`
+	Holds []string `query:"hold"`
+}
+
+// NameReleaseRequest is POST /admin/usernames/reservations/release: the
+// reservations of a name, of holds, or both, and why.
+type NameReleaseRequest struct {
+	Name   string         `json:"name"`
+	Holds  []iam.NameHold `json:"holds"`
+	Reason string         `json:"reason"`
+	DryRun bool           `json:"dry_run"`
+}
+
 // BanRequest is the ban to put in force; a null until bans indefinitely.
 type BanRequest struct {
 	Reason *string    `json:"reason"`

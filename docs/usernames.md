@@ -64,6 +64,17 @@ A row whose ID finds its account is that account, whatever its username names, s
 
 Claims lock their own names, so claims of different names never wait on each other. `ImportUsers` instead takes all of its tenant's names for each chunk it writes: the tenant's other claims wait for that chunk to commit, and other tenants and schemas in the database never do. A transaction holds one lock per name it claims until it ends, so create accounts in bulk with `ImportUsers`, not many `CreateUser` calls in one host transaction.
 
+## Releasing reserved names
+
+Reserving stays the rule; an operator frees a reserved name when it must go to someone else now. `Client.NameReservations` and `GET /auth/v1/admin/usernames/reservations` (`root:users:read`) list the tenant's reserved names by key, each with its hold (`former`, `deleted`, `purged` or `pending`, `iam.NameHold`), owner and expiry (a deleted account's name frees then unless the account is restored); `name` selects one name by its key and `hold` (repeated) the holds. An account's current name is never listed.
+
+`Client.ReleaseNames` and `POST /auth/v1/admin/usernames/reservations/release` (`root:users:delete`, a recent sign-in) free one name (`name`), every reservation of some holds (`holds`), or both, and require a `reason`. `dry_run` answers what would be freed and frees nothing. A released name is claimable at once, and each is recorded as a `username.released` event: the name as `previous`, the account it was held for as `user_id`, who released it and the reason. A former name is released only from an owner the operator outranks. An account's own name, current or deleted while the account can be restored, is refused with `name_held_by_account`; purge the account to free a deleted one's. To free the names of accounts that no longer exist:
+
+```json
+POST /auth/v1/admin/usernames/reservations/release
+{"holds": ["purged"], "reason": "support ticket 42", "dry_run": true}
+```
+
 ## Former and deleted names
 
 One fixed policy applies, exported for hosts as `github.com/open-rails/authkit/naming` (tenant names share its former-name reservation):

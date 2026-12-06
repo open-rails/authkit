@@ -89,6 +89,7 @@ pkg authkit, method (*Client) ListUsers(context.Context, iam.UserQuery) (iam.Lis
 pkg authkit, method (*Client) Logger() *slog.Logger
 pkg authkit, method (*Client) MintAccessToken(context.Context, string, iam.AccessTokenOptions, ...Option) (iam.Token, error)
 pkg authkit, method (*Client) Mount(*http.ServeMux) error
+pkg authkit, method (*Client) NameReservations(context.Context, iam.NameReservationQuery) (iam.ListPage[iam.NameReservation], error)
 pkg authkit, method (*Client) NewVerifier([]string, ...verify.VerifierOption) (*Verifier, error)
 pkg authkit, method (*Client) OAuthConsents(context.Context, string) ([]iam.OAuthConsent, error)
 pkg authkit, method (*Client) PatchPublicMetadata(context.Context, auth.Identity, string, map[string]any, ...Option) error
@@ -103,6 +104,7 @@ pkg authkit, method (*Client) PurgeGroup(context.Context, iam.GroupRef, ...Optio
 pkg authkit, method (*Client) PurgeUsers(context.Context, []string, ...Option) ([]iam.OpResult, error)
 pkg authkit, method (*Client) Ready(context.Context) error
 pkg authkit, method (*Client) ReconcileProvider(context.Context, string, string, iam.ProviderLink, ...Option) error
+pkg authkit, method (*Client) ReleaseNames(context.Context, auth.Identity, iam.NameRelease, ...Option) (iam.NameReleaseResult, error)
 pkg authkit, method (*Client) RemoteApplication(context.Context, iam.AppRef) (iam.RemoteApplication, error)
 pkg authkit, method (*Client) RemoteInvitations(context.Context, auth.Verified) ([]iam.Invitation, error)
 pkg authkit, method (*Client) RemoteUserInfo(iam.GroupRef, string) userinfo.Lookup
@@ -769,6 +771,7 @@ pkg authkit/iam, const EventUserRestored EventKind = "user.restored"
 pkg authkit/iam, const EventUserSessionsRevoked EventKind = "user.sessions_revoked"
 pkg authkit/iam, const EventUserUnbanned EventKind = "user.unbanned"
 pkg authkit/iam, const EventUserUsernameChanged EventKind = "user.username_changed"
+pkg authkit/iam, const EventUsernameReleased EventKind = "username.released"
 pkg authkit/iam, const HashArgon2id HashAlgo = "argon2id"
 pkg authkit/iam, const HashBcrypt HashAlgo = "bcrypt"
 pkg authkit/iam, const HashLegacyResetRequired HashAlgo = "legacy-reset-required"
@@ -1311,6 +1314,23 @@ pkg authkit/iam, type NameAdmissionRequest struct, SubjectID string
 pkg authkit/iam, type NameAdmissionRequest struct, UserID string
 pkg authkit/iam, type NameHold string
 pkg authkit/iam, type NameOperation string
+pkg authkit/iam, type NameRelease struct
+pkg authkit/iam, type NameRelease struct, DryRun bool
+pkg authkit/iam, type NameRelease struct, Holds []NameHold
+pkg authkit/iam, type NameRelease struct, Name string
+pkg authkit/iam, type NameRelease struct, Reason string
+pkg authkit/iam, type NameReleaseResult struct
+pkg authkit/iam, type NameReleaseResult struct, DryRun bool `json:"dry_run"`
+pkg authkit/iam, type NameReleaseResult struct, Released []NameReservation `json:"released"`
+pkg authkit/iam, type NameReservation struct
+pkg authkit/iam, type NameReservation struct, ExpiresAt *time.Time `json:"expires_at"`
+pkg authkit/iam, type NameReservation struct, Hold NameHold `json:"hold"`
+pkg authkit/iam, type NameReservation struct, Name string `json:"name"`
+pkg authkit/iam, type NameReservation struct, OwnerID string `json:"owner_id"`
+pkg authkit/iam, type NameReservationQuery struct
+pkg authkit/iam, type NameReservationQuery struct, Holds []NameHold
+pkg authkit/iam, type NameReservationQuery struct, Name string
+pkg authkit/iam, type NameReservationQuery struct, Page PageRequest
 pkg authkit/iam, type NameResolution struct
 pkg authkit/iam, type NameResolution struct, AliasExpiresAt *time.Time `json:"alias_expires_at,omitempty"`
 pkg authkit/iam, type NameResolution struct, CanonicalName string `json:"canonical_name"`
@@ -1686,6 +1706,7 @@ pkg authkit/iam, var ErrInvalidUntil Error
 pkg authkit/iam, var ErrInvitationNotFound Error
 pkg authkit/iam, var ErrInvitationsDisabled Error
 pkg authkit/iam, var ErrLastOwner Error
+pkg authkit/iam, var ErrNameHeldByAccount Error
 pkg authkit/iam, var ErrOAuthClientLimitReached Error
 pkg authkit/iam, var ErrOAuthClientNotFound Error
 pkg authkit/iam, var ErrOAuthConsentNotFound Error

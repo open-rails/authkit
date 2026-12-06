@@ -39,6 +39,8 @@ type Operations interface {
 	ResolveUsername(ctx context.Context, name string) (iam.NameResolution, error)
 	CheckUsername(ctx context.Context, name string) error
 	GenerateUsername(ctx context.Context) (string, error)
+	NameReservations(ctx context.Context, q iam.NameReservationQuery) (iam.ListPage[iam.NameReservation], error)
+	ReleaseNames(ctx context.Context, who auth.Identity, r iam.NameRelease, opts ...Option) (iam.NameReleaseResult, error)
 	DeviceKeys(ctx context.Context, userID string) ([]iam.DeviceKey, error)
 	CreateUser(ctx context.Context, u iam.NewUser, opts ...Option) (iam.User, error)
 	UpdateUser(ctx context.Context, who auth.Identity, userID string, u iam.UserUpdate, opts ...Option) (iam.User, error)
