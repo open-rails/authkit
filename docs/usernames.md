@@ -64,6 +64,6 @@ One fixed policy applies, exported for hosts as `github.com/open-rails/authkit/n
 
 - A user renames at most once per `naming.RenameCooldown` (72 hours).
 - A name its owner renamed away from forwards to the owner and blocks other claims for `naming.FormerNameReservation` (90 days).
-- A deleted account keeps its name through the 30-day recovery window. When the account is purged, the name resolves to no one and blocks every claim, forever. The account's former names keep their own expiry.
+- A deleted account's name stays reserved for `naming.DeletedNameReservation` (90 days) from its deletion: the account keeps it through the 30-day recovery window, and once the account is purged the name resolves to no one and blocks every claim for the remaining 60 days. A purge that ends the window early does not move the date. The account's former names keep their own expiry.
 
-A reused name belongs to a new account; nothing tied to the old account's ID moves with it. `GET /capabilities` (`username.former_names`) and the account profile (`naming.policy`) report the policy.
+A reused name belongs to a new account; nothing tied to the old account's ID moves with it, so a host keys its own records by account ID, not username. `GET /capabilities` (`username.former_names`) and the account profile (`naming.policy`) report the policy in seconds. Migration 0010 dates the names earlier releases kept for good after a purge: 90 days after the account's recorded deletion, or after the upgrade where none is recorded.

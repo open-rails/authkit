@@ -127,18 +127,18 @@ func (q *Queries) NameClaimRelease(ctx context.Context, arg NameClaimReleasePara
 }
 
 const nameClaimRetire = `-- name: NameClaimRetire :exec
-UPDATE name_claims SET canonical = false, expires_at = $1
+UPDATE name_claims SET canonical = false, expires_at = $1::timestamptz
 WHERE tenant_id=NULLIF($2::text,'')::uuid AND key = $3::text AND owner_id = $4 AND canonical
 `
 
 type NameClaimRetireParams struct {
-	ExpiresAt *time.Time
+	ExpiresAt time.Time
 	TenantID  string
 	Key       string
 	OwnerID   string
 }
 
-// The canonical name becomes an alias until expires_at (NULL: kept for good).
+// The canonical name becomes an alias until expires_at.
 func (q *Queries) NameClaimRetire(ctx context.Context, arg NameClaimRetireParams) error {
 	_, err := q.db.Exec(ctx, nameClaimRetire,
 		arg.ExpiresAt,
@@ -209,6 +209,24 @@ SELECT lock_all_name_claims(NULLIF($1::text,'')::uuid)
 // Every name of the tenant, for an import: its other claims wait for it.
 func (q *Queries) NameClaimsLockAll(ctx context.Context, tenantID string) error {
 	_, err := q.db.Exec(ctx, nameClaimsLockAll, tenantID)
+	return err
+}
+
+const nameClaimsRetireOwner = `-- name: NameClaimsRetireOwner :exec
+UPDATE name_claims SET canonical = false, expires_at = $1::timestamptz
+WHERE tenant_id=NULLIF($2::text,'')::uuid AND owner_id = $3 AND (canonical OR expires_at IS NULL)
+`
+
+type NameClaimsRetireOwnerParams struct {
+	ExpiresAt time.Time
+	TenantID  string
+	OwnerID   string
+}
+
+// A purged account's username, and any reservation it held without an end,
+// reserved until expires_at; its former names keep their own expiry.
+func (q *Queries) NameClaimsRetireOwner(ctx context.Context, arg NameClaimsRetireOwnerParams) error {
+	_, err := q.db.Exec(ctx, nameClaimsRetireOwner, arg.ExpiresAt, arg.TenantID, arg.OwnerID)
 	return err
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/naming"
+	policy "github.com/open-rails/authkit/naming"
 )
 
 func (s *Engine) namingNow() time.Time {
@@ -64,28 +65,34 @@ func (s *Engine) renameNameClaim(ctx context.Context, q db.DBTX, id, oldName, ne
 	if err := s.lockNameClaims(ctx, q, naming.Key(oldName), naming.Key(newName)); err != nil {
 		return err
 	}
-	if err := s.retireNameClaim(ctx, q, id, oldName, naming.FormerNames, now); err != nil {
-		return err
+	if oldName != "" {
+		err := db.New(q).NameClaimRetire(ctx, db.NameClaimRetireParams{TenantID: s.tenantKey(ctx), Key: naming.Key(oldName), OwnerID: id, ExpiresAt: policy.FormerNameExpiry(now)})
+		if err != nil {
+			return err
+		}
 	}
 	return s.claimCanonicalName(ctx, q, newName, id, now)
 }
 
-// releaseDeletedName reserves forever the canonical name of an
-// account being purged, whose row its caller holds locked.
-func (s *Engine) releaseDeletedName(ctx context.Context, q db.DBTX, id, name string) error {
-	if err := s.lockNameClaims(ctx, q, naming.Key(name)); err != nil {
+// releaseDeletedNames reserves the names of an account being purged, whose
+// row its caller holds locked, until naming.DeletedNameExpiry of its
+// deletion: its username and any reservation it held without an end. Its
+// former names keep their own expiry.
+func (s *Engine) releaseDeletedNames(ctx context.Context, q db.DBTX, id, name string, deleted time.Time) error {
+	held, err := db.New(q).NameClaimAliasesByUser(ctx, db.NameClaimAliasesByUserParams{TenantID: s.tenantKey(ctx), OwnerID: id, AtTime: s.namingNow()})
+	if err != nil {
 		return err
 	}
-	return s.retireNameClaim(ctx, q, id, name, naming.DeletedNames, s.namingNow())
-}
-
-// retireNameClaim makes id's canonical name a reservation that lasts as
-// retention says, or frees it when immediate. The caller holds its lock.
-func (s *Engine) retireNameClaim(ctx context.Context, q db.DBTX, id, name string, retention naming.Retention, now time.Time) error {
-	if name == "" {
-		return nil
+	keys := []string{naming.Key(name)}
+	for _, a := range held {
+		if a.ExpiresAt == nil {
+			keys = append(keys, naming.Key(a.Name))
+		}
 	}
-	return db.New(q).NameClaimRetire(ctx, db.NameClaimRetireParams{TenantID: s.tenantKey(ctx), Key: naming.Key(name), OwnerID: id, ExpiresAt: naming.ExpiresAt(retention, now)})
+	if err := s.lockNameClaims(ctx, q, keys...); err != nil {
+		return err
+	}
+	return db.New(q).NameClaimsRetireOwner(ctx, db.NameClaimsRetireOwnerParams{TenantID: s.tenantKey(ctx), OwnerID: id, ExpiresAt: policy.DeletedNameExpiry(deleted)})
 }
 
 // resolveUsername resolves current names and unexpired aliases directly to UUID.

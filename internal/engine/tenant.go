@@ -13,8 +13,8 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/db"
-	"github.com/open-rails/authkit/internal/naming"
 	"github.com/open-rails/authkit/internal/tenancy"
+	"github.com/open-rails/authkit/naming"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -214,7 +214,7 @@ func (s *Engine) RenameTenant(ctx context.Context, id iam.TenantID, slug string)
 	}
 	err = q.InsertTenantSlugAlias(ctx, db.InsertTenantSlugAliasParams{
 		Slug: current.Slug, TenantID: id.String(),
-		RetentionSeconds: naming.FormerNames.For.Seconds(),
+		RetentionSeconds: naming.FormerNameReservation.Seconds(),
 	})
 	if err != nil {
 		return iam.Tenant{}, err
