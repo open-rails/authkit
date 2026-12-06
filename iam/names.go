@@ -30,3 +30,22 @@ const (
 	NameCreate NameOperation = "create"
 	NameRename NameOperation = "rename"
 )
+
+// NameHold is what holds a username, by its key (naming.Key), so that no one
+// else may claim it.
+type NameHold string
+
+const (
+	// NameHoldCurrent: an account's username.
+	NameHoldCurrent NameHold = "current"
+	// NameHoldDeleted: a deleted account's username, while the account can
+	// be restored.
+	NameHoldDeleted NameHold = "deleted"
+	// NameHoldFormer: a name an account renamed away from, reserved for it
+	// until it expires.
+	NameHoldFormer NameHold = "former"
+	// NameHoldPurged: a purged account's username.
+	NameHoldPurged NameHold = "purged"
+	// NameHoldPending: a sign-up's username while it waits for its code.
+	NameHoldPending NameHold = "pending"
+)

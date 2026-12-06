@@ -828,6 +828,11 @@ pkg authkit/iam, const MessageTwoFactorDisabled MessageKind = "two_factor_disabl
 pkg authkit/iam, const MessageVerification MessageKind = "verification"
 pkg authkit/iam, const MessageWelcome MessageKind = "welcome"
 pkg authkit/iam, const NameCreate NameOperation = "create"
+pkg authkit/iam, const NameHoldCurrent NameHold = "current"
+pkg authkit/iam, const NameHoldDeleted NameHold = "deleted"
+pkg authkit/iam, const NameHoldFormer NameHold = "former"
+pkg authkit/iam, const NameHoldPending NameHold = "pending"
+pkg authkit/iam, const NameHoldPurged NameHold = "purged"
 pkg authkit/iam, const NameRename NameOperation = "rename"
 pkg authkit/iam, const OAuthAuthorizePath untyped string = "/oauth2/authorize"
 pkg authkit/iam, const OAuthClientNone OAuthClientAuthMethod = "none"
@@ -1196,14 +1201,17 @@ pkg authkit/iam, type ImportResult struct
 pkg authkit/iam, type ImportResult struct, Inserted int `json:"inserted"`
 pkg authkit/iam, type ImportResult struct, Merged int `json:"merged"`
 pkg authkit/iam, type ImportResult struct, Rejected int `json:"rejected"`
+pkg authkit/iam, type ImportResult struct, Renamed int `json:"renamed"`
 pkg authkit/iam, type ImportResult struct, Rows []ImportRow `json:"rows"`
 pkg authkit/iam, type ImportResult struct, Skipped int `json:"skipped"`
 pkg authkit/iam, type ImportRow struct
 pkg authkit/iam, type ImportRow struct, Index int `json:"index"`
 pkg authkit/iam, type ImportRow struct, MatchedBy ImportMatch `json:"matched_by"`
+pkg authkit/iam, type ImportRow struct, NameHold NameHold `json:"name_hold"`
 pkg authkit/iam, type ImportRow struct, Reason ImportReason `json:"reason"`
 pkg authkit/iam, type ImportRow struct, Status ImportStatus `json:"status"`
 pkg authkit/iam, type ImportRow struct, UserID string `json:"user_id"`
+pkg authkit/iam, type ImportRow struct, Username string `json:"username"`
 pkg authkit/iam, type ImportSessionEvent struct
 pkg authkit/iam, type ImportSessionEvent struct, ID string
 pkg authkit/iam, type ImportSessionEvent struct, IP string
@@ -1301,6 +1309,7 @@ pkg authkit/iam, type NameAdmissionRequest struct, Operation NameOperation
 pkg authkit/iam, type NameAdmissionRequest struct, RequestedName string
 pkg authkit/iam, type NameAdmissionRequest struct, SubjectID string
 pkg authkit/iam, type NameAdmissionRequest struct, UserID string
+pkg authkit/iam, type NameHold string
 pkg authkit/iam, type NameOperation string
 pkg authkit/iam, type NameResolution struct
 pkg authkit/iam, type NameResolution struct, AliasExpiresAt *time.Time `json:"alias_expires_at,omitempty"`

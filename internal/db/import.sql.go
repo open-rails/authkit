@@ -133,8 +133,8 @@ type ImportHitsByIDRow struct {
 	Missing bool
 }
 
-// The ImportHits* reads share one row shape: the matched key, the account,
-// and whether it is deleted or a name reserved for a purged account.
+// The ImportHitsByID, Email and Phone reads share one row shape: the matched
+// key, the account, and whether it is deleted.
 func (q *Queries) ImportHitsByID(ctx context.Context, arg ImportHitsByIDParams) ([]ImportHitsByIDRow, error) {
 	rows, err := q.db.Query(ctx, importHitsByID, arg.TenantID, arg.Ids)
 	if err != nil {
@@ -162,16 +162,24 @@ func (q *Queries) ImportHitsByID(ctx context.Context, arg ImportHitsByIDParams) 
 
 const importHitsByName = `-- name: ImportHitsByName :many
 SELECT c.key, c.owner_id::text AS user_id, COALESCE(u.deleted_at IS NOT NULL, false)::boolean AS deleted,
-       (u.id IS NULL)::boolean AS missing
+       (u.id IS NULL)::boolean AS missing,
+       (CASE
+         WHEN c.canonical AND u.deleted_at IS NULL THEN 'current'
+         WHEN c.canonical THEN 'deleted'
+         WHEN u.id IS NOT NULL THEN 'former'
+         WHEN c.expires_at <= $1::timestamptz THEN 'pending'
+         ELSE 'purged'
+       END)::text AS hold
 FROM name_claims c LEFT JOIN users u ON u.id = c.owner_id AND u.tenant_id=c.tenant_id
-WHERE c.tenant_id=$1::uuid AND c.key = ANY($2::text[])
-  AND (c.canonical OR c.expires_at IS NULL OR c.expires_at > $3::timestamptz)
+WHERE c.tenant_id=$2::uuid AND c.key = ANY($3::text[])
+  AND (c.canonical OR c.expires_at IS NULL OR c.expires_at > $4::timestamptz)
 `
 
 type ImportHitsByNameParams struct {
-	TenantID string
-	Keys     []string
-	Now      time.Time
+	PendingUntil time.Time
+	TenantID     string
+	Keys         []string
+	Now          time.Time
 }
 
 type ImportHitsByNameRow struct {
@@ -179,11 +187,20 @@ type ImportHitsByNameRow struct {
 	UserID  string
 	Deleted bool
 	Missing bool
+	Hold    string
 }
 
-// A canonical name or a live alias.
+// A live claim: a canonical name, a live alias or a hold no account has, and
+// what holds it (iam.NameHold). A hold no account has is a pending sign-up's
+// when it ends by pending_until, the longest a sign-up's code lasts, else a
+// purged account's.
 func (q *Queries) ImportHitsByName(ctx context.Context, arg ImportHitsByNameParams) ([]ImportHitsByNameRow, error) {
-	rows, err := q.db.Query(ctx, importHitsByName, arg.TenantID, arg.Keys, arg.Now)
+	rows, err := q.db.Query(ctx, importHitsByName,
+		arg.PendingUntil,
+		arg.TenantID,
+		arg.Keys,
+		arg.Now,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -196,6 +213,7 @@ func (q *Queries) ImportHitsByName(ctx context.Context, arg ImportHitsByNamePara
 			&i.UserID,
 			&i.Deleted,
 			&i.Missing,
+			&i.Hold,
 		); err != nil {
 			return nil, err
 		}
@@ -422,6 +440,39 @@ func (q *Queries) ImportMergeUser(ctx context.Context, arg ImportMergeUserParams
 	var created_at *time.Time
 	err := row.Scan(&created_at)
 	return created_at, err
+}
+
+const importNamesHeld = `-- name: ImportNamesHeld :many
+SELECT key FROM name_claims
+WHERE tenant_id=$1::uuid AND key = ANY($2::text[])
+  AND (canonical OR expires_at IS NULL OR expires_at > $3::timestamptz)
+`
+
+type ImportNamesHeldParams struct {
+	TenantID string
+	Keys     []string
+	Now      time.Time
+}
+
+// The keys a live claim holds.
+func (q *Queries) ImportNamesHeld(ctx context.Context, arg ImportNamesHeldParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, importNamesHeld, arg.TenantID, arg.Keys, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const importReleaseAliases = `-- name: ImportReleaseAliases :exec

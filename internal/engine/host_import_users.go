@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -71,10 +72,12 @@ type importRow struct {
 	in        newAccount
 	email     *string
 	phone     *string
-	username  string
-	name      string     // the username's claim key
-	metadata  string     // public metadata
-	createdAt *time.Time // nil: unknown
+	requested string       // the row's own username
+	username  string       // the name it is inserted with: requested, or <requested>-<n>
+	name      string       // the username's claim key
+	held      iam.NameHold // what holds requested, when another claim does
+	metadata  string       // public metadata
+	createdAt *time.Time   // nil: unknown
 	updatedAt time.Time
 	lastLogin *time.Time
 	language  *string
@@ -95,7 +98,8 @@ type importKey struct {
 // providerKey is an external identity: user_providers' (issuer, subject).
 type providerKey struct{ issuer, subject string }
 
-// keys lists the row's identifiers in match priority order.
+// keys lists the identifiers that find the row's account, in match priority
+// order. A row with an ID is that account or a new one: its name finds none.
 func (p *importRow) keys() []importKey {
 	var out []importKey
 	if p.declared {
@@ -107,8 +111,13 @@ func (p *importRow) keys() []importKey {
 	if p.phone != nil {
 		out = append(out, importKey{iam.ImportMatchPhone, *p.phone})
 	}
-	return append(out, importKey{iam.ImportMatchUsername, p.name})
+	if p.declared {
+		return out
+	}
+	return append(out, p.nameKey())
 }
+
+func (p *importRow) nameKey() importKey { return importKey{iam.ImportMatchUsername, p.name} }
 
 func importRejected(idx int, reason iam.ImportReason) iam.ImportRow {
 	return iam.ImportRow{Index: idx, Status: iam.ImportRejected, Reason: reason}
@@ -118,9 +127,11 @@ func importRejected(idx int, reason iam.ImportReason) iam.ImportRow {
 // Rows are validated in Go, then each chunk runs in one transaction: find the
 // accounts its rows name, insert the rest with one multi-row INSERT, store
 // their password hashes, and merge where asked. A row sharing an identifier
-// with an earlier row of the batch is that row's account. A row whose
-// identifiers name two accounts is rejected. Matching is never proof: only an
-// id binds a row for a merge. Addresses import unverified.
+// with an earlier row of the batch is that row's account; a row with an ID is
+// identified by it, never by its name, and a new one whose name is held takes
+// <name>-<n> (nameImportRows). A row whose identifiers name two accounts is
+// rejected. Matching is never proof: only an id binds a row for a merge.
+// Addresses import unverified.
 func (s *Engine) ImportUsers(ctx context.Context, rows []iam.ImportUser, opts iam.ImportOptions, options ...ops.Option) (iam.ImportResult, error) {
 	if err := noOptions("ImportUsers", options); err != nil {
 		return iam.ImportResult{}, err
@@ -184,6 +195,9 @@ func (s *Engine) ImportUsers(ctx context.Context, rows []iam.ImportUser, opts ia
 		case held:
 			res.Rows[i] = importRejected(i, iam.ImportProviderAlreadyLinked)
 		default:
+			// Every row's name: a later row without an ID naming it is this
+			// row's account.
+			first[p.nameKey()] = p
 			for _, k := range p.keys() {
 				first[k] = p
 			}
@@ -230,6 +244,9 @@ func (s *Engine) ImportUsers(ctx context.Context, rows []iam.ImportUser, opts ia
 		switch r.Status {
 		case iam.ImportInserted:
 			res.Inserted++
+			if r.Username != "" {
+				res.Renamed++
+			}
 		case iam.ImportSkipped:
 			res.Skipped++
 		case iam.ImportMerged:
@@ -275,7 +292,7 @@ func (s *Engine) prepareImportRow(idx int, in iam.ImportUser) (*importRow, error
 	if in.UpdatedAt != nil {
 		updatedAt = in.UpdatedAt.UTC()
 	}
-	p := &importRow{idx: idx, in: acct, email: email, phone: phone, username: username, name: naming.Key(username),
+	p := &importRow{idx: idx, in: acct, email: email, phone: phone, requested: username, username: username, name: naming.Key(username),
 		metadata: metadata, createdAt: utcTime(in.CreatedAt), updatedAt: updatedAt, lastLogin: utcTime(in.LastLogin)}
 	language, err := authflow.NormalizePreferredLanguage(in.PreferredLanguage)
 	if err != nil {
@@ -316,6 +333,7 @@ func (s *Engine) prepareImportRow(idx int, in iam.ImportUser) (*importRow, error
 func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool, client *river.Client[pgx.Tx]) (err error) {
 	for _, p := range chunk {
 		p.banned, p.revoked = false, nil
+		p.username, p.name, p.held = p.requested, naming.Key(p.requested), ""
 	}
 	defer func() {
 		if err != nil {
@@ -370,6 +388,9 @@ func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool
 	if fresh, err = s.rejectHeldProviders(ctx, q, fresh); err != nil {
 		return err
 	}
+	if fresh, err = s.nameImportRows(ctx, q, fresh); err != nil {
+		return err
+	}
 	inserted, err := s.insertImportRows(ctx, q, fresh)
 	if err != nil {
 		return err
@@ -381,6 +402,9 @@ func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool
 			continue
 		}
 		p.out = iam.ImportRow{Index: p.idx, UserID: p.id, Status: iam.ImportInserted}
+		if p.held != "" {
+			p.out.Username, p.out.NameHold = p.username, p.held
+		}
 		if p.in.HashAlgo != "" {
 			passwords = append(passwords, p)
 		}
@@ -425,7 +449,8 @@ type importHit struct {
 	match   iam.ImportMatch
 	userID  string
 	deleted bool
-	missing bool // a name no account holds: a purged account's, or a pending sign-up's
+	missing bool         // a name no account holds: a purged account's, or a pending sign-up's
+	hold    iam.NameHold // a name's: what holds it
 }
 
 // resolveImportRows finds the accounts rows name, records the outcome of every
@@ -445,6 +470,17 @@ func (s *Engine) resolveImportRows(ctx context.Context, st *permissionGroupStore
 			}
 		}
 		if len(found) == 0 {
+			// A row with an ID takes another name when its own is held, unless
+			// the hold is its own: the name of the purged account it was.
+			h, held := hits[p.nameKey()]
+			switch {
+			case !p.declared || !held:
+			case h.userID == p.id && h.missing:
+				p.out = iam.ImportRow{Index: p.idx, UserID: p.id, MatchedBy: iam.ImportMatchID, Status: iam.ImportSkipped, Reason: iam.ImportDeleted}
+				continue
+			default:
+				p.held = h.hold
+			}
 			fresh = append(fresh, p)
 			continue
 		}
@@ -503,7 +539,7 @@ func (s *Engine) importHits(ctx context.Context, q *db.Queries, rows []*importRo
 		}
 		names = append(names, p.name)
 	}
-	// The four ImportHitsBy* rows share one shape.
+	// ImportHitsByID, Email and Phone rows share one shape.
 	out := map[importKey]importHit{}
 	add := func(match iam.ImportMatch, r db.ImportHitsByIDRow) {
 		out[importKey{match, r.Key}] = importHit{match: match, userID: r.UserID, deleted: r.Deleted, missing: r.Missing}
@@ -535,14 +571,98 @@ func (s *Engine) importHits(ctx context.Context, q *db.Queries, rows []*importRo
 			add(iam.ImportMatchPhone, db.ImportHitsByIDRow(r))
 		}
 	}
-	hits, err := q.ImportHitsByName(ctx, db.ImportHitsByNameParams{TenantID: s.tenantKey(ctx), Keys: names, Now: s.namingNow()})
+	held, err := q.ImportHitsByName(ctx, db.ImportHitsByNameParams{PendingUntil: s.pendingHoldEnd(), TenantID: s.tenantKey(ctx), Keys: names, Now: s.namingNow()})
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range hits {
-		add(iam.ImportMatchUsername, db.ImportHitsByIDRow(r))
+	for _, r := range held {
+		out[importKey{iam.ImportMatchUsername, r.Key}] = importHit{match: iam.ImportMatchUsername, userID: r.UserID,
+			deleted: r.Deleted, missing: r.Missing, hold: iam.NameHold(r.Hold)}
 	}
 	return out, nil
+}
+
+// importSuffixes bounds the suffixes nameImportRows tries for one name, in
+// windows of importSuffixWindow.
+const (
+	importSuffixes     = 10000
+	importSuffixWindow = 32
+)
+
+// nameImportRows gives each new row whose name is held, by a claim or an
+// earlier row of the chunk, the first <name>-<n> whose key is free, trimming
+// the name so it fits. Only a row with an ID is renamed: the name of a row
+// without one is its identifier, so its claim matched it. The chunk holds
+// its tenant's names. A row no suffix frees is rejected and left out.
+func (s *Engine) nameImportRows(ctx context.Context, q *db.Queries, rows []*importRow) ([]*importRow, error) {
+	taken := map[string]bool{}
+	var pending []*importRow
+	for _, p := range rows {
+		if p.declared && p.held == "" && taken[p.name] {
+			p.held = iam.NameHoldCurrent // an earlier row's account
+		}
+		if p.held != "" {
+			pending = append(pending, p)
+			continue
+		}
+		taken[p.name] = true
+	}
+	var claimed []string
+	for start := 1; len(pending) > 0 && start <= importSuffixes; start += importSuffixWindow {
+		var keys []string
+		for _, p := range pending {
+			for n := start; n < start+importSuffixWindow; n++ {
+				keys = append(keys, naming.Key(suffixedName(p.requested, n)))
+			}
+		}
+		live, err := q.ImportNamesHeld(ctx, db.ImportNamesHeldParams{TenantID: s.tenantKey(ctx), Keys: keys, Now: s.namingNow()})
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range live {
+			taken[k] = true
+		}
+		next := pending[:0]
+		for _, p := range pending {
+			n := start
+			for ; n < start+importSuffixWindow && taken[naming.Key(suffixedName(p.requested, n))]; n++ {
+			}
+			if n == start+importSuffixWindow {
+				next = append(next, p)
+				continue
+			}
+			p.username = suffixedName(p.requested, n)
+			p.name = naming.Key(p.username)
+			taken[p.name] = true
+			claimed = append(claimed, p.name)
+		}
+		pending = next
+	}
+	if len(claimed) > 0 {
+		// A lapsed reservation of a new name is no claim, but its row is in
+		// the way.
+		if err := q.ImportReleaseAliases(ctx, db.ImportReleaseAliasesParams{TenantID: s.tenantKey(ctx), Keys: claimed, Now: s.namingNow()}); err != nil {
+			return nil, err
+		}
+	}
+	if len(pending) == 0 {
+		return rows, nil
+	}
+	out := rows[:0:0]
+	for _, p := range rows {
+		if slices.Contains(pending, p) {
+			p.out = importRejected(p.idx, iam.ImportUsernameUnavailable)
+			continue
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// suffixedName is name-n, name trimmed so it fits an import's length.
+func suffixedName(name string, n int) string {
+	suffix := "-" + strconv.Itoa(n)
+	return name[:min(len(name), naming.MaxImportLength-len(suffix))] + suffix
 }
 
 // mergeImportRow merges a row into the live account its id names: public
