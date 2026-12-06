@@ -12,8 +12,8 @@ SELECT id FROM users
 WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id = ANY(sqlc.arg(ids)::uuid[])
 ORDER BY id FOR NO KEY UPDATE;
 
--- The ImportHits* reads share one row shape: the matched key, the account,
--- and whether it is deleted or a name reserved for a purged account.
+-- The ImportHitsByID, Email and Phone reads share one row shape: the matched
+-- key, the account, and whether it is deleted.
 
 -- name: ImportHitsByID :many
 SELECT id::text AS key, id::text AS user_id, (deleted_at IS NOT NULL)::boolean AS deleted, false AS missing
@@ -28,12 +28,28 @@ SELECT COALESCE(phone_number, '')::text AS key, id::text AS user_id, (deleted_at
 FROM users WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND phone_number = ANY(sqlc.arg(phones)::text[]);
 
 -- name: ImportHitsByName :many
--- A canonical name or a live alias.
+-- A live claim: a canonical name, a live alias or a hold no account has, and
+-- what holds it (iam.NameHold). A hold no account has is a pending sign-up's
+-- when it ends by pending_until, the longest a sign-up's code lasts, else a
+-- purged account's.
 SELECT c.key, c.owner_id::text AS user_id, COALESCE(u.deleted_at IS NOT NULL, false)::boolean AS deleted,
-       (u.id IS NULL)::boolean AS missing
+       (u.id IS NULL)::boolean AS missing,
+       (CASE
+         WHEN c.canonical AND u.deleted_at IS NULL THEN 'current'
+         WHEN c.canonical THEN 'deleted'
+         WHEN u.id IS NOT NULL THEN 'former'
+         WHEN c.expires_at <= sqlc.arg(pending_until)::timestamptz THEN 'pending'
+         ELSE 'purged'
+       END)::text AS hold
 FROM name_claims c LEFT JOIN users u ON u.id = c.owner_id AND u.tenant_id=c.tenant_id
 WHERE c.tenant_id=sqlc.arg(tenant_id)::uuid AND c.key = ANY(sqlc.arg(keys)::text[])
   AND (c.canonical OR c.expires_at IS NULL OR c.expires_at > sqlc.arg(now)::timestamptz);
+
+-- name: ImportNamesHeld :many
+-- The keys a live claim holds.
+SELECT key FROM name_claims
+WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND key = ANY(sqlc.arg(keys)::text[])
+  AND (canonical OR expires_at IS NULL OR expires_at > sqlc.arg(now)::timestamptz);
 
 -- name: ImportMergeUser :one
 -- LEAST and GREATEST ignore NULL: a known time fills an unknown one. Returns

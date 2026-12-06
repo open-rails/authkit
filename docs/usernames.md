@@ -10,7 +10,7 @@ The key trims the name, lowers ASCII letters, then folds the lookalikes Unicode 
 | `1`, `i`, `I`, `l`, `L` | `l` |
 | `m`, `M` | `rn` |
 
-A host comparing usernames itself, as for mentions or its own caches, uses `naming.Key`; tokens carry the spelling (`preferred_username`). A rename that keeps the key (a change of case, or of one lookalike for another) is a respelling: shown at once, with no former-name reservation and no cooldown. An import keeps the host's spelling and matches an existing account or an earlier row by key.
+A host comparing usernames itself, as for mentions or its own caches, uses `naming.Key`; tokens carry the spelling (`preferred_username`). A rename that keeps the key (a change of case, or of one lookalike for another) is a respelling: shown at once, with no former-name reservation and no cooldown. An import keeps the host's spelling and compares names by key.
 
 Migration 0005 rekeys the stored names. Two accounts whose names now share a key refuse it, and the error names them: rename all but one of each first. Before upgrading, this finds them in the AuthKit schema:
 
@@ -54,7 +54,13 @@ The browser SDK exposes `generateUsername`, `checkUsername`, and
 immediate feedback; the server remains authoritative. A successful availability
 check is not a guarantee against a concurrent claim before submission.
 
-A sign-up waiting for its code holds its name from the moment `/register` accepts it: a second sign-up, a new account or a rename to that name (or a lookalike) is refused with `username_in_use` at once, and an import's row for it is `username_unavailable`. The hold lasts as long as the pending sign-up, renewed when its code is re-sent; confirming it gives the name to the new account, and abandoning or replacing it frees the name.
+A sign-up waiting for its code holds its name from the moment `/register` accepts it: a second sign-up, a new account or a rename to that name (or a lookalike) is refused with `username_in_use` at once, and an import's row with an ID takes another name (below). The hold lasts as long as the pending sign-up, renewed when its code is re-sent; confirming it gives the name to the new account, and abandoning or replacing it frees the name.
+
+## Imported names
+
+`ImportUsers` finds a row with an ID by that ID, never by its username. When AuthKit holds the row's username for anyone else, the new account takes `<name>-<n>`, the smallest n whose key is free, the name trimmed to fit 64 characters: `paul-1`, then `paul-2`. A name is held by another account's name or a lookalike of it, a former name, a deleted or purged account's name, a pending sign-up, or an earlier row of the import. The row's `ImportRow.Username` is the name it took and `ImportRow.NameHold` what held its own (`current`, `former`, `deleted`, `purged` or `pending`); `ImportResult.Renamed` counts them. The member can rename later.
+
+A row whose ID finds its account is that account, whatever its username names, so a rerun inserts and renames nothing. A row whose ID was a purged account, its name still reserved, is skipped as `deleted`. A row without an ID is found by its email, phone or username: a username held by an account finds that account, and one held for no account (a purged account's, a pending sign-up's) rejects the row with `username_unavailable`.
 
 Claims lock their own names, so claims of different names never wait on each other. `ImportUsers` instead takes all of its tenant's names for each chunk it writes: the tenant's other claims wait for that chunk to commit, and other tenants and schemas in the database never do. A transaction holds one lock per name it claims until it ends, so create accounts in bulk with `ImportUsers`, not many `CreateUser` calls in one host transaction.
 

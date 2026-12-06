@@ -5,12 +5,19 @@ import "time"
 // Bulk import of accounts and legacy identities, for migrations. Every import
 // is a host operation: your code decides.
 
-// ImportUser is one account to import. It finds an existing account by ID,
-// Email, Phone or Username (canonical or a live alias); ImportOptions decides
-// what happens then.
+// ImportUser is one account to import. A row with an ID is the account of
+// that ID, or a new one; a row without one finds an existing account by
+// Email, Phone or Username (canonical or a live alias). ImportOptions decides
+// what happens when a row finds one.
 type ImportUser struct {
 	// ID, when set, is the new account's id, or the existing account a Merge
-	// updates. It must be a UUID.
+	// updates. It must be a UUID. A new account's Username that AuthKit holds
+	// otherwise (NameHold: another account's name or a lookalike of it,
+	// a former, deleted or purged account's name, a pending sign-up's, or an
+	// earlier row's) becomes <Username>-<n>, the smallest n whose key is
+	// free, within the 64-character limit (ImportRow.Username). A rerun finds
+	// the account by its ID and renames nothing. Without an ID, the username
+	// identifies the row, so it is never changed.
 	ID string
 	// Email and Phone import unverified: another system's "verified" is not
 	// proof (someone may have confirmed another person's address there). The
@@ -147,19 +154,25 @@ const (
 
 // ImportRow is one row's outcome. Every row but a rejected one has UserID;
 // skipped and merged rows say which identifier found the account, and
-// Reason explains skipped and rejected rows.
+// Reason explains skipped and rejected rows. An inserted row whose username
+// AuthKit held has the name its account took, Username, and what held its
+// own, NameHold.
 type ImportRow struct {
 	Index     int          `json:"index"`
 	UserID    string       `json:"user_id"`
 	MatchedBy ImportMatch  `json:"matched_by"`
 	Status    ImportStatus `json:"status"`
 	Reason    ImportReason `json:"reason"`
+	Username  string       `json:"username"`
+	NameHold  NameHold     `json:"name_hold"`
 }
 
-// ImportResult reports every row, in input order.
+// ImportResult reports every row, in input order. Renamed counts the
+// inserted rows that took another name.
 type ImportResult struct {
 	Rows     []ImportRow `json:"rows"`
 	Inserted int         `json:"inserted"`
+	Renamed  int         `json:"renamed"`
 	Skipped  int         `json:"skipped"`
 	Merged   int         `json:"merged"`
 	Rejected int         `json:"rejected"`
