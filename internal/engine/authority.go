@@ -347,41 +347,11 @@ func (s *Engine) requireAccount(ctx context.Context, st *permissionGroupStore, a
 	if err := requireIdentity(a); err != nil || stateOf(a).IsSystem() {
 		return err
 	}
-	rootID, err := s.rootGroup(ctx, st)
+	auth, root, err := s.accountCap(ctx, st, a, p)
 	if err != nil {
 		return err
 	}
-	root := groupTarget{ID: rootID, Persona: iam.RootPersona()}
-	auth, err := s.identityAuthority(ctx, st, a, root)
-	if err != nil {
-		return err
-	}
-	if !auth.covers(p) {
-		// Account administration may also be held on the canonical tenant
-		// group. Root grants are still checked separately below, so a tenant
-		// owner cannot take over a global operator's account.
-		if !strings.HasPrefix(p.String(), "root:users:") {
-			return iam.ErrInsufficientAuthority
-		}
-		tenant, err := s.tenantID(ctx)
-		if err != nil {
-			return err
-		}
-		target, err := s.resolveGroup(ctx, st, iam.GroupByID(tenant.String()))
-		if err != nil {
-			return err
-		}
-		if target.Persona != iam.TenantPersona() {
-			return iam.ErrInsufficientAuthority
-		}
-		auth, err = s.identityAuthority(ctx, st, a, target)
-		if err != nil {
-			return err
-		}
-		if err := auth.requireCap(ident.Perm("tenant:" + strings.TrimPrefix(p.String(), "root:"))); err != nil {
-			return err
-		}
-	}
+	rootID := root.ID
 	held, err := db.New(st.q).AuthorityUserGroups(ctx, db.AuthorityUserGroupsParams{UserID: targetUserID, RootID: rootID})
 	if err != nil {
 		return err
@@ -408,6 +378,41 @@ func (s *Engine) requireAccount(ctx context.Context, st *permissionGroupStore, a
 		}
 	}
 	return nil
+}
+
+// accountCap is rule CAP(p) for account administration, which a root:users:
+// permission also grants as its tenant:users: twin on the canonical tenant
+// group. It returns the authority covering p and the root group. Root grants
+// are checked apart from it, so a tenant owner never takes over a global
+// operator's account.
+func (s *Engine) accountCap(ctx context.Context, st *permissionGroupStore, a auth.Identity, p iam.Perm) (authority, groupTarget, error) {
+	rootID, err := s.rootGroup(ctx, st)
+	if err != nil {
+		return authority{}, groupTarget{}, err
+	}
+	root := groupTarget{ID: rootID, Persona: iam.RootPersona()}
+	auth, err := s.identityAuthority(ctx, st, a, root)
+	if err != nil || auth.covers(p) {
+		return auth, root, err
+	}
+	if !strings.HasPrefix(p.String(), "root:users:") {
+		return authority{}, root, iam.ErrInsufficientAuthority
+	}
+	tenant, err := s.tenantID(ctx)
+	if err != nil {
+		return authority{}, root, err
+	}
+	target, err := s.resolveGroup(ctx, st, iam.GroupByID(tenant.String()))
+	if err != nil {
+		return authority{}, root, err
+	}
+	if target.Persona != iam.TenantPersona() {
+		return authority{}, root, iam.ErrInsufficientAuthority
+	}
+	if auth, err = s.identityAuthority(ctx, st, a, target); err != nil {
+		return authority{}, root, err
+	}
+	return auth, root, auth.requireCap(ident.Perm("tenant:" + strings.TrimPrefix(p.String(), "root:")))
 }
 
 // savepoint runs fn so that its failure rolls back only its own writes,

@@ -143,9 +143,9 @@ For the root persona (single-isntance only), they get these, defined by authkit:
 
 | Permission | Lets you |
 |---|---|
-| `root:users:read` | look through users and their sign-in history |
+| `root:users:read` | look through users, their sign-in history and the names reserved for no one |
 | `root:users:ban` | ban and unban |
-| `root:users:delete` | delete an account, or restore it within its 30 days |
+| `root:users:delete` | delete an account, or restore it within its 30 days; release a reserved name |
 | `root:users:manage` | edit someone else's account and sign them out everywhere |
 | `root:users:invite` | invite someone to create an account |
 | `root:tenants:read`, `root:tenants:manage` | look tenants up, or create and rename them |
@@ -365,7 +365,7 @@ adding a verified replacement first permits removing the old factor.
 | `POST /auth/v1/groups/{group_id}/invitations` | invite someone with a link, or by email (where email is unavailable, answered with its link to share); either code signs its invitee up into the role |
 | `DELETE /auth/v1/groups/{group_id}/invitations/{id}` | revoke one |
 
-**Site admins** (need the matching `root:` permission, and a recent sign-in for account changes; staff change only accounts they outrank, so demote a peer first. Bans, deletions, sign-outs and contact changes are recorded with who made them in `Client.ListEvents`, for your audit log.)
+**Site admins** (need the matching `root:` permission, and a recent sign-in for account changes; staff change only accounts they outrank, so demote a peer first. Bans, deletions, sign-outs, contact changes and released names are recorded with who made them in `Client.ListEvents`, for your audit log.)
 
 | Route | What it does |
 |---|---|
@@ -380,6 +380,8 @@ adding a verified replacement first permits removing the old factor.
 | `DELETE /auth/v1/admin/users/{user_id}/sessions` | sign them out everywhere |
 | `GET /auth/v1/admin/users/{user_id}/session-events` | their sign-in history |
 | `GET /auth/v1/admin/metrics/users` | registrations and active users per day, with weekly and monthly active users ([users overview](docs/users-overview.md)) |
+| `GET /auth/v1/admin/usernames/reservations` | names reserved for no one who may claim them: former names, deleted and purged accounts' and pending sign-ups', with their expiry ([usernames](docs/usernames.md#releasing-reserved-names)) |
+| `POST /auth/v1/admin/usernames/reservations/release` | free reserved names, one or every one of some holds, with a reason; `dry_run` answers what it would free (`root:users:delete`) |
 | `GET /auth/v1/admin/provisioning/targets` | how each [SCIM](docs/scim.md) target's sync is doing |
 | `POST /auth/v1/admin/tenants` | create a tenant: its UUID and name (`root:tenants:manage`) |
 | `GET /auth/v1/admin/tenants/{tenant_id}` | one tenant (`root:tenants:read`) |

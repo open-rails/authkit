@@ -94,6 +94,9 @@ var (
 	// host set no Deps.EntitlementHolders.
 	ErrEntitlementFilterUnavailable Error = errmodel.E(errmodel.CodeEntitlementFilterUnavailable)
 	ErrEventCursorExpired           Error = errmodel.E(errmodel.CodeEventCursorExpired)
+	// ErrNameHeldByAccount refuses releasing an account's name, current or
+	// deleted: only a reservation is released.
+	ErrNameHeldByAccount Error = errmodel.E(errmodel.CodeNameHeldByAccount)
 )
 
 // Sign-in limits, both 429 with Retry-After.

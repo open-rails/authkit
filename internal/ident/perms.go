@@ -42,7 +42,7 @@ func RolesManage(p iam.Persona) iam.Perm { return Perm(p.String() + ":roles:mana
 var (
 	RootUsersRead   = Perm("root:users:read")   // list and read accounts and their sign-ins
 	RootUsersBan    = Perm("root:users:ban")    // ban / unban an account
-	RootUsersDelete = Perm("root:users:delete") // soft-delete and restore an account
+	RootUsersDelete = Perm("root:users:delete") // soft-delete and restore an account; release a reserved name
 	RootUsersManage = Perm("root:users:manage") // edit another account, revoke its sessions
 	RootUsersInvite = Perm("root:users:invite") // invite someone to create an account
 )

@@ -75,6 +75,21 @@ func (a *Client) GenerateUsername(ctx context.Context) (string, error) {
 	return a.ops.GenerateUsername(a.operationContext(ctx))
 }
 
+// NameReservations lists the names AuthKit holds for no one who may claim
+// them (iam.NameReservation), by key: former names, deleted, purged and
+// pending sign-ups' names, never an account's current name.
+func (a *Client) NameReservations(ctx context.Context, q iam.NameReservationQuery) (iam.ListPage[iam.NameReservation], error) {
+	return a.ops.NameReservations(a.operationContext(ctx), q)
+}
+
+// ReleaseNames frees reserved names so anyone may claim them at once, under
+// root:users:delete (a former name's owner must be outranked, as for
+// ACCT). Each released name is recorded with who released it and why
+// (iam.EventUsernameReleased). An account's own name is never released.
+func (a *Client) ReleaseNames(ctx context.Context, who auth.Identity, r iam.NameRelease, opts ...Option) (iam.NameReleaseResult, error) {
+	return a.ops.ReleaseNames(a.operationContext(ctx), who, r, opts...)
+}
+
 // DeviceKeys returns the account's device keys in enrollment order, revoked
 // ones included. iam.ErrDeviceKeysDisabled unless HTTP.Groups mounts iam.RouteDeviceKeys.
 func (a *Client) DeviceKeys(ctx context.Context, userID string) ([]iam.DeviceKey, error) {

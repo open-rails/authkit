@@ -107,6 +107,8 @@ export const AUTHKIT_ROUTES: readonly AuthKitRoute[] = [
   { method: "GET", path: "/auth/v1/admin/users/{user_id}/sessions", group: "admin", auth: "permission", permission: "root:users:read", stepUp: false, mountedWhen: null },
   { method: "DELETE", path: "/auth/v1/admin/users/{user_id}/sessions", group: "admin", auth: "session", permission: "root:users:manage", stepUp: true, mountedWhen: null },
   { method: "GET", path: "/auth/v1/admin/users/{user_id}/session-events", group: "admin", auth: "permission", permission: "root:users:read", stepUp: false, mountedWhen: null },
+  { method: "GET", path: "/auth/v1/admin/usernames/reservations", group: "admin", auth: "permission", permission: "root:users:read", stepUp: false, mountedWhen: null },
+  { method: "POST", path: "/auth/v1/admin/usernames/reservations/release", group: "admin", auth: "session", permission: "root:users:delete", stepUp: true, mountedWhen: null },
   { method: "GET", path: "/auth/v1/admin/provisioning/targets", group: "admin", auth: "permission", permission: "root:users:read", stepUp: false, mountedWhen: null },
   { method: "POST", path: "/auth/v1/admin/tenants", group: "admin", auth: "session", permission: "root:tenants:manage", stepUp: true, mountedWhen: null },
   { method: "GET", path: "/auth/v1/admin/tenants/{tenant_id}", group: "admin", auth: "permission", permission: "root:tenants:read", stepUp: false, mountedWhen: null },
