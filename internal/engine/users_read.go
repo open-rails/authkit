@@ -367,18 +367,18 @@ func userSearch(search, tenant string, arg func(any) string) string {
 	if utf8.RuneCountInString(search) >= 3 {
 		pattern, key = "%"+pattern, "%"+key
 	}
-	p, s := arg(pattern)+"::text", arg(search)+"::text"
-	or := []string{
-		"u.id = ANY(ARRAY(SELECT c.owner_id FROM name_claims c WHERE c.tenant_id = " + arg(tenant) + "::uuid AND c.canonical AND c.key LIKE " + arg(key) + "::text))",
-		"u.email::text ILIKE " + p,
-		"u.phone_number ILIKE " + p,
-		"u.id = ANY(ARRAY(SELECT l.user_id FROM user_providers l WHERE l.subject = " + s +
-			" OR lower(l.email_at_provider) = lower(" + s + ") OR lower(l.profile->>'username') = lower(" + s + ")))",
+	t, p, s := arg(tenant)+"::uuid", arg(pattern)+"::text", arg(search)+"::text"
+	branches := []string{
+		"SELECT c.owner_id FROM name_claims c WHERE c.tenant_id = " + t + " AND c.canonical AND c.key LIKE " + arg(key) + "::text",
+		"SELECT u2.id FROM users u2 WHERE u2.tenant_id = " + t + " AND u2.email::text ILIKE " + p,
+		"SELECT u2.id FROM users u2 WHERE u2.tenant_id = " + t + " AND u2.phone_number ILIKE " + p,
+		"SELECT l.user_id FROM user_providers l WHERE l.tenant_id = " + t + " AND (l.subject = " + s +
+			" OR lower(l.email_at_provider) = lower(" + s + ") OR lower(l.profile->>'username') = lower(" + s + "))",
 	}
 	if isUUID(search) {
-		or = append(or, "u.id = "+arg(search)+"::uuid")
+		branches = append(branches, "SELECT "+arg(search)+"::uuid")
 	}
-	return "(" + strings.Join(or, " OR ") + ")"
+	return "u.id IN (" + strings.Join(branches, " UNION ") + ")"
 }
 
 // likeEscaper makes a search literal in a LIKE pattern.
