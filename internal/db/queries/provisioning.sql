@@ -138,22 +138,27 @@ WHERE issuer = sqlc.arg(issuer) AND name = sqlc.arg(name);
 
 -- name: ProvisioningUnseen :many
 -- Resources the reconciliation's listing did not show, older than it: each
--- is asked for by its id.
+-- is asked for by its id, keyset-paged after after.
 SELECT user_id, remote_id FROM provisioning_resources
 WHERE issuer = sqlc.arg(issuer) AND target = sqlc.arg(target)
+  AND (sqlc.narg(after)::uuid IS NULL OR user_id > sqlc.narg(after)::uuid)
   AND (seen_at IS NULL OR seen_at < sqlc.arg(as_of)) AND synced_at < sqlc.arg(as_of)
 ORDER BY user_id
 LIMIT sqlc.arg(max_rows);
 
--- name: ProvisioningReconcileUnlinked :exec
--- Accounts the target receives but holds no resource for, and none is
--- pending for.
-INSERT INTO provisioning_changes (issuer, target, user_id,tenant_id)
-SELECT sqlc.arg(issuer)::text, sqlc.arg(target)::text, u.id,u.tenant_id FROM users u
-JOIN provisioning_targets t ON t.issuer=sqlc.arg(issuer) AND t.name=sqlc.arg(target) AND t.tenant_id=u.tenant_id
-WHERE (NOT t.selected OR EXISTS (SELECT 1 FROM provisioning_selections s WHERE s.issuer=t.issuer AND s.target=t.name AND s.user_id=u.id))
-AND NOT EXISTS (SELECT 1 FROM provisioning_resources r WHERE r.issuer = sqlc.arg(issuer) AND r.target = sqlc.arg(target) AND r.user_id = u.id)
-  AND NOT EXISTS (SELECT 1 FROM provisioning_changes c WHERE c.issuer = sqlc.arg(issuer) AND c.target = sqlc.arg(target) AND c.user_id = u.id);
+-- name: ProvisioningReconcileUnlinked :many
+-- One keyset-paged batch of accounts the target receives but holds no resource
+-- for, and none is pending for.
+INSERT INTO provisioning_changes (issuer, target, user_id, tenant_id)
+SELECT sqlc.arg(issuer)::text, sqlc.arg(target)::text, u.id, u.tenant_id FROM users u
+JOIN provisioning_targets t ON t.issuer = sqlc.arg(issuer) AND t.name = sqlc.arg(target) AND t.tenant_id = u.tenant_id
+WHERE (NOT t.selected OR EXISTS (SELECT 1 FROM provisioning_selections s WHERE s.issuer = t.issuer AND s.target = t.name AND s.user_id = u.id))
+  AND (sqlc.narg(after)::uuid IS NULL OR u.id > sqlc.narg(after)::uuid)
+  AND NOT EXISTS (SELECT 1 FROM provisioning_resources r WHERE r.issuer = sqlc.arg(issuer) AND r.target = sqlc.arg(target) AND r.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM provisioning_changes c WHERE c.issuer = sqlc.arg(issuer) AND c.target = sqlc.arg(target) AND c.user_id = u.id)
+ORDER BY u.id
+LIMIT sqlc.arg(page_size)
+RETURNING user_id;
 
 -- name: ProvisioningReconciled :exec
 UPDATE provisioning_targets
@@ -171,17 +176,18 @@ WHERE issuer = sqlc.arg(issuer) AND name = sqlc.arg(name);
 -- name: ProvisioningTargetRan :exec
 -- A run reached the target. Clean: it accepted everything sent. The target
 -- stays failing while any user's change waits for a retry.
+WITH status AS MATERIALIZED (
+  SELECT (sqlc.arg(clean)::boolean AND NOT EXISTS (
+    SELECT 1 FROM provisioning_changes c
+    WHERE c.issuer = sqlc.arg(issuer) AND c.target = sqlc.arg(name) AND c.attempts > 0
+  )) AS clear
+)
 UPDATE provisioning_targets t
 SET failures = 0, retry_at = NULL,
     last_success_at = CASE WHEN sqlc.arg(clean)::boolean THEN statement_timestamp() ELSE t.last_success_at END,
-    failing_since = CASE
-      WHEN sqlc.arg(clean)::boolean AND NOT EXISTS (
-        SELECT 1 FROM provisioning_changes c WHERE c.issuer = t.issuer AND c.target = t.name AND c.attempts > 0)
-      THEN NULL ELSE COALESCE(t.failing_since, statement_timestamp()) END,
-    last_error = CASE
-      WHEN sqlc.arg(clean)::boolean AND NOT EXISTS (
-        SELECT 1 FROM provisioning_changes c WHERE c.issuer = t.issuer AND c.target = t.name AND c.attempts > 0)
-      THEN NULL ELSE COALESCE(sqlc.narg(last_error), t.last_error) END
+    failing_since = CASE WHEN status.clear THEN NULL ELSE COALESCE(t.failing_since, statement_timestamp()) END,
+    last_error = CASE WHEN status.clear THEN NULL ELSE COALESCE(sqlc.narg(last_error), t.last_error) END
+FROM status
 WHERE t.issuer = sqlc.arg(issuer) AND t.name = sqlc.arg(name);
 
 -- name: ProvisioningSelect :exec

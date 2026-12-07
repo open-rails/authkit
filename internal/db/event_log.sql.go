@@ -113,8 +113,9 @@ SELECT epoch,
        coalesce((SELECT position FROM event_log_scopes WHERE scope=$1), 0)::bigint AS head,
        greatest(
          coalesce((SELECT retained_after FROM event_log_scopes WHERE scope=$1), 0),
-         coalesce((SELECT min(position)-1 FROM event_log WHERE scope=$1
-                   AND recorded_at >= $2),
+         coalesce((SELECT position - 1 FROM event_log WHERE scope=$1
+                   AND recorded_at >= $2
+                   ORDER BY recorded_at ASC, position ASC LIMIT 1),
                   (SELECT position FROM event_log_scopes WHERE scope=$1), 0)
        )::bigint AS retained_after
 FROM event_log_instance WHERE singleton

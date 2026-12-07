@@ -226,25 +226,51 @@ func (q *Queries) ProvisioningReconcileListed(ctx context.Context, arg Provision
 	return err
 }
 
-const provisioningReconcileUnlinked = `-- name: ProvisioningReconcileUnlinked :exec
-INSERT INTO provisioning_changes (issuer, target, user_id,tenant_id)
-SELECT $1::text, $2::text, u.id,u.tenant_id FROM users u
-JOIN provisioning_targets t ON t.issuer=$1 AND t.name=$2 AND t.tenant_id=u.tenant_id
-WHERE (NOT t.selected OR EXISTS (SELECT 1 FROM provisioning_selections s WHERE s.issuer=t.issuer AND s.target=t.name AND s.user_id=u.id))
-AND NOT EXISTS (SELECT 1 FROM provisioning_resources r WHERE r.issuer = $1 AND r.target = $2 AND r.user_id = u.id)
+const provisioningReconcileUnlinked = `-- name: ProvisioningReconcileUnlinked :many
+INSERT INTO provisioning_changes (issuer, target, user_id, tenant_id)
+SELECT $1::text, $2::text, u.id, u.tenant_id FROM users u
+JOIN provisioning_targets t ON t.issuer = $1 AND t.name = $2 AND t.tenant_id = u.tenant_id
+WHERE (NOT t.selected OR EXISTS (SELECT 1 FROM provisioning_selections s WHERE s.issuer = t.issuer AND s.target = t.name AND s.user_id = u.id))
+  AND ($3::uuid IS NULL OR u.id > $3::uuid)
+  AND NOT EXISTS (SELECT 1 FROM provisioning_resources r WHERE r.issuer = $1 AND r.target = $2 AND r.user_id = u.id)
   AND NOT EXISTS (SELECT 1 FROM provisioning_changes c WHERE c.issuer = $1 AND c.target = $2 AND c.user_id = u.id)
+ORDER BY u.id
+LIMIT $4
+RETURNING user_id
 `
 
 type ProvisioningReconcileUnlinkedParams struct {
-	Issuer string
-	Target string
+	Issuer   string
+	Target   string
+	After    *string
+	PageSize int64
 }
 
-// Accounts the target receives but holds no resource for, and none is
-// pending for.
-func (q *Queries) ProvisioningReconcileUnlinked(ctx context.Context, arg ProvisioningReconcileUnlinkedParams) error {
-	_, err := q.db.Exec(ctx, provisioningReconcileUnlinked, arg.Issuer, arg.Target)
-	return err
+// One keyset-paged batch of accounts the target receives but holds no resource
+// for, and none is pending for.
+func (q *Queries) ProvisioningReconcileUnlinked(ctx context.Context, arg ProvisioningReconcileUnlinkedParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, provisioningReconcileUnlinked,
+		arg.Issuer,
+		arg.Target,
+		arg.After,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var user_id string
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const provisioningReconciled = `-- name: ProvisioningReconciled :exec
@@ -631,17 +657,18 @@ func (q *Queries) ProvisioningTargetFailed(ctx context.Context, arg Provisioning
 }
 
 const provisioningTargetRan = `-- name: ProvisioningTargetRan :exec
+WITH status AS MATERIALIZED (
+  SELECT ($1::boolean AND NOT EXISTS (
+    SELECT 1 FROM provisioning_changes c
+    WHERE c.issuer = $3 AND c.target = $4 AND c.attempts > 0
+  )) AS clear
+)
 UPDATE provisioning_targets t
 SET failures = 0, retry_at = NULL,
     last_success_at = CASE WHEN $1::boolean THEN statement_timestamp() ELSE t.last_success_at END,
-    failing_since = CASE
-      WHEN $1::boolean AND NOT EXISTS (
-        SELECT 1 FROM provisioning_changes c WHERE c.issuer = t.issuer AND c.target = t.name AND c.attempts > 0)
-      THEN NULL ELSE COALESCE(t.failing_since, statement_timestamp()) END,
-    last_error = CASE
-      WHEN $1::boolean AND NOT EXISTS (
-        SELECT 1 FROM provisioning_changes c WHERE c.issuer = t.issuer AND c.target = t.name AND c.attempts > 0)
-      THEN NULL ELSE COALESCE($2, t.last_error) END
+    failing_since = CASE WHEN status.clear THEN NULL ELSE COALESCE(t.failing_since, statement_timestamp()) END,
+    last_error = CASE WHEN status.clear THEN NULL ELSE COALESCE($2, t.last_error) END
+FROM status
 WHERE t.issuer = $3 AND t.name = $4
 `
 
@@ -779,14 +806,16 @@ func (q *Queries) ProvisioningTargetsPrune(ctx context.Context, arg Provisioning
 const provisioningUnseen = `-- name: ProvisioningUnseen :many
 SELECT user_id, remote_id FROM provisioning_resources
 WHERE issuer = $1 AND target = $2
-  AND (seen_at IS NULL OR seen_at < $3) AND synced_at < $3
+  AND ($3::uuid IS NULL OR user_id > $3::uuid)
+  AND (seen_at IS NULL OR seen_at < $4) AND synced_at < $4
 ORDER BY user_id
-LIMIT $4
+LIMIT $5
 `
 
 type ProvisioningUnseenParams struct {
 	Issuer  string
 	Target  string
+	After   *string
 	AsOf    *time.Time
 	MaxRows int64
 }
@@ -797,11 +826,12 @@ type ProvisioningUnseenRow struct {
 }
 
 // Resources the reconciliation's listing did not show, older than it: each
-// is asked for by its id.
+// is asked for by its id, keyset-paged after after.
 func (q *Queries) ProvisioningUnseen(ctx context.Context, arg ProvisioningUnseenParams) ([]ProvisioningUnseenRow, error) {
 	rows, err := q.db.Query(ctx, provisioningUnseen,
 		arg.Issuer,
 		arg.Target,
+		arg.After,
 		arg.AsOf,
 		arg.MaxRows,
 	)

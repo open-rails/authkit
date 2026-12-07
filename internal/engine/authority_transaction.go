@@ -11,6 +11,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/ident"
+	"github.com/open-rails/authkit/internal/rbac"
 )
 
 // lockAuthority precedes every group, account, MFA and session row lock in an
@@ -120,6 +121,7 @@ func (s *Engine) revokeUncoveredCredentials(ctx context.Context, st *permissionG
 	seen := map[authorityTouch]bool{}
 	var unique []authorityTouch
 	var creds []sweptCredential
+	seenCred := map[string]bool{}
 	for _, t := range touched {
 		if seen[t] {
 			continue
@@ -131,20 +133,29 @@ func (s *Engine) revokeUncoveredCredentials(ctx context.Context, st *permissionG
 			return err
 		}
 		for _, r := range rows {
-			group, err := db.New(st.q).AuthorityGroupState(ctx, r.GroupID)
-			if err != nil {
-				return err
+			key := r.Kind + " " + r.GroupID + " " + r.ID
+			if seenCred[key] {
+				continue
 			}
-			creds = append(creds, sweptCredential{table: r.Kind, id: r.ID, creator: r.Creator, needsCreator: r.NeedsCreator, group: groupTargetOf(group), role: ident.RoleText(r.Role)})
+			seenCred[key] = true
+			var tenant iam.TenantID
+			if r.TenantID != nil {
+				tenant, _ = iam.ParseTenantID(*r.TenantID)
+			}
+			group := groupTarget{ID: r.GroupID, Persona: ident.Persona(r.Persona), TenantID: tenant}
+			creds = append(creds, sweptCredential{table: r.Kind, id: r.ID, creator: r.Creator, needsCreator: r.NeedsCreator, group: group, role: ident.RoleText(r.Role)})
 		}
 	}
-	revoked := map[string]bool{}
-	for _, c := range creds {
-		key := c.table + " " + c.group.ID + " " + c.id
-		if revoked[key] {
-			continue
+	var cache *credentialSweepCache
+	if len(creds) > 0 {
+		var err error
+		cache, err = s.newCredentialSweepCache(ctx, st, creds)
+		if err != nil {
+			return err
 		}
-		stands, err := s.credentialStands(ctx, st, c)
+	}
+	for _, c := range creds {
+		stands, err := s.credentialStandsWith(ctx, st, cache, c)
 		if err != nil || stands {
 			if err != nil {
 				return err
@@ -154,12 +165,195 @@ func (s *Engine) revokeUncoveredCredentials(ctx context.Context, st *permissionG
 		if err := s.retireCredential(ctx, st, c); err != nil {
 			return err
 		}
-		revoked[key] = true
 	}
 	if st.reconcile {
 		return nil
 	}
 	return s.enqueuePeerCredentialSweeps(ctx, st.q, unique)
+}
+
+type sweepGroupRoleKey struct {
+	groupID string
+	role    iam.Role
+}
+
+type sweepGroupRoleEntry struct {
+	role rbac.Role
+	ok   bool
+}
+
+type sweepCreatorState struct {
+	liveErr      error
+	assignments  map[string][]rbac.Assignment
+	mfaChecked   bool
+	mfaRequired  bool
+	mfaEnrolled  bool
+	enrolledRead bool
+}
+
+// credentialSweepCache memoizes read-only authority state across one
+// revokeUncoveredCredentials pass. The sweep holds the authority advisory lock
+// and only retires credentials, never mutating user usability, user group
+// assignments, MFA policy, or custom role definitions.
+type credentialSweepCache struct {
+	s             *Engine
+	st            *permissionGroupStore
+	creatorGroups map[string][]string
+	creators      map[string]*sweepCreatorState
+	roles         map[sweepGroupRoleKey]sweepGroupRoleEntry
+	root          groupTarget
+}
+
+func (s *Engine) newCredentialSweepCache(ctx context.Context, st *permissionGroupStore, creds []sweptCredential) (*credentialSweepCache, error) {
+	c := &credentialSweepCache{
+		s:             s,
+		st:            st,
+		creatorGroups: map[string][]string{},
+		creators:      map[string]*sweepCreatorState{},
+		roles:         map[sweepGroupRoleKey]sweepGroupRoleEntry{},
+	}
+	seenGroup := map[string]map[string]bool{}
+	addGroup := func(creator, groupID string) {
+		groups := seenGroup[creator]
+		if groups == nil {
+			groups = map[string]bool{}
+			seenGroup[creator] = groups
+		}
+		if !groups[groupID] {
+			groups[groupID] = true
+			c.creatorGroups[creator] = append(c.creatorGroups[creator], groupID)
+		}
+	}
+	for _, cred := range creds {
+		if cred.creator == "" {
+			continue
+		}
+		addGroup(cred.creator, cred.group.ID)
+		if cred.role.IsZero() && cred.group.Persona == iam.TenantPersona() {
+			if c.root.ID == "" {
+				rootID, err := s.rootGroup(ctx, st)
+				if err != nil {
+					return nil, err
+				}
+				c.root = groupTarget{ID: rootID, Persona: iam.RootPersona()}
+			}
+			addGroup(cred.creator, c.root.ID)
+		}
+	}
+	return c, nil
+}
+
+func (c *credentialSweepCache) groupRole(ctx context.Context, g groupTarget, role iam.Role) (rbac.Role, bool, error) {
+	if !rbac.IsCustom(role) {
+		return c.s.groupRole(ctx, c.st.q, g, role)
+	}
+	key := sweepGroupRoleKey{groupID: g.ID, role: role}
+	if entry, ok := c.roles[key]; ok {
+		return entry.role, entry.ok, nil
+	}
+	r, ok, err := c.s.groupRole(ctx, c.st.q, g, role)
+	if err != nil {
+		return rbac.Role{}, false, err
+	}
+	c.roles[key] = sweepGroupRoleEntry{role: r, ok: ok}
+	return r, ok, nil
+}
+
+func (c *credentialSweepCache) creatorState(ctx context.Context, creator string) (*sweepCreatorState, error) {
+	if cs, ok := c.creators[creator]; ok {
+		return cs, nil
+	}
+	usable, signedIn, err := userLive(ctx, c.st.q, creator, iam.SessionRef{})
+	if err != nil {
+		return nil, err
+	}
+	cs := &sweepCreatorState{}
+	switch {
+	case !signedIn:
+		cs.liveErr = iam.ErrSessionRevoked
+	case !usable:
+		cs.liveErr = iam.ErrInsufficientAuthority
+	default:
+		asg, err := c.st.readAssignmentsForGroups(ctx, c.creatorGroups[creator], iam.UserSubject(creator))
+		if err != nil {
+			return nil, err
+		}
+		cs.assignments = asg
+	}
+	c.creators[creator] = cs
+	return cs, nil
+}
+
+func (c *credentialSweepCache) creatorAuthority(ctx context.Context, creator string, g groupTarget) (authority, error) {
+	cs, err := c.creatorState(ctx, creator)
+	if err != nil {
+		return authority{}, err
+	}
+	if cs.liveErr != nil {
+		return authority{}, cs.liveErr
+	}
+	out := authority{
+		who:    iam.UserIdentity(creator),
+		grants: c.s.groupSchemaOrDefault().ResolveGrants(g.ID, cs.assignments[g.ID]),
+	}
+	if c.s.TwoFactorEnabled() {
+		if !cs.mfaChecked {
+			req, err := c.s.userRequiresMFA(ctx, c.st.q, creator)
+			if err != nil {
+				return authority{}, err
+			}
+			cs.mfaRequired, cs.mfaChecked = req, true
+		}
+		if cs.mfaRequired || c.s.groupSchemaOrDefault().RequiresMFA(out.grants) {
+			if !cs.enrolledRead {
+				usable, err := c.s.policyMFAEnrolled(ctx, c.st.q, creator)
+				if err != nil {
+					return authority{}, err
+				}
+				cs.mfaEnrolled, cs.enrolledRead = usable, true
+			}
+			if !cs.mfaEnrolled {
+				return out, iam.ErrTwoFAEnrollmentRequired
+			}
+		}
+	}
+	return out, nil
+}
+
+func (c *credentialSweepCache) creatorCovers(ctx context.Context, creator string, g groupTarget, capability iam.Perm, role iam.Role) error {
+	if role.IsZero() {
+		if g.Persona != iam.RootPersona() && g.Persona != iam.TenantPersona() {
+			return iam.ErrInsufficientAuthority
+		}
+		a, err := c.creatorAuthority(ctx, creator, g)
+		if err != nil {
+			return err
+		}
+		err = a.requireCap(ident.Perm(g.Persona.String() + ":users:invite"))
+		if err == nil || g.Persona != iam.TenantPersona() || !errors.Is(err, iam.ErrInsufficientAuthority) {
+			return err
+		}
+		a, err = c.creatorAuthority(ctx, creator, c.root)
+		if err != nil {
+			return err
+		}
+		return a.requireCap(ident.RootUsersInvite)
+	}
+	a, err := c.creatorAuthority(ctx, creator, g)
+	if err != nil {
+		return err
+	}
+	if err := a.requireCap(capability); err != nil {
+		return err
+	}
+	r, ok, err := c.groupRole(ctx, g, role)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("role %q is not assignable in a %q group: %w", role, g.Persona, iam.ErrRoleNotAssignable)
+	}
+	return a.requireCover(r.Permissions)
 }
 
 // sweptCredential is one credential the sweep re-checks. For an application
@@ -174,9 +368,22 @@ type sweptCredential struct {
 // credentialStands is rule CRED for c: its creator still issues it, and a key
 // or application role never needs MFA.
 func (s *Engine) credentialStands(ctx context.Context, st *permissionGroupStore, c sweptCredential) (bool, error) {
+	return s.credentialStandsWith(ctx, st, nil, c)
+}
+
+func (s *Engine) credentialStandsWith(ctx context.Context, st *permissionGroupStore, cache *credentialSweepCache, c sweptCredential) (bool, error) {
 	machine := c.table == "api_keys" || c.table == "group_remote_application_roles"
 	if machine && s.TwoFactorEnabled() {
-		needs, err := s.roleRequiresMFA(ctx, st.q, c.group, c.role)
+		var needs bool
+		var err error
+		if cache != nil {
+			var r rbac.Role
+			var ok bool
+			r, ok, err = cache.groupRole(ctx, c.group, c.role)
+			needs = ok && r.RequiresMFA
+		} else {
+			needs, err = s.roleRequiresMFA(ctx, st.q, c.group, c.role)
+		}
 		if err != nil || needs {
 			return false, err
 		}
@@ -184,6 +391,13 @@ func (s *Engine) credentialStands(ctx context.Context, st *permissionGroupStore,
 	if c.table == "api_keys" {
 		// The role is the organization's authorization. The creator is audit
 		// information, but removal of the role must not later revive a key.
+		if cache != nil {
+			_, ok, err := cache.groupRole(ctx, c.group, c.role)
+			if err != nil {
+				return false, err
+			}
+			return ok, nil
+		}
 		_, err := s.roleGrants(ctx, st.q, c.group, c.role)
 		if errors.Is(err, iam.ErrRoleNotAssignable) {
 			return false, nil
@@ -203,7 +417,12 @@ func (s *Engine) credentialStands(ctx context.Context, st *permissionGroupStore,
 		}
 		capability = ident.Perm(c.group.Persona.String() + ":users:invite")
 	}
-	err := s.creatorCovers(ctx, st, c.creator, c.group, capability, c.role)
+	var err error
+	if cache != nil {
+		err = cache.creatorCovers(ctx, c.creator, c.group, capability, c.role)
+	} else {
+		err = s.creatorCovers(ctx, st, c.creator, c.group, capability, c.role)
+	}
 	if errors.Is(err, iam.ErrInsufficientAuthority) || errors.Is(err, iam.ErrRoleAssignmentEscalation) || errors.Is(err, iam.ErrRoleNotAssignable) || errors.Is(err, iam.ErrTwoFAEnrollmentRequired) {
 		return false, nil
 	}
