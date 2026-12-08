@@ -220,7 +220,7 @@ func (q *Queries) PersonalTokensByOwner(ctx context.Context, arg PersonalTokensB
 	return items, nil
 }
 
-const personalTokensDeleteExpiredBatch = `-- name: PersonalTokensDeleteExpiredBatch :exec
+const personalTokensDeleteExpiredBatch = `-- name: PersonalTokensDeleteExpiredBatch :execrows
 WITH batch AS (
  SELECT id FROM personal_access_tokens WHERE LEAST(revoked_at,expires_at)<$1::timestamptz
  ORDER BY LEAST(revoked_at,expires_at),id LIMIT $2::bigint FOR UPDATE SKIP LOCKED)
@@ -232,9 +232,12 @@ type PersonalTokensDeleteExpiredBatchParams struct {
 	BatchSize int64
 }
 
-func (q *Queries) PersonalTokensDeleteExpiredBatch(ctx context.Context, arg PersonalTokensDeleteExpiredBatchParams) error {
-	_, err := q.db.Exec(ctx, personalTokensDeleteExpiredBatch, arg.Cutoff, arg.BatchSize)
-	return err
+func (q *Queries) PersonalTokensDeleteExpiredBatch(ctx context.Context, arg PersonalTokensDeleteExpiredBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, personalTokensDeleteExpiredBatch, arg.Cutoff, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const personalTokensRevokeOwnedBy = `-- name: PersonalTokensRevokeOwnedBy :exec

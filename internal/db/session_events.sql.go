@@ -168,13 +168,15 @@ func (q *Queries) SessionEventsDeleteByUser(ctx context.Context, userID string) 
 }
 
 const sessionEventsPruneBatch = `-- name: SessionEventsPruneBatch :execrows
-DELETE FROM session_events
-WHERE id IN (
+WITH batch AS (
     SELECT id FROM session_events
     WHERE occurred_at < $1::timestamptz
     ORDER BY occurred_at
     LIMIT $2::bigint
+    FOR UPDATE SKIP LOCKED
 )
+DELETE FROM session_events
+WHERE id IN (SELECT id FROM batch)
 `
 
 type SessionEventsPruneBatchParams struct {

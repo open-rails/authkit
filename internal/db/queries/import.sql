@@ -54,14 +54,23 @@ WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND key = ANY(sqlc.arg(keys)::text[])
 -- name: ImportMergeUser :one
 -- LEAST and GREATEST ignore NULL: a known time fills an unknown one. Returns
 -- the creation time it leaves.
-UPDATE users SET
-  public_metadata = public_metadata || sqlc.arg(public_metadata)::jsonb,
-  created_at = LEAST(created_at, sqlc.narg(created_at)),
-  last_login = GREATEST(last_login, sqlc.narg(last_login)),
-  preferred_language = COALESCE(preferred_language, sqlc.narg(preferred_language)),
-  updated_at = now()
-WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id = sqlc.arg(id)::uuid
-RETURNING created_at;
+WITH updated AS (
+  UPDATE users SET
+    public_metadata = public_metadata || sqlc.arg(public_metadata)::jsonb,
+    created_at = LEAST(created_at, sqlc.narg(created_at)),
+    preferred_language = COALESCE(preferred_language, sqlc.narg(preferred_language)),
+    updated_at = now()
+  WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id = sqlc.arg(id)::uuid
+  RETURNING id, tenant_id, created_at, last_login
+), login_state AS (
+  INSERT INTO user_login_state (user_id, tenant_id, last_login)
+  SELECT u.id, u.tenant_id, GREATEST(u.last_login, sqlc.narg(last_login)::timestamptz)
+  FROM updated u
+  WHERE sqlc.narg(last_login)::timestamptz IS NOT NULL
+  ON CONFLICT (user_id) DO UPDATE
+  SET last_login = GREATEST(user_login_state.last_login, EXCLUDED.last_login)
+)
+SELECT created_at FROM updated;
 
 -- name: ImportSoftDeleteUser :exec
 -- A merged deletion, as of the source's instant.
@@ -77,13 +86,24 @@ ON CONFLICT (user_id) DO NOTHING;
 -- name: ImportInsertUsers :many
 -- users is a JSON array of users rows (column-named keys; a missing key is
 -- NULL). A row losing a uniqueness race to another writer is not returned.
-INSERT INTO users (id,tenant_id,email, phone_number, username, banned, banned_at, banned_until,
-                   ban_reason, public_metadata, created_at, updated_at, last_login, preferred_language, deleted_at, imported_at)
-SELECT r.id,sqlc.arg(tenant_id)::uuid,r.email, r.phone_number, r.username, r.banned, r.banned_at, r.banned_until,
-       r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.last_login, r.preferred_language, r.deleted_at, now()
-FROM jsonb_populate_recordset(NULL::users, sqlc.arg(users)::jsonb) AS r
-ON CONFLICT DO NOTHING
-RETURNING id::text;
+WITH inserted AS (
+  INSERT INTO users (id,tenant_id,email, phone_number, username, banned, banned_at, banned_until,
+                     ban_reason, public_metadata, created_at, updated_at, preferred_language, deleted_at, imported_at)
+  SELECT r.id,sqlc.arg(tenant_id)::uuid,r.email, r.phone_number, r.username, r.banned, r.banned_at, r.banned_until,
+         r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.preferred_language, r.deleted_at, now()
+  FROM jsonb_populate_recordset(NULL::users, sqlc.arg(users)::jsonb) AS r
+  ON CONFLICT DO NOTHING
+  RETURNING id, tenant_id
+), login_state AS (
+  INSERT INTO user_login_state (user_id, tenant_id, last_login)
+  SELECT i.id, i.tenant_id, r.last_login
+  FROM inserted i
+  JOIN jsonb_populate_recordset(NULL::users, sqlc.arg(users)::jsonb) AS r ON r.id = i.id
+  WHERE r.last_login IS NOT NULL
+  ON CONFLICT (user_id) DO UPDATE
+  SET last_login = GREATEST(user_login_state.last_login, EXCLUDED.last_login)
+)
+SELECT id::text FROM inserted;
 
 -- name: ImportClaimNames :exec
 -- The inserted rows' names, free: the chunk holds their locks and matched them.

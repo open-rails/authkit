@@ -134,10 +134,6 @@ SELECT a.user_id, a.role, cr.permissions AS custom_permissions FROM group_user_r
 LEFT JOIN group_custom_roles cr ON cr.permission_group_id = a.permission_group_id AND cr.role = a.role
 WHERE a.permission_group_id = sqlc.arg(group_id) AND a.user_id = ANY(sqlc.arg(user_ids)::uuid[]);
 
--- name: GroupUserHasRole :one
-SELECT EXISTS(SELECT 1 FROM group_user_roles
-  WHERE permission_group_id = sqlc.arg(group_id)::uuid AND user_id = sqlc.arg(user_id)::uuid AND role = sqlc.arg(role)::text)::boolean;
-
 -- name: GroupUserRoleUpsert :exec
 INSERT INTO group_user_roles (permission_group_id, user_id, role) VALUES (sqlc.arg(group_id), sqlc.arg(user_id), sqlc.arg(role))
 ON CONFLICT (permission_group_id, user_id) DO UPDATE SET role = EXCLUDED.role;

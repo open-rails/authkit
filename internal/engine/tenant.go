@@ -198,31 +198,62 @@ func (s *Engine) RenameTenant(ctx context.Context, id iam.TenantID, slug string)
 	if err := s.requirePG(); err != nil {
 		return iam.Tenant{}, err
 	}
-	tx, err := s.pg.Begin(ctx)
-	if err != nil {
-		return iam.Tenant{}, err
+	// Acquire the schema-scoped slug advisory locks in sorted order BEFORE
+	// locking the tenants row, matching CreateTenant -> guard_tenant_name()'s
+	// lock order (slug locks -> tenants row) so concurrent creates/renames
+	// cannot deadlock. If another rename changed the tenant's slug between
+	// the initial read and LockTenantForRename, roll back and retry with the
+	// fresh slug.
+	for range 5 {
+		existing, err := s.q.TenantByID(ctx, id.String())
+		if err != nil || existing.Slug == slug {
+			return tenantRow(existing, err)
+		}
+		tx, err := s.pg.Begin(ctx)
+		if err != nil {
+			return iam.Tenant{}, err
+		}
+		q := db.New(tx)
+		first, second := existing.Slug, slug
+		if first > second {
+			first, second = second, first
+		}
+		if err := q.LockTenantSlug(ctx, first); err != nil {
+			_ = tx.Rollback(ctx)
+			return iam.Tenant{}, err
+		}
+		if err := q.LockTenantSlug(ctx, second); err != nil {
+			_ = tx.Rollback(ctx)
+			return iam.Tenant{}, err
+		}
+		current, err := q.LockTenantForRename(ctx, id.String())
+		if err != nil || current.Slug == slug {
+			_ = tx.Rollback(ctx)
+			return tenantRow(current, err)
+		}
+		if current.Slug != existing.Slug {
+			_ = tx.Rollback(ctx)
+			continue
+		}
+		renamed, err := q.RenameTenant(ctx, db.RenameTenantParams{ID: id.String(), Slug: slug})
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return iam.Tenant{}, tenantNameError(err)
+		}
+		err = q.InsertTenantSlugAlias(ctx, db.InsertTenantSlugAliasParams{
+			Slug: current.Slug, TenantID: id.String(),
+			RetentionSeconds: naming.FormerNameReservation.Seconds(),
+		})
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return iam.Tenant{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return iam.Tenant{}, err
+		}
+		return tenantRow(renamed, nil)
 	}
-	defer tx.Rollback(ctx)
-	q := db.New(tx)
-	current, err := q.LockTenantForRename(ctx, id.String())
-	if err != nil || current.Slug == slug {
-		return tenantRow(current, err)
-	}
-	renamed, err := q.RenameTenant(ctx, db.RenameTenantParams{ID: id.String(), Slug: slug})
-	if err != nil {
-		return iam.Tenant{}, tenantNameError(err)
-	}
-	err = q.InsertTenantSlugAlias(ctx, db.InsertTenantSlugAliasParams{
-		Slug: current.Slug, TenantID: id.String(),
-		RetentionSeconds: naming.FormerNameReservation.Seconds(),
-	})
-	if err != nil {
-		return iam.Tenant{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return iam.Tenant{}, err
-	}
-	return tenantRow(renamed, nil)
+	return iam.Tenant{}, iam.ErrTenantConflict
 }
 
 // ResolveTenant finds the tenant a live name or an unexpired former name

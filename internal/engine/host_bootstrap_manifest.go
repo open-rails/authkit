@@ -156,6 +156,12 @@ func (s *Engine) ApplyBootstrapManifest(ctx context.Context, manifest iam.Bootst
 		if err != nil {
 			return err
 		}
+		// Pre-lock every existing target account in id order before any
+		// iteration creates a new account and acquires a tenant name claim
+		// lock (0007_name_claim_locks lock order: authority -> users -> names).
+		if err := s.prelockBootstrapAccounts(ctx, db.New(st.q), manifest.Users); err != nil {
+			return err
+		}
 		for i, user := range manifest.Users {
 			id, sessions, err := s.applyBootstrapUser(ctx, st, rootID, owners, user, accounts[i], passwords[i], &result)
 			if err != nil {
@@ -198,6 +204,42 @@ func (m bootstrapMatch) refusal(username string) error {
 	}
 	return fmt.Errorf("bootstrap user %q: an existing account is used only through a verified email or phone the manifest names: %w", username,
 		errmodel.E(errmodel.CodeContactNotVerified, errmodel.WithDetails(errmodel.ContactProofRequired{Identifier: m.identifier, Channel: m.channel, Reason: reason})))
+}
+
+// prelockBootstrapAccounts locks every existing account named by users'
+// emails, phones, or canonical usernames in ascending id order before any
+// name claim lock is acquired.
+func (s *Engine) prelockBootstrapAccounts(ctx context.Context, q *db.Queries, users []iam.BootstrapManifestUser) error {
+	if len(users) == 0 {
+		return nil
+	}
+	emails, phones, nameKeys := []string{}, []string{}, []string{}
+	for _, user := range users {
+		if email := strings.TrimSpace(user.Email); email != "" {
+			if norm := contact.NormalizeEmail(email); norm != "" {
+				emails = append(emails, norm)
+			}
+		}
+		if phone := strings.TrimSpace(user.Phone); phone != "" {
+			if norm := contact.NormalizePhone(phone); norm != "" {
+				phones = append(phones, norm)
+			}
+		}
+		if username := strings.TrimSpace(user.Username); username != "" {
+			if key := naming.Key(username); key != "" {
+				nameKeys = append(nameKeys, key)
+			}
+		}
+	}
+	if len(emails) == 0 && len(phones) == 0 && len(nameKeys) == 0 {
+		return nil
+	}
+	return q.BootstrapLockAccounts(ctx, db.BootstrapLockAccountsParams{
+		TenantID: s.tenantKey(ctx),
+		Emails:   emails,
+		Phones:   phones,
+		NameKeys: nameKeys,
+	})
 }
 
 // findBootstrapAccount locks the account the user's email or phone names.
