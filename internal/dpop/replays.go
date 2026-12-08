@@ -64,6 +64,9 @@ func NewReplays(rdb redis.UniversalClient, store Store, log *slog.Logger) *Repla
 // Claim is a ReplayGuard: it records key as spent for ttl, and reports false
 // when it already was.
 func (r *Replays) Claim(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if r.store != nil {
 		return r.store.Claim(ctx, key, ttl)
 	}

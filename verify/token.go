@@ -212,7 +212,11 @@ func (v *Verifier) senderProof(token string, r *http.Request, cl *Claims) error 
 		if !isDPoPRequest(r) || v.publicURL == "" || v.replays == nil {
 			return errDPoPProofRequired
 		}
-		proof, err := dpop.Verify(r, dpop.Check{URL: v.requestURL(r), AccessToken: token, Thumbprint: thumbprint, Replay: v.replays.Claim, Nonces: v.dpopNonces, RequireNonce: v.requireNonce})
+		reqURL, err := v.requestURL(r)
+		if err != nil {
+			return errmodel.Internal("sender_proof_hosts", fmt.Errorf("%w: %w", ErrSenderProofUnavailable, err))
+		}
+		proof, err := dpop.Verify(r, dpop.Check{URL: reqURL, AccessToken: token, Thumbprint: thumbprint, Replay: v.replays.Claim, Nonces: v.dpopNonces, RequireNonce: v.requireNonce})
 		var challenge *dpop.NonceChallenge
 		switch {
 		case errors.Is(err, dpop.ErrReplayUnavailable):
@@ -280,16 +284,21 @@ func isDPoPRequest(r *http.Request) bool {
 
 // requestURL is the URL a DPoP proof for r must name (RFC 9449 §4.3):
 // WithPublicURL plus r's path, on r's Host when WithPublicHosts vouches for
-// it. A host it refuses, or fails on, falls back to WithPublicURL's.
-func (v *Verifier) requestURL(r *http.Request) string {
+// it. A host it refuses falls back to WithPublicURL's; a lookup error fails
+// closed as unavailable rather than invalid_dpop_proof.
+func (v *Verifier) requestURL(r *http.Request) (string, error) {
 	base := v.publicURL
 	if v.hosts != nil && r.Host != "" {
-		if ok, err := v.hosts(r.Context(), r.Host); err == nil && ok {
-			if u, err := url.Parse(base); err == nil {
+		if u, err := url.Parse(base); err == nil && !strings.EqualFold(u.Host, r.Host) {
+			ok, err := v.hosts(r.Context(), r.Host)
+			if err != nil {
+				return "", err
+			}
+			if ok {
 				u.Host = r.Host
 				base = u.String()
 			}
 		}
 	}
-	return base + r.URL.EscapedPath()
+	return base + r.URL.EscapedPath(), nil
 }
