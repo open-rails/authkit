@@ -85,9 +85,53 @@ const (
 	OAuthEndSessionPath             = "/oauth2/end_session"
 )
 
-// DefaultRouteGroups are the groups a nil HTTPConfig.Groups mounts: every
-// group but the opt-in RouteDeviceKeys, RoutePasswordless and
-// RoutePersonalAccessTokens. Append those to it to mount them too.
+// AppRouteGroups are the core B2C / application route groups: sign-in,
+// registration, account self-service, browser OIDC, admin, and permission
+// groups. It excludes enterprise/IdP surfaces (EnterpriseRouteGroups) and
+// explicit opt-in capabilities (RouteDeviceKeys, RoutePasswordless,
+// RoutePersonalAccessTokens).
+func AppRouteGroups() []RouteGroup {
+	return []RouteGroup{
+		RouteAuth,
+		RouteRegistration,
+		RouteAccount,
+		RouteBrowserOIDC,
+		RouteAdmin,
+		RoutePermissionGroups,
+	}
+}
+
+// EnterpriseRouteGroups are the SaaS, B2B, and identity-provider route groups:
+// invitations, first-administrator setup, the OAuth 2.0 / OIDC authorization
+// server, and SCIM 2.0 provisioning.
+func EnterpriseRouteGroups() []RouteGroup {
+	return []RouteGroup{
+		RouteInvitations,
+		RouteSetup,
+		RouteAuthorizationServer,
+		RouteSCIM,
+	}
+}
+
+// AllRouteGroups combines AppRouteGroups and EnterpriseRouteGroups — the full
+// platform surface excluding explicit opt-ins (RouteDeviceKeys,
+// RoutePasswordless, RoutePersonalAccessTokens). Append opt-in groups to mount
+// them too.
+func AllRouteGroups() []RouteGroup {
+	app := AppRouteGroups()
+	ent := EnterpriseRouteGroups()
+	out := make([]RouteGroup, 0, len(app)+len(ent))
+	out = append(out, app...)
+	out = append(out, ent...)
+	return out
+}
+
+// DefaultRouteGroups are the groups a nil HTTPConfig.Groups mounts:
+// AppRouteGroups, so an application that omits HTTPConfig.Groups never
+// accidentally exposes invitations, setup, the OAuth authorization server, or
+// SCIM. Use AllRouteGroups (or append EnterpriseRouteGroups) for the full
+// platform surface, and append opt-in groups (RouteDeviceKeys,
+// RoutePasswordless, RoutePersonalAccessTokens) as needed.
 func DefaultRouteGroups() []RouteGroup {
-	return []RouteGroup{RouteAuth, RouteRegistration, RouteAccount, RouteAdmin, RoutePermissionGroups, RouteInvitations, RouteSetup, RouteBrowserOIDC, RouteAuthorizationServer, RouteSCIM}
+	return AppRouteGroups()
 }

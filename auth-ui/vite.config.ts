@@ -23,7 +23,6 @@ const EXTERNAL = [
   "cn",
   "input-otp",
   "react-qr-code",
-  "@solana/wallet-adapter-react",
 ]
 
 export default defineConfig({

@@ -10,9 +10,6 @@ pkg authkit, const RemoteApplications config.PersonaOption = 2
 pkg authkit, const TenancyMulti config.Tenancy = 1
 pkg authkit, const TenancySingle config.Tenancy = 0
 pkg authkit, func EnsureGroups(context.Context, *pgxpool.Pool, Config, []iam.NewGroup, *slog.Logger) ([]iam.Group, error)
-pkg authkit, func IfRole(iam.Role) Option
-pkg authkit, func InTx(pgx.Tx) Option
-pkg authkit, func IncludeDeleted() Option
 pkg authkit, func Migrate(context.Context, *pgxpool.Pool, DatabaseConfig, ...MigrationOptions) error
 pkg authkit, func New(context.Context, Config, Deps) (*Client, error)
 pkg authkit, func NewRemoteEventReader(RemoteEventConfig) (eventlog.Reader, error)
@@ -20,148 +17,217 @@ pkg authkit, func NewRoles(...PersonaOption) *Roles
 pkg authkit, func ParseBootstrapManifestYAML([]byte, *slog.Logger) (iam.BootstrapManifest, error)
 pkg authkit, func ScheduleAccountResync(context.Context, *pgxpool.Pool, string, string, time.Time) error
 pkg authkit, func TenantFromContext(context.Context) (iam.TenantID, bool)
+pkg authkit, func WithEntitlements(func(context.Context, []string) (map[string][]string, error), func(context.Context, string) ([]string, error)) StartOption
 pkg authkit, func WithRiverClient(*river.Client[pgx.Tx]) StartOption
+pkg authkit, method (*APIKeysClient) Create(context.Context, auth.Identity, iam.GroupRef, iam.NewAPIKey) (iam.APIKeyCreated, error)
+pkg authkit, method (*APIKeysClient) List(context.Context, iam.GroupRef, iam.PageRequest) (iam.ListPage[iam.APIKey], error)
+pkg authkit, method (*APIKeysClient) Resolve(context.Context, string) (iam.ResolvedAPIKey, error)
+pkg authkit, method (*APIKeysClient) Revoke(context.Context, auth.Identity, iam.GroupRef, string) error
 pkg authkit, method (*AccountEventLoop) Probe(context.Context) error
 pkg authkit, method (*AccountEventLoop) Stop(context.Context) error
+pkg authkit, method (*AgreementsClient) Accept(context.Context, string, []iam.AgreementRef) error
+pkg authkit, method (*AgreementsClient) Due(context.Context, string) ([]iam.Agreement, error)
+pkg authkit, method (*AgreementsClient) UserAcceptances(context.Context, string) ([]iam.AgreementAcceptance, error)
 pkg authkit, method (*Client) APIBase() string
-pkg authkit, method (*Client) AcceptAgreements(context.Context, string, []iam.AgreementRef, ...Option) error
-pkg authkit, method (*Client) AcceptRemoteInvitation(context.Context, auth.Verified, string) (iam.Role, error)
-pkg authkit, method (*Client) AgreementsDue(context.Context, string) ([]iam.Agreement, error)
-pkg authkit, method (*Client) ApplyBootstrapManifest(context.Context, iam.BootstrapManifest, iam.BootstrapOptions, ...Option) (iam.BootstrapResult, error)
+pkg authkit, method (*Client) APIKeys() *APIKeysClient
+pkg authkit, method (*Client) Agreements() *AgreementsClient
 pkg authkit, method (*Client) AuthenticateRequest(context.Context, *http.Request) (auth.Verified, error)
 pkg authkit, method (*Client) Authenticator() auth.Authenticator
-pkg authkit, method (*Client) Ban(context.Context, auth.Identity, string, iam.Ban, ...Option) error
 pkg authkit, method (*Client) Can(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error)
 pkg authkit, method (*Client) CanDirect(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error)
 pkg authkit, method (*Client) CheckCredential(context.Context, verify.Claims) error
 pkg authkit, method (*Client) CheckRecentSignIn(context.Context, verify.Claims) error
 pkg authkit, method (*Client) CheckSession(context.Context, verify.Claims) error
-pkg authkit, method (*Client) CheckUsername(context.Context, string) error
 pkg authkit, method (*Client) Close(context.Context) error
 pkg authkit, method (*Client) Contacts() message.Contacts
-pkg authkit, method (*Client) CreateAPIKey(context.Context, auth.Identity, iam.GroupRef, iam.NewAPIKey, ...Option) (iam.APIKeyCreated, error)
-pkg authkit, method (*Client) CreateGroup(context.Context, iam.NewGroup, ...Option) (iam.Group, error)
-pkg authkit, method (*Client) CreateGroupOAuthClient(context.Context, auth.Identity, iam.GroupRef, iam.NewOAuthClient, ...Option) (iam.OAuthClientCreated, error)
-pkg authkit, method (*Client) CreateGroupRole(context.Context, auth.Identity, iam.GroupRef, iam.NewGroupRole, ...Option) (iam.GroupRole, error)
-pkg authkit, method (*Client) CreateInvitation(context.Context, auth.Identity, iam.GroupRef, iam.NewInvitation, ...Option) (iam.InvitationCreated, error)
-pkg authkit, method (*Client) CreatePersonalAccessToken(context.Context, auth.Identity, iam.NewPersonalAccessToken, ...Option) (iam.PersonalAccessTokenCreated, error)
-pkg authkit, method (*Client) CreateTenant(context.Context, iam.Tenant) error
-pkg authkit, method (*Client) CreateUser(context.Context, iam.NewUser, ...Option) (iam.User, error)
-pkg authkit, method (*Client) DeclareRemoteApplications(context.Context, iam.GroupRef, []iam.RemoteApplication, ...Option) error
-pkg authkit, method (*Client) DeleteGroup(context.Context, iam.GroupRef, ...Option) error
-pkg authkit, method (*Client) DeleteGroupOAuthClient(context.Context, auth.Identity, iam.GroupRef, string, ...Option) error
-pkg authkit, method (*Client) DeleteGroupRole(context.Context, auth.Identity, iam.GroupRef, iam.Role, ...Option) error
-pkg authkit, method (*Client) DeleteRemoteApplication(context.Context, auth.Identity, iam.GroupRef, string, ...Option) error
-pkg authkit, method (*Client) DeleteUsers(context.Context, auth.Identity, []string, ...Option) ([]iam.OpResult, error)
-pkg authkit, method (*Client) DeprovisionUsers(context.Context, string, []string) error
-pkg authkit, method (*Client) DeviceKeys(context.Context, string) ([]iam.DeviceKey, error)
 pkg authkit, method (*Client) EffectivePermissions(context.Context, auth.Identity, []iam.GroupRef) (map[string][]iam.Perm, error)
 pkg authkit, method (*Client) EmailAvailable() bool
 pkg authkit, method (*Client) EmailHealth() (time.Time, error)
-pkg authkit, method (*Client) EnsureUserRole(context.Context, iam.GroupRef, iam.UserRef, iam.Role, ...Option) (iam.User, error)
-pkg authkit, method (*Client) EventReader(...bool) eventlog.Reader
-pkg authkit, method (*Client) ForTenant(context.Context, iam.TenantID) (*Client, error)
-pkg authkit, method (*Client) GenerateUsername(context.Context) (string, error)
-pkg authkit, method (*Client) Group(context.Context, iam.GroupRef) (iam.Group, error)
-pkg authkit, method (*Client) GroupOAuthClient(context.Context, iam.GroupRef, string) (iam.OAuthClient, error)
-pkg authkit, method (*Client) GroupOAuthClients(context.Context, iam.GroupRef) ([]iam.OAuthClient, error)
-pkg authkit, method (*Client) GroupRole(context.Context, iam.GroupRef, iam.Role) (iam.GroupRole, error)
-pkg authkit, method (*Client) GroupRoles(context.Context, iam.GroupRef, []iam.Subject) (map[iam.Subject]iam.Role, error)
-pkg authkit, method (*Client) Groups(context.Context, []string) (map[string]iam.Group, error)
+pkg authkit, method (*Client) Events() *EventsClient
+pkg authkit, method (*Client) ForTenant(context.Context, iam.TenantID) (*TenantClient, error)
+pkg authkit, method (*Client) Groups() *GroupsClient
 pkg authkit, method (*Client) Handler() http.Handler
-pkg authkit, method (*Client) ImportSessionEvents(context.Context, []iam.ImportSessionEvent, ...Option) (iam.ImportSessionEventsResult, error)
-pkg authkit, method (*Client) ImportSolanaLinks(context.Context, []iam.ImportSolanaLink, ...Option) (iam.ImportSolanaLinksResult, error)
-pkg authkit, method (*Client) ImportUsers(context.Context, []iam.ImportUser, iam.ImportOptions, ...Option) (iam.ImportResult, error)
+pkg authkit, method (*Client) Imports() *ImportsClient
+pkg authkit, method (*Client) InTx(pgx.Tx) *TxClient
+pkg authkit, method (*Client) Invitations() *InvitationsClient
 pkg authkit, method (*Client) IssueSetupLink(context.Context) (iam.SetupLink, error)
 pkg authkit, method (*Client) KnownPermission(iam.Perm) bool
-pkg authkit, method (*Client) LinkProvider(context.Context, string, iam.ProviderLink, ...Option) error
-pkg authkit, method (*Client) ListAPIKeys(context.Context, iam.GroupRef, iam.PageRequest) (iam.ListPage[iam.APIKey], error)
-pkg authkit, method (*Client) ListEvents(context.Context, iam.EventQuery) (iam.EventPage, error)
-pkg authkit, method (*Client) ListGroupMembers(context.Context, iam.GroupRef, iam.MemberQuery, ...Option) (iam.ListPage[iam.GroupMember], error)
-pkg authkit, method (*Client) ListGroupRoles(context.Context, iam.GroupRef) ([]iam.GroupRole, error)
-pkg authkit, method (*Client) ListGroups(context.Context, iam.GroupQuery) (iam.ListPage[iam.Group], error)
-pkg authkit, method (*Client) ListInvitations(context.Context, iam.GroupRef, iam.PageRequest) (iam.ListPage[iam.Invitation], error)
-pkg authkit, method (*Client) ListMemberships(context.Context, iam.Subject, iam.PageRequest) (iam.ListPage[iam.Membership], error)
-pkg authkit, method (*Client) ListPersonalAccessTokens(context.Context, auth.Identity, iam.PageRequest) (iam.ListPage[iam.PersonalAccessToken], error)
-pkg authkit, method (*Client) ListRemoteApplications(context.Context, iam.GroupRef, iam.PageRequest) (iam.ListPage[iam.RemoteApplication], error)
-pkg authkit, method (*Client) ListSessionEvents(context.Context, string, iam.SessionEventQuery) (iam.ListPage[iam.SessionEvent], error)
-pkg authkit, method (*Client) ListUsers(context.Context, iam.UserQuery) (iam.ListPage[iam.UserEntry], error)
 pkg authkit, method (*Client) Logger() *slog.Logger
-pkg authkit, method (*Client) MintAccessToken(context.Context, string, iam.AccessTokenOptions, ...Option) (iam.Token, error)
 pkg authkit, method (*Client) Mount(*http.ServeMux) error
-pkg authkit, method (*Client) NameReservations(context.Context, iam.NameReservationQuery) (iam.ListPage[iam.NameReservation], error)
 pkg authkit, method (*Client) NewVerifier([]string, ...verify.VerifierOption) (*Verifier, error)
-pkg authkit, method (*Client) OAuthConsents(context.Context, string) ([]iam.OAuthConsent, error)
-pkg authkit, method (*Client) PatchPublicMetadata(context.Context, auth.Identity, string, map[string]any, ...Option) error
+pkg authkit, method (*Client) OAuth() *OAuthClient
 pkg authkit, method (*Client) Permission(string) (iam.Perm, error)
 pkg authkit, method (*Client) Persona(string) (iam.Persona, error)
+pkg authkit, method (*Client) PersonalTokens() *PersonalTokensClient
 pkg authkit, method (*Client) Probes() []Probe
-pkg authkit, method (*Client) ProvisionUsers(context.Context, string, []string) error
-pkg authkit, method (*Client) ProvisioningTargets(context.Context) ([]iam.ProvisioningTarget, error)
+pkg authkit, method (*Client) Provisioning() *ProvisioningClient
 pkg authkit, method (*Client) PublicAPIBase() string
-pkg authkit, method (*Client) PublicUsers(context.Context, []string) (map[string]iam.PublicUser, error)
-pkg authkit, method (*Client) PurgeGroup(context.Context, iam.GroupRef, ...Option) error
-pkg authkit, method (*Client) PurgeUsers(context.Context, []string, ...Option) ([]iam.OpResult, error)
 pkg authkit, method (*Client) Ready(context.Context) error
-pkg authkit, method (*Client) ReconcileProvider(context.Context, string, string, iam.ProviderLink, ...Option) error
-pkg authkit, method (*Client) ReleaseNames(context.Context, auth.Identity, iam.NameRelease, ...Option) (iam.NameReleaseResult, error)
-pkg authkit, method (*Client) RemoteApplication(context.Context, iam.AppRef) (iam.RemoteApplication, error)
-pkg authkit, method (*Client) RemoteInvitations(context.Context, auth.Verified) ([]iam.Invitation, error)
+pkg authkit, method (*Client) RemoteApps() *RemoteAppsClient
 pkg authkit, method (*Client) RemoteUserInfo(iam.GroupRef, string) userinfo.Lookup
-pkg authkit, method (*Client) RemoteUserRoles(context.Context, iam.GroupRef) ([]iam.RemoteUserRole, error)
-pkg authkit, method (*Client) RemoveGroupMember(context.Context, auth.Identity, iam.GroupRef, iam.Subject, ...Option) error
-pkg authkit, method (*Client) RemoveRemoteUserRole(context.Context, auth.Identity, iam.GroupRef, string, ...Option) error
-pkg authkit, method (*Client) RenameTenant(context.Context, iam.TenantID, string) (iam.Tenant, error)
-pkg authkit, method (*Client) ResetAccountMFA(context.Context, string, ...Option) error
-pkg authkit, method (*Client) ResolveAPIKey(context.Context, string) (iam.ResolvedAPIKey, error)
-pkg authkit, method (*Client) ResolvePersonalAccessToken(context.Context, string) (iam.ResolvedPersonalAccessToken, error)
-pkg authkit, method (*Client) ResolveTenant(context.Context, string) (iam.Tenant, error)
 pkg authkit, method (*Client) ResolveTenantActor(context.Context, auth.Verified) (iam.TenantActor, error)
-pkg authkit, method (*Client) ResolveUsername(context.Context, string) (iam.NameResolution, error)
-pkg authkit, method (*Client) RestoreUsers(context.Context, auth.Identity, []string, ...Option) ([]iam.OpResult, error)
-pkg authkit, method (*Client) RevokeAPIKey(context.Context, auth.Identity, iam.GroupRef, string, ...Option) error
-pkg authkit, method (*Client) RevokeAccountSessions(context.Context, auth.Identity, string, ...Option) (iam.AccountSessionRevocation, error)
-pkg authkit, method (*Client) RevokeConsent(context.Context, string, string, ...Option) error
-pkg authkit, method (*Client) RevokeInvitation(context.Context, auth.Identity, iam.GroupRef, string, ...Option) error
-pkg authkit, method (*Client) RevokePersonalAccessToken(context.Context, auth.Identity, string, ...Option) error
-pkg authkit, method (*Client) RevokeSession(context.Context, auth.Identity, string, string, ...Option) error
 pkg authkit, method (*Client) RiverJobs() river.Contribution
 pkg authkit, method (*Client) Role(string) (iam.Role, error)
 pkg authkit, method (*Client) RolePermissions(iam.Role) ([]iam.Perm, error)
-pkg authkit, method (*Client) RotateGroupOAuthClientSecret(context.Context, auth.Identity, iam.GroupRef, string, ...Option) (string, error)
 pkg authkit, method (*Client) Routes() []iam.Route
 pkg authkit, method (*Client) SMSAvailable() bool
 pkg authkit, method (*Client) SMSHealth() (time.Time, error)
 pkg authkit, method (*Client) Scope(context.Context, iam.GroupRef) (auth.Scope, error)
-pkg authkit, method (*Client) Sessions(context.Context, string) ([]iam.Session, error)
-pkg authkit, method (*Client) SetGroupRole(context.Context, auth.Identity, iam.GroupRef, iam.Subject, iam.Role, ...Option) (iam.GroupMember, error)
+pkg authkit, method (*Client) Sessions() *SessionsClient
 pkg authkit, method (*Client) Start(context.Context, ...StartOption) error
 pkg authkit, method (*Client) StartAccountEvents(context.Context, AccountEventOptions) (*AccountEventLoop, error)
-pkg authkit, method (*Client) Tenant(context.Context, iam.TenantID) (iam.Tenant, error)
 pkg authkit, method (*Client) TenantID() iam.TenantID
+pkg authkit, method (*Client) Tenants() *TenantsClient
 pkg authkit, method (*Client) TwoFactorMethods() []iam.TwoFactorMethod
-pkg authkit, method (*Client) Unban(context.Context, auth.Identity, string, ...Option) error
-pkg authkit, method (*Client) UpdateGroupOAuthClient(context.Context, auth.Identity, iam.GroupRef, string, iam.OAuthClientUpdate, ...Option) (iam.OAuthClient, error)
-pkg authkit, method (*Client) UpdateGroupRole(context.Context, auth.Identity, iam.GroupRef, iam.Role, iam.GroupRoleUpdate, ...Option) (iam.GroupRole, error)
-pkg authkit, method (*Client) UpdateUser(context.Context, auth.Identity, string, iam.UserUpdate, ...Option) (iam.User, error)
-pkg authkit, method (*Client) UpsertRemoteApplication(context.Context, auth.Identity, iam.GroupRef, iam.RemoteApplication, ...Option) (iam.RemoteApplication, error)
-pkg authkit, method (*Client) User(context.Context, iam.UserRef, ...Option) (iam.User, error)
-pkg authkit, method (*Client) UserAgreements(context.Context, string) ([]iam.AgreementAcceptance, error)
 pkg authkit, method (*Client) UserInfo() userinfo.Lookup
-pkg authkit, method (*Client) UserMetrics(context.Context, iam.UserMetricsQuery) (iam.UserMetrics, error)
-pkg authkit, method (*Client) Users(context.Context, []string) (map[string]iam.User, error)
+pkg authkit, method (*Client) Users() *UsersClient
 pkg authkit, method (*Client) Verify(context.Context, string) (verify.Claims, error)
 pkg authkit, method (*Client) VerifyIDToken(context.Context, string) (iam.IDToken, error)
 pkg authkit, method (*Client) VerifyRequest(*http.Request) (verify.Claims, error)
-pkg authkit, method (*PersonaDef) All() iam.Perm
-pkg authkit, method (*PersonaDef) Declare(...string) []iam.Perm
-pkg authkit, method (*PersonaDef) Expand([]iam.Perm) []iam.Perm
-pkg authkit, method (*PersonaDef) Permission(string, string) iam.Perm
-pkg authkit, method (*PersonaDef) Permissions() []iam.Perm
-pkg authkit, method (*PersonaDef) RequireMFA(...iam.Perm)
-pkg authkit, method (*PersonaDef) Resource(string) config.Resource
-pkg authkit, method (*PersonaDef) Role(string, ...iam.Grant) iam.Role
-pkg authkit, method (*Roles) Persona(string, ...config.PersonaOption) *config.PersonaDef
+pkg authkit, method (*EventsClient) AuthorityReader() eventlog.Reader
+pkg authkit, method (*EventsClient) List(context.Context, iam.EventQuery) (iam.EventPage, error)
+pkg authkit, method (*EventsClient) Reader() eventlog.Reader
+pkg authkit, method (*GroupsClient) Create(context.Context, iam.NewGroup) (iam.Group, error)
+pkg authkit, method (*GroupsClient) CreateRole(context.Context, auth.Identity, iam.GroupRef, iam.NewGroupRole) (iam.GroupRole, error)
+pkg authkit, method (*GroupsClient) Delete(context.Context, iam.GroupRef) error
+pkg authkit, method (*GroupsClient) DeleteRole(context.Context, auth.Identity, iam.GroupRef, iam.Role) error
+pkg authkit, method (*GroupsClient) EnsureUserRole(context.Context, iam.GroupRef, iam.UserRef, iam.Role) (iam.User, error)
+pkg authkit, method (*GroupsClient) Get(context.Context, iam.GroupRef) (iam.Group, error)
+pkg authkit, method (*GroupsClient) GetMany(context.Context, []string) (map[string]iam.Group, error)
+pkg authkit, method (*GroupsClient) GetRole(context.Context, iam.GroupRef, iam.Role) (iam.GroupRole, error)
+pkg authkit, method (*GroupsClient) List(context.Context, iam.GroupQuery) (iam.ListPage[iam.Group], error)
+pkg authkit, method (*GroupsClient) ListRoles(context.Context, iam.GroupRef) ([]iam.GroupRole, error)
+pkg authkit, method (*GroupsClient) Members(context.Context, iam.GroupRef, iam.MemberQuery) (iam.ListPage[iam.GroupMember], error)
+pkg authkit, method (*GroupsClient) Memberships(context.Context, iam.Subject, iam.PageRequest) (iam.ListPage[iam.Membership], error)
+pkg authkit, method (*GroupsClient) Purge(context.Context, iam.GroupRef) error
+pkg authkit, method (*GroupsClient) RemoveMember(context.Context, auth.Identity, iam.GroupRef, iam.Subject) error
+pkg authkit, method (*GroupsClient) RemoveMemberIfRole(context.Context, auth.Identity, iam.GroupRef, iam.Subject, iam.Role) error
+pkg authkit, method (*GroupsClient) Roles(context.Context, iam.GroupRef, []iam.Subject) (map[iam.Subject]iam.Role, error)
+pkg authkit, method (*GroupsClient) SetRole(context.Context, auth.Identity, iam.GroupRef, iam.Subject, iam.Role) (iam.GroupMember, error)
+pkg authkit, method (*GroupsClient) UpdateRole(context.Context, auth.Identity, iam.GroupRef, iam.Role, iam.GroupRoleUpdate) (iam.GroupRole, error)
+pkg authkit, method (*ImportsClient) ApplyBootstrapManifest(context.Context, iam.BootstrapManifest, iam.BootstrapOptions) (iam.BootstrapResult, error)
+pkg authkit, method (*ImportsClient) SessionEvents(context.Context, []iam.ImportSessionEvent) (iam.ImportSessionEventsResult, error)
+pkg authkit, method (*ImportsClient) SolanaLinks(context.Context, []iam.ImportSolanaLink) (iam.ImportSolanaLinksResult, error)
+pkg authkit, method (*ImportsClient) Users(context.Context, []iam.ImportUser, iam.ImportOptions) (iam.ImportResult, error)
+pkg authkit, method (*InvitationsClient) AcceptRemote(context.Context, auth.Verified, string) (iam.Role, error)
+pkg authkit, method (*InvitationsClient) Create(context.Context, auth.Identity, iam.GroupRef, iam.NewInvitation) (iam.InvitationCreated, error)
+pkg authkit, method (*InvitationsClient) List(context.Context, iam.GroupRef, iam.PageRequest) (iam.ListPage[iam.Invitation], error)
+pkg authkit, method (*InvitationsClient) ListRemote(context.Context, auth.Verified) ([]iam.Invitation, error)
+pkg authkit, method (*InvitationsClient) Revoke(context.Context, auth.Identity, iam.GroupRef, string) error
+pkg authkit, method (*OAuthClient) Consents(context.Context, string) ([]iam.OAuthConsent, error)
+pkg authkit, method (*OAuthClient) CreateClient(context.Context, auth.Identity, iam.GroupRef, iam.NewOAuthClient) (iam.OAuthClientCreated, error)
+pkg authkit, method (*OAuthClient) DeleteClient(context.Context, auth.Identity, iam.GroupRef, string) error
+pkg authkit, method (*OAuthClient) GetClient(context.Context, iam.GroupRef, string) (iam.OAuthClient, error)
+pkg authkit, method (*OAuthClient) ListClients(context.Context, iam.GroupRef) ([]iam.OAuthClient, error)
+pkg authkit, method (*OAuthClient) RevokeConsent(context.Context, string, string) error
+pkg authkit, method (*OAuthClient) RotateClientSecret(context.Context, auth.Identity, iam.GroupRef, string) (string, error)
+pkg authkit, method (*OAuthClient) UpdateClient(context.Context, auth.Identity, iam.GroupRef, string, iam.OAuthClientUpdate) (iam.OAuthClient, error)
+pkg authkit, method (*PersonalTokensClient) Create(context.Context, auth.Identity, iam.NewPersonalAccessToken) (iam.PersonalAccessTokenCreated, error)
+pkg authkit, method (*PersonalTokensClient) List(context.Context, auth.Identity, iam.PageRequest) (iam.ListPage[iam.PersonalAccessToken], error)
+pkg authkit, method (*PersonalTokensClient) Resolve(context.Context, string) (iam.ResolvedPersonalAccessToken, error)
+pkg authkit, method (*PersonalTokensClient) Revoke(context.Context, auth.Identity, string) error
+pkg authkit, method (*ProvisioningClient) DeprovisionUsers(context.Context, string, []string) error
+pkg authkit, method (*ProvisioningClient) ProvisionUsers(context.Context, string, []string) error
+pkg authkit, method (*ProvisioningClient) Targets(context.Context) ([]iam.ProvisioningTarget, error)
+pkg authkit, method (*RemoteAppsClient) Declare(context.Context, iam.GroupRef, []iam.RemoteApplication) error
+pkg authkit, method (*RemoteAppsClient) Delete(context.Context, auth.Identity, iam.GroupRef, string) error
+pkg authkit, method (*RemoteAppsClient) Get(context.Context, iam.AppRef) (iam.RemoteApplication, error)
+pkg authkit, method (*RemoteAppsClient) List(context.Context, iam.GroupRef, iam.PageRequest) (iam.ListPage[iam.RemoteApplication], error)
+pkg authkit, method (*RemoteAppsClient) RemoveUserRole(context.Context, auth.Identity, iam.GroupRef, string) error
+pkg authkit, method (*RemoteAppsClient) Upsert(context.Context, auth.Identity, iam.GroupRef, iam.RemoteApplication) (iam.RemoteApplication, error)
+pkg authkit, method (*RemoteAppsClient) UserRoles(context.Context, iam.GroupRef) ([]iam.RemoteUserRole, error)
+pkg authkit, method (*SessionsClient) DeviceKeys(context.Context, string) ([]iam.DeviceKey, error)
+pkg authkit, method (*SessionsClient) Events(context.Context, string, iam.SessionEventQuery) (iam.ListPage[iam.SessionEvent], error)
+pkg authkit, method (*SessionsClient) List(context.Context, string) ([]iam.Session, error)
+pkg authkit, method (*SessionsClient) MintAccessToken(context.Context, string, iam.AccessTokenOptions) (iam.Token, error)
+pkg authkit, method (*SessionsClient) Revoke(context.Context, auth.Identity, string, string) error
+pkg authkit, method (*SessionsClient) RevokeAll(context.Context, auth.Identity, string) (iam.AccountSessionRevocation, error)
+pkg authkit, method (*TenantClient) APIKeys() *APIKeysClient
+pkg authkit, method (*TenantClient) Agreements() *AgreementsClient
+pkg authkit, method (*TenantClient) AuthenticateRequest(context.Context, *http.Request) (auth.Verified, error)
+pkg authkit, method (*TenantClient) Authenticator() auth.Authenticator
+pkg authkit, method (*TenantClient) Can(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error)
+pkg authkit, method (*TenantClient) CanDirect(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error)
+pkg authkit, method (*TenantClient) CheckCredential(context.Context, verify.Claims) error
+pkg authkit, method (*TenantClient) CheckRecentSignIn(context.Context, verify.Claims) error
+pkg authkit, method (*TenantClient) CheckSession(context.Context, verify.Claims) error
+pkg authkit, method (*TenantClient) Contacts() message.Contacts
+pkg authkit, method (*TenantClient) EffectivePermissions(context.Context, auth.Identity, []iam.GroupRef) (map[string][]iam.Perm, error)
+pkg authkit, method (*TenantClient) Events() *EventsClient
+pkg authkit, method (*TenantClient) Groups() *GroupsClient
+pkg authkit, method (*TenantClient) Handler() http.Handler
+pkg authkit, method (*TenantClient) Imports() *ImportsClient
+pkg authkit, method (*TenantClient) InTx(pgx.Tx) *TxClient
+pkg authkit, method (*TenantClient) Invitations() *InvitationsClient
+pkg authkit, method (*TenantClient) KnownPermission(iam.Perm) bool
+pkg authkit, method (*TenantClient) Mount(*http.ServeMux) error
+pkg authkit, method (*TenantClient) OAuth() *OAuthClient
+pkg authkit, method (*TenantClient) PersonalTokens() *PersonalTokensClient
+pkg authkit, method (*TenantClient) Provisioning() *ProvisioningClient
+pkg authkit, method (*TenantClient) RemoteApps() *RemoteAppsClient
+pkg authkit, method (*TenantClient) RemoteUserInfo(iam.GroupRef, string) userinfo.Lookup
+pkg authkit, method (*TenantClient) ResolveTenantActor(context.Context, auth.Verified) (iam.TenantActor, error)
+pkg authkit, method (*TenantClient) Scope(context.Context, iam.GroupRef) (auth.Scope, error)
+pkg authkit, method (*TenantClient) Sessions() *SessionsClient
+pkg authkit, method (*TenantClient) StartAccountEvents(context.Context, AccountEventOptions) (*AccountEventLoop, error)
+pkg authkit, method (*TenantClient) TenantID() iam.TenantID
+pkg authkit, method (*TenantClient) UserInfo() userinfo.Lookup
+pkg authkit, method (*TenantClient) Users() *UsersClient
+pkg authkit, method (*TenantClient) Verify(context.Context, string) (verify.Claims, error)
+pkg authkit, method (*TenantClient) VerifyIDToken(context.Context, string) (iam.IDToken, error)
+pkg authkit, method (*TenantClient) VerifyRequest(*http.Request) (verify.Claims, error)
+pkg authkit, method (*TenantsClient) Create(context.Context, iam.Tenant) error
+pkg authkit, method (*TenantsClient) Get(context.Context, iam.TenantID) (iam.Tenant, error)
+pkg authkit, method (*TenantsClient) Rename(context.Context, iam.TenantID, string) (iam.Tenant, error)
+pkg authkit, method (*TenantsClient) Resolve(context.Context, string) (iam.Tenant, error)
+pkg authkit, method (*TxClient) CreateAPIKey(context.Context, auth.Identity, iam.GroupRef, iam.NewAPIKey) (iam.APIKeyCreated, error)
+pkg authkit, method (*TxClient) CreateGroup(context.Context, iam.NewGroup) (iam.Group, error)
+pkg authkit, method (*TxClient) CreateGroupOAuthClient(context.Context, auth.Identity, iam.GroupRef, iam.NewOAuthClient) (iam.OAuthClientCreated, error)
+pkg authkit, method (*TxClient) CreateGroupRole(context.Context, auth.Identity, iam.GroupRef, iam.NewGroupRole) (iam.GroupRole, error)
+pkg authkit, method (*TxClient) CreateInvitation(context.Context, auth.Identity, iam.GroupRef, iam.NewInvitation) (iam.InvitationCreated, error)
+pkg authkit, method (*TxClient) CreateUser(context.Context, iam.NewUser) (iam.User, error)
+pkg authkit, method (*TxClient) DeclareRemoteApplications(context.Context, iam.GroupRef, []iam.RemoteApplication) error
+pkg authkit, method (*TxClient) DeleteGroup(context.Context, iam.GroupRef) error
+pkg authkit, method (*TxClient) DeleteGroupOAuthClient(context.Context, auth.Identity, iam.GroupRef, string) error
+pkg authkit, method (*TxClient) DeleteGroupRole(context.Context, auth.Identity, iam.GroupRef, iam.Role) error
+pkg authkit, method (*TxClient) DeleteRemoteApplication(context.Context, auth.Identity, iam.GroupRef, string) error
+pkg authkit, method (*TxClient) EnsureUserRole(context.Context, iam.GroupRef, iam.UserRef, iam.Role) (iam.User, error)
+pkg authkit, method (*TxClient) ListGroupMembers(context.Context, iam.GroupRef, iam.MemberQuery) (iam.ListPage[iam.GroupMember], error)
+pkg authkit, method (*TxClient) PatchPublicMetadata(context.Context, auth.Identity, string, map[string]any) error
+pkg authkit, method (*TxClient) PurgeGroup(context.Context, iam.GroupRef) error
+pkg authkit, method (*TxClient) RemoveGroupMember(context.Context, auth.Identity, iam.GroupRef, iam.Subject) error
+pkg authkit, method (*TxClient) RemoveGroupMemberIfRole(context.Context, auth.Identity, iam.GroupRef, iam.Subject, iam.Role) error
+pkg authkit, method (*TxClient) RemoveRemoteUserRole(context.Context, auth.Identity, iam.GroupRef, string) error
+pkg authkit, method (*TxClient) RevokeAPIKey(context.Context, auth.Identity, iam.GroupRef, string) error
+pkg authkit, method (*TxClient) RevokeInvitation(context.Context, auth.Identity, iam.GroupRef, string) error
+pkg authkit, method (*TxClient) RotateGroupOAuthClientSecret(context.Context, auth.Identity, iam.GroupRef, string) (string, error)
+pkg authkit, method (*TxClient) SetGroupRole(context.Context, auth.Identity, iam.GroupRef, iam.Subject, iam.Role) (iam.GroupMember, error)
+pkg authkit, method (*TxClient) Unban(context.Context, auth.Identity, string) error
+pkg authkit, method (*TxClient) UpdateGroupOAuthClient(context.Context, auth.Identity, iam.GroupRef, string, iam.OAuthClientUpdate) (iam.OAuthClient, error)
+pkg authkit, method (*TxClient) UpdateGroupRole(context.Context, auth.Identity, iam.GroupRef, iam.Role, iam.GroupRoleUpdate) (iam.GroupRole, error)
+pkg authkit, method (*TxClient) UpsertRemoteApplication(context.Context, auth.Identity, iam.GroupRef, iam.RemoteApplication) (iam.RemoteApplication, error)
+pkg authkit, method (*UsersClient) Ban(context.Context, auth.Identity, string, iam.Ban) error
+pkg authkit, method (*UsersClient) CheckUsername(context.Context, string) error
+pkg authkit, method (*UsersClient) Create(context.Context, iam.NewUser) (iam.User, error)
+pkg authkit, method (*UsersClient) Delete(context.Context, auth.Identity, []string) ([]iam.OpResult, error)
+pkg authkit, method (*UsersClient) GenerateUsername(context.Context) (string, error)
+pkg authkit, method (*UsersClient) Get(context.Context, iam.UserRef) (iam.User, error)
+pkg authkit, method (*UsersClient) GetIncludingDeleted(context.Context, iam.UserRef) (iam.User, error)
+pkg authkit, method (*UsersClient) GetMany(context.Context, []string) (map[string]iam.User, error)
+pkg authkit, method (*UsersClient) LinkProvider(context.Context, string, iam.ProviderLink) error
+pkg authkit, method (*UsersClient) List(context.Context, iam.UserQuery) (iam.ListPage[iam.UserEntry], error)
+pkg authkit, method (*UsersClient) Metrics(context.Context, iam.UserMetricsQuery) (iam.UserMetrics, error)
+pkg authkit, method (*UsersClient) NameReservations(context.Context, iam.NameReservationQuery) (iam.ListPage[iam.NameReservation], error)
+pkg authkit, method (*UsersClient) PatchPublicMetadata(context.Context, auth.Identity, string, map[string]any) error
+pkg authkit, method (*UsersClient) Public(context.Context, []string) (map[string]iam.PublicUser, error)
+pkg authkit, method (*UsersClient) Purge(context.Context, []string) ([]iam.OpResult, error)
+pkg authkit, method (*UsersClient) ReconcileProvider(context.Context, string, string, iam.ProviderLink) error
+pkg authkit, method (*UsersClient) ReleaseNames(context.Context, auth.Identity, iam.NameRelease) (iam.NameReleaseResult, error)
+pkg authkit, method (*UsersClient) ResetMFA(context.Context, string) error
+pkg authkit, method (*UsersClient) ResolveUsername(context.Context, string) (iam.NameResolution, error)
+pkg authkit, method (*UsersClient) Restore(context.Context, auth.Identity, []string) ([]iam.OpResult, error)
+pkg authkit, method (*UsersClient) Unban(context.Context, auth.Identity, string) error
+pkg authkit, method (*UsersClient) Update(context.Context, auth.Identity, string, iam.UserUpdate) (iam.User, error)
 pkg authkit, method (*Verifier) AuthenticateRequest(context.Context, *http.Request) (auth.Verified, error)
 pkg authkit, method (*Verifier) Authenticator() auth.Authenticator
 pkg authkit, method (*Verifier) Can(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error)
@@ -173,31 +239,7 @@ pkg authkit, method (*Verifier) KnownPermission(iam.Perm) bool
 pkg authkit, method (*Verifier) Logger() *slog.Logger
 pkg authkit, method (*Verifier) Verify(context.Context, string) (verify.Claims, error)
 pkg authkit, method (*Verifier) VerifyRequest(*http.Request) (verify.Claims, error)
-pkg authkit, method (CredentialPerms) All() iam.Perm
-pkg authkit, method (DirectoryPerms) All() iam.Perm
-pkg authkit, method (MemberPerms) All() iam.Perm
-pkg authkit, method (Resource) All() iam.Perm
-pkg authkit, method (ResourceConfig) Enabled() bool
-pkg authkit, method (RolePerms) All() iam.Perm
-pkg authkit, method (RootDef) All() iam.Perm
-pkg authkit, method (RootDef) Declare(...string) []iam.Perm
-pkg authkit, method (RootDef) Expand([]iam.Perm) []iam.Perm
-pkg authkit, method (RootDef) Permission(string, string) iam.Perm
-pkg authkit, method (RootDef) Permissions() []iam.Perm
-pkg authkit, method (RootDef) RequireMFA(...iam.Perm)
-pkg authkit, method (RootDef) Resource(string) config.Resource
-pkg authkit, method (RootDef) Role(string, ...iam.Grant) iam.Role
-pkg authkit, method (Tenancy) String() string
-pkg authkit, method (TenantDef) All() iam.Perm
-pkg authkit, method (TenantDef) Declare(...string) []iam.Perm
-pkg authkit, method (TenantDef) Expand([]iam.Perm) []iam.Perm
-pkg authkit, method (TenantDef) Permission(string, string) iam.Perm
-pkg authkit, method (TenantDef) Permissions() []iam.Perm
-pkg authkit, method (TenantDef) RequireMFA(...iam.Perm)
-pkg authkit, method (TenantDef) Resource(string) config.Resource
-pkg authkit, method (TenantDef) Role(string, ...iam.Grant) iam.Role
-pkg authkit, method (TenantPerms) All() iam.Perm
-pkg authkit, method (UserPerms) All() iam.Perm
+pkg authkit, type APIKeysClient struct
 pkg authkit, type AccountEventLoop struct
 pkg authkit, type AccountEventOptions struct
 pkg authkit, type AccountEventOptions struct, Handle func(context.Context, iam.Event) error
@@ -209,216 +251,63 @@ pkg authkit, type AccountEventOptions struct, Schema string
 pkg authkit, type AccountEventOptions struct, Session *pgxpool.Config
 pkg authkit, type AccountEventOptions struct, Sync func(context.Context, string) error
 pkg authkit, type AgreementConfig = config.AgreementConfig
-pkg authkit, type AgreementConfig struct
-pkg authkit, type AgreementConfig struct, GroupClients bool `yaml:"group_clients"`
-pkg authkit, type AgreementConfig struct, Key string `yaml:"key"`
-pkg authkit, type AgreementConfig struct, SignUp bool `yaml:"sign_up"`
-pkg authkit, type AgreementConfig struct, URL string `yaml:"url"`
-pkg authkit, type AgreementConfig struct, Version string `yaml:"version"`
+pkg authkit, type AgreementsClient struct
 pkg authkit, type AuthorizationServerConfig = config.AuthorizationServerConfig
-pkg authkit, type AuthorizationServerConfig struct
-pkg authkit, type AuthorizationServerConfig struct, Clients []config.OAuthClientConfig `yaml:"clients"`
-pkg authkit, type AuthorizationServerConfig struct, GroupClients config.GroupClientsConfig `yaml:"group_clients"`
-pkg authkit, type AuthorizationServerConfig struct, Resources []config.ResourceServerConfig `yaml:"resources"`
 pkg authkit, type CaptchaVerifier = config.CaptchaVerifier
-pkg authkit, type CaptchaVerifier interface
-pkg authkit, type CaptchaVerifier interface, Verify(context.Context, string, string) error
-pkg authkit, type CaptchaVerifier interface, Widget() iam.CaptchaWidget
 pkg authkit, type Client struct
 pkg authkit, type Config = config.Config
-pkg authkit, type Config struct
-pkg authkit, type Config struct, APIKeyPrefix string `yaml:"api_key_prefix"`
-pkg authkit, type Config struct, AccountIssuers []string `yaml:"account_issuers"`
-pkg authkit, type Config struct, Agreements []config.AgreementConfig `yaml:"agreements"`
-pkg authkit, type Config struct, AuthorizationServer config.AuthorizationServerConfig `yaml:"authorization_server"`
-pkg authkit, type Config struct, Database config.DatabaseConfig `yaml:"database"`
-pkg authkit, type Config struct, DefaultTenantID iam.TenantID `yaml:"default_tenant_id"`
-pkg authkit, type Config struct, EntitlementClaims []string `yaml:"entitlement_claims"`
-pkg authkit, type Config struct, FrontendURL string `yaml:"frontend_url"`
-pkg authkit, type Config struct, HTTP *config.HTTPConfig `yaml:"http"`
-pkg authkit, type Config struct, Issuer string `yaml:"issuer"`
-pkg authkit, type Config struct, Languages []string `yaml:"languages"`
-pkg authkit, type Config struct, Provisioning []config.ProvisioningTarget `yaml:"provisioning"`
-pkg authkit, type Config struct, Registration iam.RegistrationMode `yaml:"registration"`
-pkg authkit, type Config struct, RemoteApplications []config.RemoteApplicationConfig `yaml:"remote_applications"`
-pkg authkit, type Config struct, Resource config.ResourceConfig `yaml:"resource"`
-pkg authkit, type Config struct, Roles *config.Roles `yaml:"-"`
-pkg authkit, type Config struct, SMSCountries []string `yaml:"sms_countries"`
-pkg authkit, type Config struct, SolanaNetwork iam.SolanaNetwork `yaml:"solana_network"`
-pkg authkit, type Config struct, Tenancy config.Tenancy `yaml:"-"`
-pkg authkit, type Config struct, TwoFactor iam.TwoFactorMode `yaml:"two_factor"`
-pkg authkit, type Config struct, Usernames []string `yaml:"usernames"`
 pkg authkit, type CredentialPerms = config.CredentialPerms
-pkg authkit, type CredentialPerms struct
-pkg authkit, type CredentialPerms struct, Manage iam.Perm
-pkg authkit, type CredentialPerms struct, Read iam.Perm
-pkg authkit, type CredentialPerms struct, embedded config.Resource
 pkg authkit, type DatabaseConfig = config.DatabaseConfig
-pkg authkit, type DatabaseConfig struct
-pkg authkit, type DatabaseConfig struct, RiverConns int `yaml:"river_conns"`
-pkg authkit, type DatabaseConfig struct, RiverSchema string `yaml:"river_schema"`
-pkg authkit, type DatabaseConfig struct, Schema string `yaml:"schema"`
-pkg authkit, type DatabaseConfig struct, SkipMigrations bool `yaml:"skip_migrations"`
 pkg authkit, type Deps = config.Deps
-pkg authkit, type Deps struct
-pkg authkit, type Deps struct, Captcha config.CaptchaVerifier
-pkg authkit, type Deps struct, ClientIP func(*http.Request) string
-pkg authkit, type Deps struct, ConsentRevocationCheck func(context.Context, string, string) error
-pkg authkit, type Deps struct, DeletionCheck func(context.Context, string) error
-pkg authkit, type Deps struct, Email message.Sender
-pkg authkit, type Deps struct, EntitlementHolders func(context.Context, string) ([]string, error)
-pkg authkit, type Deps struct, Entitlements func(context.Context, []string) (map[string][]string, error)
-pkg authkit, type Deps struct, GroupName func(context.Context, string) (string, error)
-pkg authkit, type Deps struct, KeySource keys.Source
-pkg authkit, type Deps struct, Logger *slog.Logger
-pkg authkit, type Deps struct, NameAdmission func(context.Context, iam.NameAdmissionRequest) error
-pkg authkit, type Deps struct, OAuthGrants iam.OAuthGrantAuthorizer
-pkg authkit, type Deps struct, OnPurge func(context.Context, iam.UserDeletion) error
-pkg authkit, type Deps struct, PasskeyTopOrigin func(context.Context, string) (bool, error)
-pkg authkit, type Deps struct, Postgres *pgxpool.Pool
-pkg authkit, type Deps struct, PostgresSession *pgxpool.Config
-pkg authkit, type Deps struct, Providers []provider.Provider
-pkg authkit, type Deps struct, Redis redis.UniversalClient
-pkg authkit, type Deps struct, Replays verify.ReplayStore
-pkg authkit, type Deps struct, RequestClient func(*http.Request) string
-pkg authkit, type Deps struct, RequestTenant func(*http.Request) (iam.TenantID, error)
-pkg authkit, type Deps struct, ResourceHosts func(context.Context, string) (bool, error)
-pkg authkit, type Deps struct, SCIMHandlers map[string]http.Handler
-pkg authkit, type Deps struct, SMS message.Sender
-pkg authkit, type Deps struct, Wrap func(iam.Route, http.Handler) http.Handler
 pkg authkit, type DirectoryPerms = config.DirectoryPerms
-pkg authkit, type DirectoryPerms struct
-pkg authkit, type DirectoryPerms struct, Manage iam.Perm
-pkg authkit, type DirectoryPerms struct, Read iam.Perm
-pkg authkit, type DirectoryPerms struct, embedded config.Resource
+pkg authkit, type EventsClient struct
 pkg authkit, type GroupClientScope = config.GroupClientScope
-pkg authkit, type GroupClientScope struct
-pkg authkit, type GroupClientScope struct, Description string `yaml:"description"`
-pkg authkit, type GroupClientScope struct, Name string `yaml:"name"`
-pkg authkit, type GroupClientScope struct, Resource string `yaml:"resource"`
 pkg authkit, type GroupClientsConfig = config.GroupClientsConfig
-pkg authkit, type GroupClientsConfig struct
-pkg authkit, type GroupClientsConfig struct, PairwiseSubjects bool `yaml:"pairwise_subjects"`
-pkg authkit, type GroupClientsConfig struct, Scopes []config.GroupClientScope `yaml:"scopes"`
+pkg authkit, type GroupsClient struct
 pkg authkit, type HTTPConfig = config.HTTPConfig
-pkg authkit, type HTTPConfig struct
-pkg authkit, type HTTPConfig struct, CloudflareProxies []string `yaml:"cloudflare_proxies"`
-pkg authkit, type HTTPConfig struct, DirectPeerIP bool `yaml:"direct_peer_ip"`
-pkg authkit, type HTTPConfig struct, Groups []iam.RouteGroup `yaml:"groups"`
-pkg authkit, type HTTPConfig struct, TrustedProxies []string `yaml:"trusted_proxies"`
+pkg authkit, type ImportsClient struct
+pkg authkit, type InvitationsClient struct
 pkg authkit, type MemberPerms = config.MemberPerms
-pkg authkit, type MemberPerms struct
-pkg authkit, type MemberPerms struct, Manage iam.Perm
-pkg authkit, type MemberPerms struct, Read iam.Perm
-pkg authkit, type MemberPerms struct, embedded config.Resource
-pkg authkit, type MigrationOptions = engine.MigrationOptions
-pkg authkit, type MigrationOptions struct
-pkg authkit, type MigrationOptions struct, Logger *slog.Logger
-pkg authkit, type MigrationOptions struct, Tenancy config.Tenancy
-pkg authkit, type MigrationOptions struct, TenantID iam.TenantID
+pkg authkit, type MigrationOptions = config.MigrationOptions
+pkg authkit, type OAuthClient struct
 pkg authkit, type OAuthClientConfig = config.OAuthClientConfig
-pkg authkit, type OAuthClientConfig struct
-pkg authkit, type OAuthClientConfig struct, Agreements []string `yaml:"agreements"`
-pkg authkit, type OAuthClientConfig struct, AuthorizationDetailsTypes []string `yaml:"authorization_details_types"`
-pkg authkit, type OAuthClientConfig struct, GrantTypes []config.OAuthGrantType `yaml:"grant_types"`
-pkg authkit, type OAuthClientConfig struct, ID string `yaml:"id"`
-pkg authkit, type OAuthClientConfig struct, IDTokenSignedResponseAlg string `yaml:"id_token_signed_response_alg"`
-pkg authkit, type OAuthClientConfig struct, Name string `yaml:"name"`
-pkg authkit, type OAuthClientConfig struct, Origins []string `yaml:"origins"`
-pkg authkit, type OAuthClientConfig struct, Permissions []string `yaml:"permissions"`
-pkg authkit, type OAuthClientConfig struct, PostLogoutRedirectURIs []string `yaml:"post_logout_redirect_uris"`
-pkg authkit, type OAuthClientConfig struct, RedirectURIs []string `yaml:"redirect_uris"`
-pkg authkit, type OAuthClientConfig struct, Resources []string `yaml:"resources"`
-pkg authkit, type OAuthClientConfig struct, SecretSHA256 string `yaml:"secret_sha256"`
-pkg authkit, type OAuthClientConfig struct, TenantID iam.TenantID `yaml:"tenant_id"`
 pkg authkit, type OAuthGrantType = config.OAuthGrantType
-pkg authkit, type OAuthGrantType string
-pkg authkit, type Option = ops.Option
-pkg authkit, type Option struct
 pkg authkit, type PersonaDef = config.PersonaDef
-pkg authkit, type PersonaDef struct
-pkg authkit, type PersonaDef struct, Credentials config.CredentialPerms
-pkg authkit, type PersonaDef struct, Directory config.DirectoryPerms
-pkg authkit, type PersonaDef struct, Members config.MemberPerms
-pkg authkit, type PersonaDef struct, Owner iam.Role
-pkg authkit, type PersonaDef struct, Persona iam.Persona
-pkg authkit, type PersonaDef struct, Roles config.RolePerms
 pkg authkit, type PersonaOption = config.PersonaOption
-pkg authkit, type PersonaOption uint8
+pkg authkit, type PersonalTokensClient struct
 pkg authkit, type Probe = engine.Probe
 pkg authkit, type Probe struct
 pkg authkit, type Probe struct, Check func(context.Context) error
 pkg authkit, type Probe struct, Name string
+pkg authkit, type ProvisioningClient struct
 pkg authkit, type ProvisioningTarget = config.ProvisioningTarget
-pkg authkit, type ProvisioningTarget struct
-pkg authkit, type ProvisioningTarget struct, BearerToken string `yaml:"bearer_token"`
-pkg authkit, type ProvisioningTarget struct, ClientID string `yaml:"client_id"`
-pkg authkit, type ProvisioningTarget struct, ClientSecret string `yaml:"client_secret"`
-pkg authkit, type ProvisioningTarget struct, Name string `yaml:"name"`
-pkg authkit, type ProvisioningTarget struct, Selected bool `yaml:"selected"`
-pkg authkit, type ProvisioningTarget struct, TenantID iam.TenantID `yaml:"tenant_id"`
-pkg authkit, type ProvisioningTarget struct, URL string `yaml:"url"`
 pkg authkit, type RemoteApplicationConfig = config.RemoteApplicationConfig
-pkg authkit, type RemoteApplicationConfig struct
-pkg authkit, type RemoteApplicationConfig struct, Issuer string `yaml:"issuer"`
-pkg authkit, type RemoteApplicationConfig struct, PublicKeys []iam.RemoteApplicationKey `yaml:"public_keys"`
-pkg authkit, type RemoteApplicationConfig struct, Role iam.Role `yaml:"role"`
-pkg authkit, type RemoteApplicationConfig struct, RoleMap map[string]iam.Role `yaml:"role_map"`
+pkg authkit, type RemoteAppsClient struct
 pkg authkit, type RemoteEventConfig struct
 pkg authkit, type RemoteEventConfig struct, Authority bool
 pkg authkit, type RemoteEventConfig struct, BaseURL string
 pkg authkit, type RemoteEventConfig struct, HTTPClient *http.Client
 pkg authkit, type RemoteEventConfig struct, Headers http.Header
 pkg authkit, type Resource = config.Resource
-pkg authkit, type Resource struct
 pkg authkit, type ResourceConfig = config.ResourceConfig
-pkg authkit, type ResourceConfig struct
-pkg authkit, type ResourceConfig struct, ID string `yaml:"id"`
-pkg authkit, type ResourceConfig struct, Scopes map[string][]string `yaml:"scopes"`
 pkg authkit, type ResourceServerConfig = config.ResourceServerConfig
-pkg authkit, type ResourceServerConfig struct
-pkg authkit, type ResourceServerConfig struct, AccessTokenSigningAlg string `yaml:"access_token_signing_alg"`
-pkg authkit, type ResourceServerConfig struct, ID string `yaml:"id"`
-pkg authkit, type ResourceServerConfig struct, Permissions []string `yaml:"permissions"`
-pkg authkit, type ResourceServerConfig struct, Scopes []string `yaml:"scopes"`
 pkg authkit, type RolePerms = config.RolePerms
-pkg authkit, type RolePerms struct
-pkg authkit, type RolePerms struct, Manage iam.Perm
-pkg authkit, type RolePerms struct, Read iam.Perm
-pkg authkit, type RolePerms struct, embedded config.Resource
 pkg authkit, type Roles = config.Roles
-pkg authkit, type Roles struct
-pkg authkit, type Roles struct, Root *config.RootDef
-pkg authkit, type Roles struct, Tenant *config.TenantDef
 pkg authkit, type RootDef = config.RootDef
-pkg authkit, type RootDef struct
-pkg authkit, type RootDef struct, Tenants config.TenantPerms
-pkg authkit, type RootDef struct, Users config.UserPerms
-pkg authkit, type RootDef struct, embedded *config.PersonaDef
+pkg authkit, type SessionsClient struct
 pkg authkit, type StartOption func(*startOptions)
 pkg authkit, type Tenancy = config.Tenancy
-pkg authkit, type Tenancy uint8
+pkg authkit, type TenantClient struct
 pkg authkit, type TenantDef = config.TenantDef
-pkg authkit, type TenantDef struct
-pkg authkit, type TenantDef struct, Users config.UserPerms
-pkg authkit, type TenantDef struct, embedded *config.PersonaDef
 pkg authkit, type TenantPerms = config.TenantPerms
-pkg authkit, type TenantPerms struct
-pkg authkit, type TenantPerms struct, Manage iam.Perm
-pkg authkit, type TenantPerms struct, Read iam.Perm
-pkg authkit, type TenantPerms struct, embedded config.Resource
+pkg authkit, type TenantsClient struct
 pkg authkit, type TransactionalUserInfo interface
 pkg authkit, type TransactionalUserInfo interface, Get(context.Context, []string) (map[string]userinfo.User, error)
 pkg authkit, type TransactionalUserInfo interface, GetTx(context.Context, pgx.Tx, []string) (map[string]userinfo.User, error)
 pkg authkit, type TransactionalUserInfo interface, Search(context.Context, string, int) ([]userinfo.User, error)
+pkg authkit, type TxClient struct
 pkg authkit, type UserPerms = config.UserPerms
-pkg authkit, type UserPerms struct
-pkg authkit, type UserPerms struct, Ban iam.Perm
-pkg authkit, type UserPerms struct, Delete iam.Perm
-pkg authkit, type UserPerms struct, Invite iam.Perm
-pkg authkit, type UserPerms struct, Manage iam.Perm
-pkg authkit, type UserPerms struct, Read iam.Perm
-pkg authkit, type UserPerms struct, embedded config.Resource
+pkg authkit, type UsersClient struct
 pkg authkit, type Verifier struct
 pkg authkit, var ErrMigrationsRequired error
 pkg authkit/adapters/captcha, const HCaptcha Provider = "hcaptcha"
@@ -437,9 +326,11 @@ pkg authkit/adapters/captcha, type Provider string
 pkg authkit/adapters/captcha, type Verifier struct
 pkg authkit/adapters/gin, func Mount(*gin.Engine, Surface) error
 pkg authkit/adapters/gin, func Optional(verify.Authenticator) gin.HandlerFunc
+pkg authkit/adapters/gin, func RequireAnyPermission(verify.Authority, ...verify.PermissionRequirement) gin.HandlerFunc
 pkg authkit/adapters/gin, func RequirePermission(verify.Authority, iam.Perm) gin.HandlerFunc
 pkg authkit/adapters/gin, func RequirePermissionOn(verify.Authority, iam.GroupRef, iam.Perm) gin.HandlerFunc
 pkg authkit/adapters/gin, func RequireSession(verify.Authority) gin.HandlerFunc
+pkg authkit/adapters/gin, func RequireTenantMember(verify.TenantMemberAuthority, iam.TenantID) gin.HandlerFunc
 pkg authkit/adapters/gin, func Required(verify.Authenticator) gin.HandlerFunc
 pkg authkit/adapters/gin, func Sensitive(verify.Authority) gin.HandlerFunc
 pkg authkit/adapters/gin, func SetGroup(*gin.Context, iam.GroupRef)
@@ -907,20 +798,27 @@ pkg authkit/iam, const UserStatusBanned UserStatus = "banned"
 pkg authkit/iam, const UserStatusDeleted UserStatus = "deleted"
 pkg authkit/iam, const UserStatusLive UserStatus = ""
 pkg authkit/iam, func APIKeyIdentity(string) auth.Identity
+pkg authkit/iam, func AllRouteGroups() []RouteGroup
 pkg authkit/iam, func All[T any](func(PageRequest) (ListPage[T], error)) iter.Seq2[T, error]
 pkg authkit/iam, func AppByID(string) AppRef
 pkg authkit/iam, func AppByIssuer(string) AppRef
+pkg authkit/iam, func AppRouteGroups() []RouteGroup
 pkg authkit/iam, func ApplicationIdentity(string) auth.Identity
 pkg authkit/iam, func AsError(error) (Error, bool)
 pkg authkit/iam, func DecodeError(*http.Response) error
 pkg authkit/iam, func DefaultRouteGroups() []RouteGroup
+pkg authkit/iam, func EnterpriseRouteGroups() []RouteGroup
 pkg authkit/iam, func ErrorResponse(error) (int, ErrorEnvelope)
 pkg authkit/iam, func GroupByID(string) GroupRef
 pkg authkit/iam, func InSession(auth.Identity, SessionRef) auth.Identity
 pkg authkit/iam, func InTenant(auth.Identity, TenantID) auth.Identity
 pkg authkit/iam, func NewTenantID() TenantID
 pkg authkit/iam, func NormalizeTenantSlug(string) string
+pkg authkit/iam, func ParsePerm(string) (Perm, error)
+pkg authkit/iam, func ParsePersona(string) (Persona, error)
+pkg authkit/iam, func ParseRole(string) (Role, error)
 pkg authkit/iam, func ParseTenantID(string) (TenantID, error)
+pkg authkit/iam, func Perms(...Perm) []Grant
 pkg authkit/iam, func PersonalAccessTokenIdentity(string) auth.Identity
 pkg authkit/iam, func PinnedTo(auth.Identity, string) auth.Identity
 pkg authkit/iam, func PublicDisplayName(map[string]PublicUser, string) string
@@ -975,9 +873,9 @@ pkg authkit/iam, method (ListPage[T]) MarshalJSON() ([]byte, error)
 pkg authkit/iam, method (MessageKind) Category() string
 pkg authkit/iam, method (OpResult) MarshalJSON() ([]byte, error)
 pkg authkit/iam, method (PageRequest) PageLimit() int
+pkg authkit/iam, method (Perm) Covers(Perm) bool
 pkg authkit/iam, method (Perm) IsZero() bool
 pkg authkit/iam, method (Perm) MarshalText() ([]byte, error)
-pkg authkit/iam, method (Perm) Matches(Perm) bool
 pkg authkit/iam, method (Perm) Persona() Persona
 pkg authkit/iam, method (Perm) String() string
 pkg authkit/iam, method (Persona) IsZero() bool
@@ -1299,6 +1197,7 @@ pkg authkit/iam, type MemberQuery struct, Kinds []SubjectKind
 pkg authkit/iam, type MemberQuery struct, LiveOnly bool
 pkg authkit/iam, type MemberQuery struct, Page PageRequest
 pkg authkit/iam, type MemberQuery struct, Roles []Role
+pkg authkit/iam, type MemberQuery struct, UserID string
 pkg authkit/iam, type MemberQuery struct, WithUsers bool
 pkg authkit/iam, type Membership struct
 pkg authkit/iam, type Membership struct, Group Group `json:"group"`
@@ -1730,17 +1629,17 @@ pkg authkit/iam, var ErrSetupLinkInvalid Error
 pkg authkit/iam, var ErrSigningNotConfigured Error
 pkg authkit/iam, var ErrSingleTenant Error
 pkg authkit/iam, var ErrTenantConflict Error
-pkg authkit/iam, var ErrTenantMismatch error
+pkg authkit/iam, var ErrTenantMismatch Error
 pkg authkit/iam, var ErrTenantNameTaken Error
-pkg authkit/iam, var ErrTenantNotFound error
-pkg authkit/iam, var ErrTenantRequired error
+pkg authkit/iam, var ErrTenantNotFound Error
+pkg authkit/iam, var ErrTenantRequired Error
 pkg authkit/iam, var ErrTokenExpired Error
 pkg authkit/iam, var ErrTooManyAccounts Error
 pkg authkit/iam, var ErrTooManyDevices Error
 pkg authkit/iam, var ErrTwoFAEnrollmentRequired Error
 pkg authkit/iam, var ErrTwoFARequiredByPolicy Error
 pkg authkit/iam, var ErrUnknownGroupPersona Error
-pkg authkit/iam, var ErrUnknownPermission error
+pkg authkit/iam, var ErrUnknownPermission Error
 pkg authkit/iam, var ErrUserNotFound Error
 pkg authkit/iam, var ErrUsernameInUse Error
 pkg authkit/keys, func Algorithms(Source) []string
@@ -1886,12 +1785,15 @@ pkg authkit/verify, func IdentityFromContext(context.Context) (auth.Identity, bo
 pkg authkit/verify, func NewVerifier(...VerifierOption) *Verifier
 pkg authkit/verify, func Optional(Authenticator) func(http.Handler) http.Handler
 pkg authkit/verify, func Refusal(*http.Request, error) error
+pkg authkit/verify, func RequireAnyPermission(Authority, ...PermissionRequirement) func(http.Handler) http.Handler
 pkg authkit/verify, func RequirePermission(Authority, iam.Perm) func(http.Handler) http.Handler
 pkg authkit/verify, func RequirePermissionOn(Authority, iam.GroupRef, iam.Perm) func(http.Handler) http.Handler
 pkg authkit/verify, func RequireSession(Authority) func(http.Handler) http.Handler
+pkg authkit/verify, func RequireTenantMember(TenantMemberAuthority, iam.TenantID) func(http.Handler) http.Handler
 pkg authkit/verify, func Required(Authenticator) func(http.Handler) http.Handler
 pkg authkit/verify, func Sensitive(Authority) func(http.Handler) http.Handler
 pkg authkit/verify, func SetClaims(context.Context, Claims) context.Context
+pkg authkit/verify, func TenantActorFromContext(context.Context) (iam.TenantActor, bool)
 pkg authkit/verify, func VerifiedIdentity(context.Context, Authenticator) (auth.Identity, bool)
 pkg authkit/verify, func WithDPoP(redis.UniversalClient) VerifierOption
 pkg authkit/verify, func WithDPoPNonce([]byte) VerifierOption
@@ -1989,6 +1891,9 @@ pkg authkit/verify, type IssuerOptions struct, Keys []iam.RemoteApplicationKey
 pkg authkit/verify, type PermissionChecker interface
 pkg authkit/verify, type PermissionChecker interface, Can(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error)
 pkg authkit/verify, type PermissionChecker interface, KnownPermission(iam.Perm) bool
+pkg authkit/verify, type PermissionRequirement struct
+pkg authkit/verify, type PermissionRequirement struct, Group iam.GroupRef
+pkg authkit/verify, type PermissionRequirement struct, Permission iam.Perm
 pkg authkit/verify, type PermissionScope struct
 pkg authkit/verify, type PermissionScope struct, AuthorityIssuer string
 pkg authkit/verify, type PermissionScope struct, GroupID string
@@ -1998,6 +1903,11 @@ pkg authkit/verify, type ReplayStore interface, Claim(context.Context, string, t
 pkg authkit/verify, type SessionChecker interface
 pkg authkit/verify, type SessionChecker interface, CheckRecentSignIn(context.Context, Claims) error
 pkg authkit/verify, type SessionChecker interface, CheckSession(context.Context, Claims) error
+pkg authkit/verify, type TenantActorResolver interface
+pkg authkit/verify, type TenantActorResolver interface, ResolveTenantActor(context.Context, auth.Verified) (iam.TenantActor, error)
+pkg authkit/verify, type TenantMemberAuthority interface
+pkg authkit/verify, type TenantMemberAuthority interface, Authenticator() auth.Authenticator
+pkg authkit/verify, type TenantMemberAuthority interface, ResolveTenantActor(context.Context, auth.Verified) (iam.TenantActor, error)
 pkg authkit/verify, type TokenKind string
 pkg authkit/verify, type Verifier struct
 pkg authkit/verify, type VerifierOption func(*verifierConfig)

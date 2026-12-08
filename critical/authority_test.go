@@ -7,7 +7,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/auth"
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
@@ -20,13 +19,13 @@ func (f *fixture) ownedGroup(t *testing.T) (iam.Group, authtest.User, auth.Ident
 	token := f.signIn(t, u)
 	who := f.identity(t, token.AccessToken)
 	subject := iam.UserSubject(u.ID)
-	g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: f.shop.Persona, Owner: &subject})
+	g, err := f.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: f.shop.Persona, Owner: &subject})
 	noError(t, err)
 	return g, u, who
 }
 func (f *fixture) grant(t *testing.T, group iam.Group, user authtest.User, role iam.Role) {
 	t.Helper()
-	_, err := f.auth.SetGroupRole(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), iam.UserSubject(user.ID), role)
+	_, err := f.auth.Groups().SetRole(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), iam.UserSubject(user.ID), role)
 	noError(t, err)
 }
 func (f *fixture) can(t *testing.T, who auth.Identity, group iam.Group, perm iam.Perm, want bool) {
@@ -65,22 +64,22 @@ func TestCriticalGroupAuthority(t *testing.T) {
 		if _, err := f.auth.Role("shop:unknown"); !errors.Is(err, iam.ErrRoleNotAssignable) {
 			t.Fatalf("unknown role resolution:%v", err)
 		}
-		groups, err := f.auth.Groups(t.Context(), []string{g.ID, iam.NewTenantID().String()})
+		groups, err := f.auth.Groups().GetMany(t.Context(), []string{g.ID, iam.NewTenantID().String()})
 		noError(t, err)
 		if len(groups) != 1 || groups[g.ID].Persona != f.shop.Persona {
 			t.Fatal("batch group lookup lost its known group or invented an unknown one")
 		}
-		page, err := f.auth.ListGroups(t.Context(), iam.GroupQuery{Persona: f.shop.Persona})
+		page, err := f.auth.Groups().List(t.Context(), iam.GroupQuery{Persona: f.shop.Persona})
 		noError(t, err)
 		if !slices.ContainsFunc(page.Items, func(row iam.Group) bool { return row.ID == g.ID }) {
 			t.Fatal("persona directory omitted its created group")
 		}
-		memberships, err := f.auth.ListMemberships(t.Context(), iam.UserSubject(member.ID), iam.PageRequest{})
+		memberships, err := f.auth.Groups().Memberships(t.Context(), iam.UserSubject(member.ID), iam.PageRequest{})
 		noError(t, err)
 		if len(memberships.Items) != 1 || memberships.Items[0].Group.ID != g.ID || memberships.Items[0].Role != f.reader {
 			t.Fatal("membership directory disagrees with the live member grant")
 		}
-		catalog, err := f.auth.ListGroupRoles(t.Context(), iam.GroupByID(g.ID))
+		catalog, err := f.auth.Groups().ListRoles(t.Context(), iam.GroupByID(g.ID))
 		noError(t, err)
 		if !slices.ContainsFunc(catalog, func(row iam.GroupRole) bool {
 			return row.Name == f.reader && slices.Contains(row.Permissions, f.read) && !slices.Contains(row.Permissions, f.write)
@@ -97,11 +96,11 @@ func TestCriticalGroupAuthority(t *testing.T) {
 		if !slices.Contains(effective[g.ID], f.read) || slices.Contains(effective[g.ID], f.write) {
 			t.Fatal("effective member permissions widened the declared grant")
 		}
-		_, err = f.auth.SetGroupRole(t.Context(), who, iam.GroupByID(g.ID), iam.UserSubject(member.ID), f.shop.Owner)
+		_, err = f.auth.Groups().SetRole(t.Context(), who, iam.GroupByID(g.ID), iam.UserSubject(member.ID), f.shop.Owner)
 		if !errors.Is(err, iam.ErrInsufficientAuthority) {
 			t.Fatalf("member escalated its role: %v", err)
 		}
-		key, err := f.auth.CreateAPIKey(t.Context(), owner, iam.GroupByID(g.ID), iam.NewAPIKey{Name: "read machine", Role: f.reader})
+		key, err := f.auth.APIKeys().Create(t.Context(), owner, iam.GroupByID(g.ID), iam.NewAPIKey{Name: "read machine", Role: f.reader})
 		noError(t, err)
 		machine, err := f.authenticate(t, key.Secret)
 		noError(t, err)
@@ -142,29 +141,29 @@ func TestCriticalGroupAuthority(t *testing.T) {
 		g, _, owner := f.ownedGroup(t)
 		member := f.user(t)
 		ref := iam.GroupByID(g.ID)
-		role, err := f.auth.CreateGroupRole(t.Context(), owner, ref, iam.NewGroupRole{Name: "narrow", Permissions: []iam.Perm{f.read}})
+		role, err := f.auth.Groups().CreateRole(t.Context(), owner, ref, iam.NewGroupRole{Name: "narrow", Permissions: []iam.Perm{f.read}})
 		noError(t, err)
 		f.grant(t, g, member, role.Name)
 		token := f.signIn(t, member)
 		who := f.identity(t, token.AccessToken)
 		f.can(t, who, g, f.read, true)
 		f.can(t, who, g, f.write, false)
-		_, err = f.auth.UpdateGroupRole(t.Context(), owner, ref, role.Name, iam.GroupRoleUpdate{Permissions: []iam.Perm{f.write}})
+		_, err = f.auth.Groups().UpdateRole(t.Context(), owner, ref, role.Name, iam.GroupRoleUpdate{Permissions: []iam.Perm{f.write}})
 		noError(t, err)
 		f.can(t, who, g, f.read, false)
 		f.can(t, who, g, f.write, true)
-		got, err := f.auth.GroupRole(t.Context(), ref, role.Name)
+		got, err := f.auth.Groups().GetRole(t.Context(), ref, role.Name)
 		noError(t, err)
 		if len(got.Permissions) != 1 || got.Permissions[0] != f.write {
 			t.Fatal("custom role did not read back its exact new grant")
 		}
-		_, err = f.auth.UpdateGroupRole(t.Context(), owner, ref, f.reader, iam.GroupRoleUpdate{Permissions: []iam.Perm{f.write}})
+		_, err = f.auth.Groups().UpdateRole(t.Context(), owner, ref, f.reader, iam.GroupRoleUpdate{Permissions: []iam.Perm{f.write}})
 		if !errors.Is(err, iam.ErrRoleNotEditable) {
 			t.Fatalf("declared role became editable: %v", err)
 		}
-		noError(t, f.auth.DeleteGroupRole(t.Context(), owner, ref, role.Name))
+		noError(t, f.auth.Groups().DeleteRole(t.Context(), owner, ref, role.Name))
 		f.can(t, who, g, f.write, false)
-		_, err = f.auth.GroupRole(t.Context(), ref, role.Name)
+		_, err = f.auth.Groups().GetRole(t.Context(), ref, role.Name)
 		if !errors.Is(err, iam.ErrRoleNotFound) {
 			t.Fatalf("deleted role remains visible: %v", err)
 		}
@@ -182,7 +181,7 @@ func TestCriticalGroupAuthority(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				errs[i] = f.auth.RemoveGroupMember(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.UserSubject(users[i].ID))
+				errs[i] = f.auth.Groups().RemoveMember(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.UserSubject(users[i].ID))
 			}()
 		}
 		close(start)
@@ -200,7 +199,7 @@ func TestCriticalGroupAuthority(t *testing.T) {
 		if removed != 1 || refused != 1 {
 			t.Fatalf("owner race outcomes=%v", errs)
 		}
-		members, err := f.auth.ListGroupMembers(t.Context(), iam.GroupByID(g.ID), iam.MemberQuery{})
+		members, err := f.auth.Groups().Members(t.Context(), iam.GroupByID(g.ID), iam.MemberQuery{})
 		noError(t, err)
 		owners := 0
 		for _, m := range members.Items {
@@ -216,14 +215,14 @@ func TestCriticalGroupAuthority(t *testing.T) {
 		g, _, who := f.ownedGroup(t)
 		ref := iam.GroupByID(g.ID)
 		f.can(t, who, g, f.read, true)
-		noError(t, f.auth.DeleteGroup(t.Context(), ref))
+		noError(t, f.auth.Groups().Delete(t.Context(), ref))
 		f.can(t, who, g, f.read, false)
 		_, err := f.auth.Scope(t.Context(), ref)
 		if !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("deleted group still grants a scope: %v", err)
 		}
-		noError(t, f.auth.PurgeGroup(t.Context(), ref))
-		_, err = f.auth.Group(t.Context(), ref)
+		noError(t, f.auth.Groups().Purge(t.Context(), ref))
+		_, err = f.auth.Groups().Get(t.Context(), ref)
 		if !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("purged group still reads: %v", err)
 		}
@@ -234,8 +233,8 @@ func TestCriticalGroupAuthority(t *testing.T) {
 		f.grant(t, g, member, f.reader)
 		ref := iam.GroupByID(g.ID)
 		subject := iam.UserSubject(member.ID)
-		noError(t, f.auth.RemoveGroupMember(t.Context(), owner, ref, subject, authkit.IfRole(f.writer)))
-		roles, err := f.auth.GroupRoles(t.Context(), ref, []iam.Subject{subject})
+		noError(t, f.auth.Groups().RemoveMemberIfRole(t.Context(), owner, ref, subject, f.writer))
+		roles, err := f.auth.Groups().Roles(t.Context(), ref, []iam.Subject{subject})
 		noError(t, err)
 		if roles[subject] != f.reader {
 			t.Fatal("failed role precondition removed current membership")
@@ -243,17 +242,17 @@ func TestCriticalGroupAuthority(t *testing.T) {
 		tx, err := f.pool.Begin(t.Context())
 		noError(t, err)
 		t.Cleanup(func() { _ = tx.Rollback(t.Context()) })
-		_, err = f.auth.SetGroupRole(t.Context(), owner, ref, subject, f.writer, authkit.InTx(tx))
+		_, err = f.auth.InTx(tx).SetGroupRole(t.Context(), owner, ref, subject, f.writer)
 		noError(t, err)
 		noError(t, tx.Rollback(t.Context()))
-		roles, err = f.auth.GroupRoles(t.Context(), ref, []iam.Subject{subject})
+		roles, err = f.auth.Groups().Roles(t.Context(), ref, []iam.Subject{subject})
 		noError(t, err)
 		if roles[subject] != f.reader {
 			t.Fatal("rolled-back grant became authoritative")
 		}
-		_, err = f.auth.SetGroupRole(t.Context(), owner, ref, subject, f.writer)
+		_, err = f.auth.Groups().SetRole(t.Context(), owner, ref, subject, f.writer)
 		noError(t, err)
-		got, err := f.auth.GroupRoles(t.Context(), ref, []iam.Subject{subject})
+		got, err := f.auth.Groups().Roles(t.Context(), ref, []iam.Subject{subject})
 		noError(t, err)
 		if got[subject] != f.writer {
 			t.Fatal("committed retry did not change role")
@@ -283,7 +282,7 @@ func TestCriticalGroupAuthority(t *testing.T) {
 		r, err := http.NewRequestWithContext(t.Context(), "GET", f.server.URL+"/identity", nil)
 		noError(t, err)
 		// A bearer token: this verifier checks keys, not proofs.
-		bearer, err := f.auth.MintAccessToken(t.Context(), operator.ID, iam.AccessTokenOptions{})
+		bearer, err := f.auth.Sessions().MintAccessToken(t.Context(), operator.ID, iam.AccessTokenOptions{})
 		noError(t, err)
 		authorize(t, r, bearer.Value)
 		identity, err := v.AuthenticateRequest(t.Context(), r)

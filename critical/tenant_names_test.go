@@ -28,12 +28,12 @@ func TestCriticalTenantNames(t *testing.T) {
 	create := func(t *testing.T, slug string) iam.TenantID {
 		t.Helper()
 		id := iam.NewTenantID()
-		noError(t, f.auth.CreateTenant(ctx, iam.Tenant{ID: id, Slug: slug}))
+		noError(t, f.auth.Tenants().Create(ctx, iam.Tenant{ID: id, Slug: slug}))
 		return id
 	}
 	resolves := func(t *testing.T, slug string, id iam.TenantID, current string) {
 		t.Helper()
-		got, err := f.auth.ResolveTenant(ctx, slug)
+		got, err := f.auth.Tenants().Resolve(ctx, slug)
 		noError(t, err)
 		if got.ID != id || got.Slug != current {
 			t.Fatalf("%q resolved to %s %q, want %s %q", slug, got.ID, got.Slug, id, current)
@@ -41,7 +41,7 @@ func TestCriticalTenantNames(t *testing.T) {
 	}
 	unresolved := func(t *testing.T, slug string) {
 		t.Helper()
-		if got, err := f.auth.ResolveTenant(ctx, slug); !errors.Is(err, iam.ErrTenantNotFound) {
+		if got, err := f.auth.Tenants().Resolve(ctx, slug); !errors.Is(err, iam.ErrTenantNotFound) {
 			t.Fatalf("%q resolved to %+v, %v; want not found", slug, got, err)
 		}
 	}
@@ -56,27 +56,27 @@ func TestCriticalTenantNames(t *testing.T) {
 	t.Run("AK-J37-C01_create_requires_one_valid_unique_name", func(t *testing.T) {
 		// Migrate created the deployment's default tenant, under a
 		// placeholder name.
-		created, err := f.auth.Tenant(ctx, f.tenant)
+		created, err := f.auth.Tenants().Get(ctx, f.tenant)
 		noError(t, err)
 		if want := "tenant-" + strings.ReplaceAll(f.tenant.String(), "-", ""); created.Slug != want || created.SlugChangedAt != nil {
 			t.Fatalf("created tenant named %q (changed %v), want placeholder %q", created.Slug, created.SlugChangedAt, want)
 		}
 		id := iam.NewTenantID()
-		noError(t, f.auth.CreateTenant(ctx, iam.Tenant{ID: id, Slug: "  Acme-Shop "}))
+		noError(t, f.auth.Tenants().Create(ctx, iam.Tenant{ID: id, Slug: "  Acme-Shop "}))
 		resolves(t, "ACME-shop", id, "acme-shop")
-		noError(t, f.auth.CreateTenant(ctx, iam.Tenant{ID: id, Slug: "acme-shop"}))
-		isErr(t, f.auth.CreateTenant(ctx, iam.Tenant{ID: id, Slug: "acme-store"}), iam.ErrTenantConflict)
+		noError(t, f.auth.Tenants().Create(ctx, iam.Tenant{ID: id, Slug: "acme-shop"}))
+		isErr(t, f.auth.Tenants().Create(ctx, iam.Tenant{ID: id, Slug: "acme-store"}), iam.ErrTenantConflict)
 		resolves(t, "acme-shop", id, "acme-shop")
 		unresolved(t, "acme-store")
 		other := iam.NewTenantID()
-		isErr(t, f.auth.CreateTenant(ctx, iam.Tenant{ID: other, Slug: "acme-shop"}), iam.ErrTenantNameTaken)
+		isErr(t, f.auth.Tenants().Create(ctx, iam.Tenant{ID: other, Slug: "acme-shop"}), iam.ErrTenantNameTaken)
 		if _, err := f.auth.ForTenant(ctx, other); !errors.Is(err, iam.ErrTenantNotFound) {
 			t.Fatalf("a refused create left a tenant behind: %v", err)
 		}
-		isErr(t, f.auth.CreateTenant(ctx, iam.Tenant{Slug: "no-id"}), iam.ErrTenantRequired)
+		isErr(t, f.auth.Tenants().Create(ctx, iam.Tenant{Slug: "no-id"}), iam.ErrTenantRequired)
 		for _, bad := range []string{"", " ", "-acme", "acme-", "ac_me", "ac.me", "a b", "acmé", strings.Repeat("a", 64)} {
-			isErr(t, f.auth.CreateTenant(ctx, iam.Tenant{ID: iam.NewTenantID(), Slug: bad}), iam.ErrInvalidTenantSlug)
-			if _, err := f.auth.RenameTenant(ctx, id, bad); !errors.Is(err, iam.ErrInvalidTenantSlug) {
+			isErr(t, f.auth.Tenants().Create(ctx, iam.Tenant{ID: iam.NewTenantID(), Slug: bad}), iam.ErrInvalidTenantSlug)
+			if _, err := f.auth.Tenants().Rename(ctx, id, bad); !errors.Is(err, iam.ErrInvalidTenantSlug) {
 				t.Fatalf("rename to %q: %v", bad, err)
 			}
 		}
@@ -89,7 +89,7 @@ func TestCriticalTenantNames(t *testing.T) {
 	t.Run("AK-J37-C02_rename_keeps_identity_and_forwards_former_name", func(t *testing.T) {
 		user := f.user(t)
 		before := f.signIn(t, user)
-		renamed, err := f.auth.RenameTenant(ctx, f.tenant, "Renamed-Default")
+		renamed, err := f.auth.Tenants().Rename(ctx, f.tenant, "Renamed-Default")
 		noError(t, err)
 		if renamed.ID != f.tenant || renamed.Slug != "renamed-default" || renamed.SlugChangedAt == nil {
 			t.Fatalf("rename returned %+v", renamed)
@@ -111,46 +111,46 @@ func TestCriticalTenantNames(t *testing.T) {
 		if _, claims := jwtParts(t, after.AccessToken); claims["tenant_id"] != f.tenant.String() {
 			t.Fatalf("token tenant claim = %v, want the UUID", claims["tenant_id"])
 		}
-		found, err := f.auth.User(ctx, iam.UserByID(user.ID))
+		found, err := f.auth.Users().Get(ctx, iam.UserByID(user.ID))
 		noError(t, err)
 		if found.TenantID != f.tenant {
 			t.Fatal("rename moved an account")
 		}
-		same, err := f.auth.RenameTenant(ctx, f.tenant, "renamed-default")
+		same, err := f.auth.Tenants().Rename(ctx, f.tenant, "renamed-default")
 		noError(t, err)
 		if !same.SlugChangedAt.Equal(*renamed.SlugChangedAt) {
 			t.Fatal("renaming to the current name changed it")
 		}
 
 		north := create(t, "north-star")
-		_, err = f.auth.RenameTenant(ctx, north, "pole-star")
+		_, err = f.auth.Tenants().Rename(ctx, north, "pole-star")
 		noError(t, err)
 		resolves(t, "north-star", north, "pole-star")
-		isErr(t, f.auth.CreateTenant(ctx, iam.Tenant{ID: iam.NewTenantID(), Slug: "north-star"}), iam.ErrTenantNameTaken)
+		isErr(t, f.auth.Tenants().Create(ctx, iam.Tenant{ID: iam.NewTenantID(), Slug: "north-star"}), iam.ErrTenantNameTaken)
 		beta := create(t, "beta-star")
-		_, err = f.auth.RenameTenant(ctx, beta, "north-star")
+		_, err = f.auth.Tenants().Rename(ctx, beta, "north-star")
 		isErr(t, err, iam.ErrTenantNameTaken)
-		_, err = f.auth.RenameTenant(ctx, beta, "pole-star")
+		_, err = f.auth.Tenants().Rename(ctx, beta, "pole-star")
 		isErr(t, err, iam.ErrTenantNameTaken)
-		_, err = f.auth.RenameTenant(ctx, north, "beta-star")
+		_, err = f.auth.Tenants().Rename(ctx, north, "beta-star")
 		isErr(t, err, iam.ErrTenantNameTaken)
 		resolves(t, "beta-star", beta, "beta-star")
-		_, err = f.auth.RenameTenant(ctx, iam.NewTenantID(), "nobody-here")
+		_, err = f.auth.Tenants().Rename(ctx, iam.NewTenantID(), "nobody-here")
 		isErr(t, err, iam.ErrTenantNotFound)
 	})
 
 	t.Run("AK-J37-C03_tenant_takes_back_its_own_former_name", func(t *testing.T) {
 		id := create(t, "first-name")
-		_, err := f.auth.RenameTenant(ctx, id, "second-name")
+		_, err := f.auth.Tenants().Rename(ctx, id, "second-name")
 		noError(t, err)
-		back, err := f.auth.RenameTenant(ctx, id, "first-name")
+		back, err := f.auth.Tenants().Rename(ctx, id, "first-name")
 		noError(t, err)
 		if back.Slug != "first-name" {
 			t.Fatalf("take-back returned %+v", back)
 		}
 		resolves(t, "first-name", id, "first-name")
 		resolves(t, "second-name", id, "first-name")
-		isErr(t, f.auth.CreateTenant(ctx, iam.Tenant{ID: iam.NewTenantID(), Slug: "second-name"}), iam.ErrTenantNameTaken)
+		isErr(t, f.auth.Tenants().Create(ctx, iam.Tenant{ID: iam.NewTenantID(), Slug: "second-name"}), iam.ErrTenantNameTaken)
 		var held int
 		noError(t, f.pool.QueryRow(ctx, "SELECT count(*) FROM "+aliases+" WHERE tenant_id=$1", id.String()).Scan(&held))
 		if held != 1 {
@@ -160,7 +160,7 @@ func TestCriticalTenantNames(t *testing.T) {
 
 	t.Run("AK-J37-C04_expired_former_name_is_free_to_claim", func(t *testing.T) {
 		old := create(t, "old-brand")
-		_, err := f.auth.RenameTenant(ctx, old, "new-brand")
+		_, err := f.auth.Tenants().Rename(ctx, old, "new-brand")
 		noError(t, err)
 		var expires time.Time
 		noError(t, f.pool.QueryRow(ctx, "SELECT expires_at FROM "+aliases+" WHERE slug='old-brand'").Scan(&expires))
@@ -216,7 +216,7 @@ func TestCriticalTenantNames(t *testing.T) {
 		for i := range ids {
 			ids[i] = iam.NewTenantID()
 		}
-		won := one(t, race(func(i int) error { return f.auth.CreateTenant(ctx, iam.Tenant{ID: ids[i], Slug: "contested"}) }))
+		won := one(t, race(func(i int) error { return f.auth.Tenants().Create(ctx, iam.Tenant{ID: ids[i], Slug: "contested"}) }))
 		resolves(t, "contested", ids[won], "contested")
 
 		names := make([]string, racers)
@@ -224,7 +224,7 @@ func TestCriticalTenantNames(t *testing.T) {
 			names[i] = "crowd-" + string(rune('a'+i))
 			ids[i] = create(t, names[i])
 		}
-		won = one(t, race(func(i int) error { _, err := f.auth.RenameTenant(ctx, ids[i], "crowded"); return err }))
+		won = one(t, race(func(i int) error { _, err := f.auth.Tenants().Rename(ctx, ids[i], "crowded"); return err }))
 		resolves(t, "crowded", ids[won], "crowded")
 		for i := range ids {
 			if i != won {
@@ -239,10 +239,10 @@ func TestCriticalTenantNames(t *testing.T) {
 		}
 		errs := race(func(i int) error {
 			if i%2 == 0 {
-				_, err := f.auth.RenameTenant(ctx, ids[i], "moved-"+string(rune('a'+i)))
+				_, err := f.auth.Tenants().Rename(ctx, ids[i], "moved-"+string(rune('a'+i)))
 				return err
 			}
-			return f.auth.CreateTenant(ctx, iam.Tenant{ID: iam.NewTenantID(), Slug: "vacated-" + string(rune('a'+i-1))})
+			return f.auth.Tenants().Create(ctx, iam.Tenant{ID: iam.NewTenantID(), Slug: "vacated-" + string(rune('a'+i-1))})
 		})
 		for i, err := range errs {
 			if i%2 == 0 {
@@ -290,7 +290,7 @@ func TestCriticalTenantNames(t *testing.T) {
 			r.want(t, http.StatusOK, "")
 			var got iam.Tenant
 			decode(t, r.body, &got)
-			native, err := f.auth.Tenant(ctx, id)
+			native, err := f.auth.Tenants().Get(ctx, id)
 			noError(t, err)
 			if got.ID != id || got.Slug != native.Slug || !got.SlugChangedAt.Equal(*native.SlugChangedAt) {
 				t.Fatalf("GET %s = %s, native %+v", path, r.body, native)
@@ -320,14 +320,14 @@ func TestCriticalTenantNames(t *testing.T) {
 		authtest.GrantRole(t, g.auth, iam.RootGroup(), iam.UserSubject(op.ID), automation)
 		fresh := g.signIn(t, op).AccessToken
 		stale := authtest.StaleSession(t, g.auth, g.signIn(t, op).AccessToken)
-		key, err := g.auth.CreateAPIKey(ctx, iam.SystemIdentity(), iam.RootGroup(), iam.NewAPIKey{Name: "tenant automation", Role: automation})
+		key, err := g.auth.APIKeys().Create(ctx, iam.SystemIdentity(), iam.RootGroup(), iam.NewAPIKey{Name: "tenant automation", Role: automation})
 		noError(t, err)
 		id := iam.NewTenantID()
 		create := map[string]any{"id": id.String(), "slug": "step-up-shop"}
 		rename := map[string]any{"slug": "step-up-store"}
 		g.call(t, "POST", "/admin/tenants", stale, create).want(t, http.StatusUnauthorized, "step_up_required")
 		g.call(t, "POST", "/admin/tenants", key.Secret, create).want(t, http.StatusForbidden, "")
-		if _, err := g.auth.Tenant(ctx, id); !errors.Is(err, iam.ErrTenantNotFound) {
+		if _, err := g.auth.Tenants().Get(ctx, id); !errors.Is(err, iam.ErrTenantNotFound) {
 			t.Fatalf("a refused create made the tenant: %v", err)
 		}
 		g.call(t, "POST", "/admin/tenants", fresh, create).want(t, http.StatusCreated, "")
@@ -335,7 +335,7 @@ func TestCriticalTenantNames(t *testing.T) {
 		g.call(t, "PATCH", "/admin/tenants/"+id.String(), key.Secret, rename).want(t, http.StatusForbidden, "")
 		// The key holds the permission: reads still admit it.
 		g.call(t, "GET", "/admin/tenants/"+id.String(), key.Secret, nil).want(t, http.StatusOK, "")
-		if got, err := g.auth.Tenant(ctx, id); err != nil || got.Slug != "step-up-shop" {
+		if got, err := g.auth.Tenants().Get(ctx, id); err != nil || got.Slug != "step-up-shop" {
 			t.Fatalf("a refused rename changed the tenant: %+v, %v", got, err)
 		}
 		g.call(t, "PATCH", "/admin/tenants/"+id.String(), fresh, rename).want(t, http.StatusOK, "")

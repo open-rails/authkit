@@ -197,17 +197,29 @@ func (s *Engine) registerRiver(cfg *river.Config) error {
 	return nil
 }
 
+// StartOptions configures Engine.Start.
+type StartOptions struct {
+	Fleet              *river.Client[pgx.Tx]
+	SetEntitlements    bool
+	Entitlements       func(context.Context, []string) (map[string][]string, error)
+	EntitlementHolders func(context.Context, string) ([]string, error)
+}
+
 // Start starts the senders' health checks and River. Without a fleet it builds
 // and starts AuthKit's own River client in RiverSchema; with one it requires
 // the fleet RiverJobs is bound to and leaves its start to the host. It runs no
 // DDL. A client without PostgreSQL (for example verify-only tests) has no jobs.
 // Each issuer runs its own required account-cleanup batches, and listens for
 // its provisioning targets' changes until Close.
-func (s *Engine) Start(ctx context.Context, fleet *river.Client[pgx.Tx]) error {
+func (s *Engine) Start(ctx context.Context, opts StartOptions) error {
+	fleet := opts.Fleet
 	m := s.maintenance
 	if m == nil {
 		if fleet != nil {
 			return errors.New("authkit: WithRiverClient requires Deps.Postgres")
+		}
+		if opts.SetEntitlements {
+			s.setEntitlements(opts.Entitlements, opts.EntitlementHolders)
 		}
 		s.startSenderHealth()
 		return nil
@@ -229,6 +241,9 @@ func (s *Engine) Start(ctx context.Context, fleet *river.Client[pgx.Tx]) error {
 	case fleet == nil && m.registered:
 		m.mu.Unlock()
 		return errors.New("authkit: RiverJobs is composed into a host fleet; pass it to Start with WithRiverClient")
+	}
+	if opts.SetEntitlements {
+		s.setEntitlements(opts.Entitlements, opts.EntitlementHolders)
 	}
 	m.started = true
 	m.mu.Unlock()

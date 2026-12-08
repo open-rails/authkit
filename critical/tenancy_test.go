@@ -63,7 +63,7 @@ func TestCriticalTenancy(t *testing.T) {
 			t.Fatalf("a fresh single-tenant database holds %v, want one UUIDv7 tenant the Client acts in (%s)", ids, f.auth.TenantID())
 		}
 		sole := ids[0]
-		group, err := f.auth.Group(t.Context(), iam.GroupByID(sole.String()))
+		group, err := f.auth.Groups().Get(t.Context(), iam.GroupByID(sole.String()))
 		noError(t, err)
 		if group.Persona != iam.TenantPersona() || group.TenantID != sole {
 			t.Fatalf("the tenant has no canonical group: %+v", group)
@@ -78,7 +78,7 @@ func TestCriticalTenancy(t *testing.T) {
 		noError(t, authkit.Migrate(t.Context(), f.pool, f.cfg.Database))
 		noError(t, authkit.Migrate(t.Context(), f.pool, f.cfg.Database, authkit.MigrationOptions{TenantID: sole}))
 		replica := authtest.Replica(t, f.auth)
-		got, err := replica.User(t.Context(), iam.UserByID(u.ID))
+		got, err := replica.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if got.TenantID != sole || replica.TenantID() != sole {
 			t.Fatal("a restart lost the tenant")
@@ -108,7 +108,7 @@ func TestCriticalTenancy(t *testing.T) {
 		if adopted.TenantID() != f.tenant {
 			t.Fatalf("adopted %s, not the database's tenant %s", adopted.TenantID(), f.tenant)
 		}
-		got, err := adopted.User(t.Context(), iam.UserByID(u.ID))
+		got, err := adopted.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if got.TenantID != f.tenant {
 			t.Fatal("adoption moved an account")
@@ -131,7 +131,7 @@ func TestCriticalTenancy(t *testing.T) {
 		f := newFixture(t, authtest.WithConfig(func(c *authkit.Config) {
 			operator = c.Roles.Root.Role("tenantcreator", c.Roles.Root.Tenants.Read, c.Roles.Root.Tenants.Manage)
 		}))
-		err := f.auth.CreateTenant(t.Context(), iam.Tenant{ID: iam.NewTenantID(), Slug: "second"})
+		err := f.auth.Tenants().Create(t.Context(), iam.Tenant{ID: iam.NewTenantID(), Slug: "second"})
 		if !errors.Is(err, iam.ErrSingleTenant) || !strings.Contains(err.Error(), "TenancyMulti") {
 			t.Fatalf("CreateTenant = %v, want ErrSingleTenant naming TenancyMulti", err)
 		}
@@ -149,10 +149,10 @@ func TestCriticalTenancy(t *testing.T) {
 		}
 		// Matching provisioning of its own tenant stays a no-op; another name
 		// for it is the conflict it always was.
-		own, err := f.auth.Tenant(t.Context(), f.tenant)
+		own, err := f.auth.Tenants().Get(t.Context(), f.tenant)
 		noError(t, err)
-		noError(t, f.auth.CreateTenant(t.Context(), iam.Tenant{ID: f.tenant, Slug: own.Slug}))
-		if err := f.auth.CreateTenant(t.Context(), iam.Tenant{ID: f.tenant, Slug: "renamed-by-create"}); !errors.Is(err, iam.ErrTenantConflict) {
+		noError(t, f.auth.Tenants().Create(t.Context(), iam.Tenant{ID: f.tenant, Slug: own.Slug}))
+		if err := f.auth.Tenants().Create(t.Context(), iam.Tenant{ID: f.tenant, Slug: "renamed-by-create"}); !errors.Is(err, iam.ErrTenantConflict) {
 			t.Fatalf("CreateTenant(own ID, another name) = %v, want ErrTenantConflict", err)
 		}
 		f.call(t, "POST", "/admin/tenants", fresh, map[string]any{"id": f.tenant.String(), "slug": own.Slug}).want(t, http.StatusCreated, "")
@@ -162,7 +162,7 @@ func TestCriticalTenancy(t *testing.T) {
 
 		// A database with more tenants contradicts the mode: New and Migrate refuse it.
 		m := newFixture(t, multiTenant)
-		noError(t, m.auth.CreateTenant(t.Context(), iam.Tenant{ID: iam.NewTenantID(), Slug: "realm"}))
+		noError(t, m.auth.Tenants().Create(t.Context(), iam.Tenant{ID: iam.NewTenantID(), Slug: "realm"}))
 		cfg := m.cfg
 		cfg.Tenancy, cfg.DefaultTenantID = authkit.TenancySingle, iam.TenantID{}
 		startRefused(t, cfg, m.deps, "more than one tenant")
@@ -179,17 +179,17 @@ func TestCriticalTenancy(t *testing.T) {
 		}
 		before := f.rowCounts(t)
 		in := iam.NewUser{Email: "unscoped@example.com", Username: "unscoped", Password: authtest.Password, EmailVerified: true}
-		if _, err := f.auth.CreateUser(t.Context(), in); !errors.Is(err, iam.ErrTenantRequired) {
+		if _, err := f.auth.Users().Create(t.Context(), in); !errors.Is(err, iam.ErrTenantRequired) {
 			t.Fatalf("unscoped CreateUser = %v", err)
 		}
-		if _, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: f.shop.Persona}); !errors.Is(err, iam.ErrTenantRequired) {
+		if _, err := f.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: f.shop.Persona}); !errors.Is(err, iam.ErrTenantRequired) {
 			t.Fatalf("unscoped CreateGroup = %v", err)
 		}
 		if _, err := authkit.EnsureGroups(t.Context(), f.pool, f.cfg, []iam.NewGroup{{ID: iam.NewTenantID().String(), Persona: f.shop.Persona}}, nil); !errors.Is(err, iam.ErrTenantRequired) {
 			t.Fatalf("unscoped EnsureGroups = %v", err)
 		}
 		manifest := iam.BootstrapManifest{Users: []iam.BootstrapManifestUser{{Email: in.Email, Username: in.Username}}}
-		if _, err := f.auth.ApplyBootstrapManifest(t.Context(), manifest, iam.BootstrapOptions{}); err == nil {
+		if _, err := f.auth.Imports().ApplyBootstrapManifest(t.Context(), manifest, iam.BootstrapOptions{}); err == nil {
 			t.Fatal("an unscoped bootstrap manifest applied")
 		}
 		for _, r := range []response{

@@ -129,13 +129,13 @@ func TestCriticalCredentialLiveness(t *testing.T) {
 			noError(t, err)
 			noError(t, f.auth.CheckCredential(t.Context(), claims))
 			group, _, owner := f.ownedGroup(t)
-			key, err := f.auth.CreateAPIKey(t.Context(), owner, iam.GroupByID(group.ID), iam.NewAPIKey{Name: "unsupported live proof", Role: f.reader})
+			key, err := f.auth.APIKeys().Create(t.Context(), owner, iam.GroupByID(group.ID), iam.NewAPIKey{Name: "unsupported live proof", Role: f.reader})
 			noError(t, err)
 			keyVerified, _ := liveProofRequest(t, f.auth.Authenticator(), key.Secret, nil)
 			if err := liveChecker(t, keyVerified).CheckCredential(t.Context()); !errors.Is(err, auth.ErrForbidden) {
 				t.Fatalf("API key acquired unsupported user-proof liveness: %v", err)
 			}
-			pat, err := f.auth.CreatePersonalAccessToken(t.Context(), owner, iam.NewPersonalAccessToken{Name: "unsupported personal proof", GroupID: group.ID, Permissions: []iam.Perm{f.read}})
+			pat, err := f.auth.PersonalTokens().Create(t.Context(), owner, iam.NewPersonalAccessToken{Name: "unsupported personal proof", GroupID: group.ID, Permissions: []iam.Perm{f.read}})
 			noError(t, err)
 			patVerified, _ := liveProofRequest(t, f.auth.Authenticator(), pat.Secret, nil)
 			if err := liveChecker(t, patVerified).CheckCredential(t.Context()); !errors.Is(err, auth.ErrForbidden) {
@@ -146,7 +146,7 @@ func TestCriticalCredentialLiveness(t *testing.T) {
 			resume := make(chan struct{})
 			finished := make(chan error, 1)
 			go func() { <-resume; finished <- checker.CheckCredential(t.Context()) }()
-			_, err = f.auth.RevokeAccountSessions(t.Context(), iam.UserIdentity(u.ID), u.ID)
+			_, err = f.auth.Sessions().RevokeAll(t.Context(), iam.UserIdentity(u.ID), u.ID)
 			noError(t, err)
 			close(resume)
 			if err := <-finished; !errors.Is(err, auth.ErrRevoked) {
@@ -195,7 +195,7 @@ func TestCriticalCredentialLiveness(t *testing.T) {
 			noError(t, err)
 			jwk := keys.PublicJWK(signer.Public(), signer.KID(), signer.Algorithm())
 			registration := iam.RemoteApplication{Issuer: "https://merchant-" + uuid.NewString() + ".example", Enabled: true, Mode: iam.RemoteApplicationModeStatic, PublicKeys: []iam.RemoteApplicationKey{{KID: signer.KID(), JWK: &jwk}}}
-			app, err := f.auth.UpsertRemoteApplication(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), registration)
+			app, err := f.auth.RemoteApps().Upsert(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), registration)
 			noError(t, err)
 			customer := uuid.NewString()
 			now := time.Now()
@@ -234,17 +234,17 @@ func TestCriticalCredentialLiveness(t *testing.T) {
 				t.Fatal("resource liveness promoted remote identity to native permission authority")
 			}
 			app.Enabled = false
-			_, err = f.auth.UpsertRemoteApplication(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), app)
+			_, err = f.auth.RemoteApps().Upsert(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), app)
 			noError(t, err)
 			requireRevokedCredential(t, liveChecker(t, asserted))
 			requireRevokedCredential(t, liveChecker(t, verified))
 			app.Enabled = true
-			_, err = f.auth.UpsertRemoteApplication(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), app)
+			_, err = f.auth.RemoteApps().Upsert(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), app)
 			noError(t, err)
 			noError(t, liveChecker(t, asserted).CheckCredential(t.Context()))
-			noError(t, f.auth.DeleteRemoteApplication(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), app.ID))
+			noError(t, f.auth.RemoteApps().Delete(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), app.ID))
 			other, _, _ := f.ownedGroup(t)
-			_, err = f.auth.UpsertRemoteApplication(t.Context(), iam.SystemIdentity(), iam.GroupByID(other.ID), registration)
+			_, err = f.auth.RemoteApps().Upsert(t.Context(), iam.SystemIdentity(), iam.GroupByID(other.ID), registration)
 			noError(t, err)
 			requireRevokedCredential(t, liveChecker(t, asserted))
 			requireRevokedCredential(t, liveChecker(t, verified))
@@ -252,7 +252,7 @@ func TestCriticalCredentialLiveness(t *testing.T) {
 			if fresh.(auth.Bound).BoundScope().ID != other.ID {
 				t.Fatal("fresh control did not resolve the newly registered application")
 			}
-			noError(t, f.auth.DeleteGroup(t.Context(), iam.GroupByID(other.ID)))
+			noError(t, f.auth.Groups().Delete(t.Context(), iam.GroupByID(other.ID)))
 			requireRevokedCredential(t, liveChecker(t, fresh))
 		})
 
@@ -268,9 +268,9 @@ func TestCriticalCredentialLiveness(t *testing.T) {
 			u := f.user(t)
 			session := f.signIn(t, u)
 			owner := iam.UserSubject(u.ID)
-			group, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: persona, Owner: &owner})
+			group, err := f.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: persona, Owner: &owner})
 			noError(t, err)
-			client, err := f.auth.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), iam.NewOAuthClient{ClientName: "Customer proof", RedirectURIs: []string{"https://client.example/callback"}, TokenEndpointAuthMethod: iam.OAuthClientNone, Scope: "openid customer:self"})
+			client, err := f.auth.OAuth().CreateClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), iam.NewOAuthClient{ClientName: "Customer proof", RedirectURIs: []string{"https://client.example/callback"}, TokenEndpointAuthMethod: iam.OAuthClientNone, Scope: "openid customer:self"})
 			noError(t, err)
 			header, claims := jwtParts(t, session.AccessToken)
 			header["typ"] = "at+jwt"
@@ -286,10 +286,10 @@ func TestCriticalCredentialLiveness(t *testing.T) {
 			claims["group_id"] = group.ID
 			native, _ := liveProofRequest(t, f.auth.Authenticator(), signJWT(t, keys.SignerFor(f.deps.KeySource, ""), header, claims), nil)
 			noError(t, liveChecker(t, native).CheckCredential(t.Context()))
-			noError(t, f.auth.DeleteGroupOAuthClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), client.ClientID))
+			noError(t, f.auth.OAuth().DeleteClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), client.ClientID))
 			requireRevokedCredential(t, liveChecker(t, resourceVerified))
 			noError(t, liveChecker(t, native).CheckCredential(t.Context()))
-			noError(t, f.auth.DeleteGroup(t.Context(), iam.GroupByID(group.ID)))
+			noError(t, f.auth.Groups().Delete(t.Context(), iam.GroupByID(group.ID)))
 			requireRevokedCredential(t, liveChecker(t, native))
 		})
 	})

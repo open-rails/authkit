@@ -26,7 +26,7 @@ func TestCriticalPasswordAdmission(t *testing.T) {
 		for _, address := range []string{u.Email, "missing-person@example.com"} {
 			f.call(t, "POST", "/password/login", "", map[string]string{"identifier": address, "password": "wrong-password"}).want(t, http.StatusUnauthorized, "invalid_credentials")
 		}
-		live, err := f.auth.Sessions(t.Context(), u.ID)
+		live, err := f.auth.Sessions().List(t.Context(), u.ID)
 		noError(t, err)
 		if len(live) != 0 {
 			t.Fatal("invalid password created a session")
@@ -35,23 +35,23 @@ func TestCriticalPasswordAdmission(t *testing.T) {
 	})
 	t.Run("AK-J04-C02_disabled_unverified_and_MFA_required_accounts_do_not_get_ordinary_sessions", func(t *testing.T) {
 		u := f.user(t)
-		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))
+		noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))
 		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}).want(t, http.StatusUnauthorized, "user_banned")
 		g := newFixture(t)
 		noError(t, g.auth.Start(context.Background()))
 		deleted := g.user(t)
-		results, err := g.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{deleted.ID})
+		results, err := g.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{deleted.ID})
 		noError(t, err)
 		if len(results) != 1 || results[0].Err != nil {
 			t.Fatalf("delete: %+v", results)
 		}
 		g.call(t, "POST", "/password/login", "", map[string]string{"identifier": deleted.Email, "password": deleted.Password}).want(t, http.StatusUnauthorized, "account_disabled")
 		// A host-created account signs in unproven, and stays unproven.
-		unverified, err := g.auth.CreateUser(t.Context(), iam.NewUser{Email: "unverified-login@example.com", Username: "unverifiedlogin", Password: authtest.Password})
+		unverified, err := g.auth.Users().Create(t.Context(), iam.NewUser{Email: "unverified-login@example.com", Username: "unverifiedlogin", Password: authtest.Password})
 		noError(t, err)
 		r := g.call(t, "POST", "/password/login", "", map[string]string{"identifier": *unverified.Email, "password": authtest.Password})
 		tokensFrom(t, r, unverified.ID)
-		if still, err := g.auth.User(t.Context(), iam.UserByID(unverified.ID)); err != nil || still.EmailVerified {
+		if still, err := g.auth.Users().Get(t.Context(), iam.UserByID(unverified.ID)); err != nil || still.EmailVerified {
 			t.Fatalf("an unproven sign-in proved the address: %v", err)
 		}
 		var pending signInResult
@@ -142,14 +142,14 @@ func TestCriticalPasswordAdmission(t *testing.T) {
 				tn.RateLimits["password_login"] = config.RateLimit{Limit: 1000, Window: time.Hour}
 			})
 		}))
-		banned, err := g.auth.CreateUser(t.Context(), iam.NewUser{Email: "banned-state@example.com", Phone: "+12025550181", Username: "bannedstate", Password: authtest.Password, EmailVerified: true, PhoneVerified: true})
+		banned, err := g.auth.Users().Create(t.Context(), iam.NewUser{Email: "banned-state@example.com", Phone: "+12025550181", Username: "bannedstate", Password: authtest.Password, EmailVerified: true, PhoneVerified: true})
 		noError(t, err)
-		noPassword, err := g.auth.CreateUser(t.Context(), iam.NewUser{Email: "no-password-state@example.com", Phone: "+12025550182", Username: "nopasswordstate", EmailVerified: true, PhoneVerified: true})
+		noPassword, err := g.auth.Users().Create(t.Context(), iam.NewUser{Email: "no-password-state@example.com", Phone: "+12025550182", Username: "nopasswordstate", EmailVerified: true, PhoneVerified: true})
 		noError(t, err)
-		unproven, err := g.auth.CreateUser(t.Context(), iam.NewUser{Email: "unproven-state@example.com", Username: "unprovenstate"})
+		unproven, err := g.auth.Users().Create(t.Context(), iam.NewUser{Email: "unproven-state@example.com", Username: "unprovenstate"})
 		noError(t, err)
 		for _, u := range []iam.User{banned, noPassword} {
-			noError(t, g.auth.Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))
+			noError(t, g.auth.Users().Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))
 		}
 		login := func(identifier, password string) response {
 			return g.call(t, "POST", "/password/login", "", map[string]string{"identifier": identifier, "password": password})
@@ -192,7 +192,7 @@ func TestCriticalPasswordAdmission(t *testing.T) {
 		for i := range rows {
 			rows[i] = iam.ImportUser{Username: fmt.Sprintf("slowhash%d", i), PasswordHash: slow}
 		}
-		result, err := g.auth.ImportUsers(t.Context(), rows, iam.ImportOptions{})
+		result, err := g.auth.Imports().Users(t.Context(), rows, iam.ImportOptions{})
 		noError(t, err)
 		if result.Inserted != len(rows) {
 			t.Fatalf("import result: %+v", result)
@@ -272,7 +272,7 @@ func TestCriticalUnprovenPasswordSignIn(t *testing.T) {
 	t.Parallel()
 	t.Run("required_MFA_still_applies", func(t *testing.T) {
 		f := newFixture(t, authtest.WithConfig(func(c *authkit.Config) { c.TwoFactor = iam.TwoFactorRequired }))
-		u, err := f.auth.CreateUser(t.Context(), iam.NewUser{Email: "unproven-mfa@example.com", Username: "unprovenmfa", Password: authtest.Password})
+		u, err := f.auth.Users().Create(t.Context(), iam.NewUser{Email: "unproven-mfa@example.com", Username: "unprovenmfa", Password: authtest.Password})
 		noError(t, err)
 		r := f.call(t, "POST", "/password/login", "", map[string]string{"identifier": *u.Email, "password": authtest.Password})
 		r.want(t, http.StatusOK, "")
@@ -295,19 +295,19 @@ func TestCriticalUnprovenPasswordSignIn(t *testing.T) {
 			} {
 				t.Run(imported.Username, func(t *testing.T) {
 					imported.PasswordHash = &iam.PasswordHash{Hash: hash, Algo: iam.HashArgon2id}
-					result, err := f.auth.ImportUsers(t.Context(), []iam.ImportUser{imported}, iam.ImportOptions{})
+					result, err := f.auth.Imports().Users(t.Context(), []iam.ImportUser{imported}, iam.ImportOptions{})
 					noError(t, err)
 					if result.Inserted != 1 {
 						t.Fatalf("import result: %+v", result)
 					}
-					u, err := f.auth.User(t.Context(), iam.UserByUsername(imported.Username))
+					u, err := f.auth.Users().Get(t.Context(), iam.UserByUsername(imported.Username))
 					noError(t, err)
 					identifier := imported.Email
 					if identifier == "" {
 						identifier = imported.Phone
 					}
 					f.call(t, "POST", "/password/login", "", map[string]string{"identifier": identifier, "password": "wrong-password"}).want(t, http.StatusUnauthorized, "invalid_credentials")
-					live, err := f.auth.Sessions(t.Context(), u.ID)
+					live, err := f.auth.Sessions().List(t.Context(), u.ID)
 					noError(t, err)
 					if len(live) != 0 || len(f.out.Messages(iam.MessageVerification, identifier)) != 0 {
 						t.Fatal("wrong password created a session or requested verification")
@@ -328,7 +328,7 @@ func TestCriticalUnprovenPasswordSignIn(t *testing.T) {
 						}
 						f.out.Last(t, iam.MessageVerification, identifier)
 					}
-					u, err = f.auth.User(t.Context(), iam.UserByID(u.ID))
+					u, err = f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 					noError(t, err)
 					if u.EmailVerified || u.PhoneVerified {
 						t.Fatal("password sign-in fabricated contact proof")

@@ -241,7 +241,7 @@ func (s CredentialState) Bounded() bool { return s.ceilings != nil }
 // unbounded).
 func (s CredentialState) CeilingCovers(perm Perm) bool {
 	for _, c := range s.ceilings {
-		if !slices.ContainsFunc(c, perm.Matches) {
+		if !slices.ContainsFunc(c, func(g Perm) bool { return g.Covers(perm) }) {
 			return false
 		}
 	}

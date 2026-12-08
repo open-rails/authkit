@@ -39,13 +39,26 @@ func (p Persona) OwnerGrant() Perm { return Perm{p.name + ":" + PermWildcard} }
 
 func (p Persona) MarshalText() ([]byte, error) { return []byte(p.name), nil }
 
+// ParsePersona parses a non-empty persona name ([a-z][a-z0-9-]*). It checks
+// syntax only; use Client.Persona to look up a registered persona.
+func ParsePersona(s string) (Persona, error) {
+	if !validSegment(s) {
+		return Persona{}, fmt.Errorf("iam: persona %q must match [a-z][a-z0-9-]*", s)
+	}
+	return Persona{s}, nil
+}
+
 // UnmarshalText reads a persona name; empty is the zero Persona.
 func (p *Persona) UnmarshalText(b []byte) error {
-	s := string(b)
-	if s != "" && !validSegment(s) {
-		return fmt.Errorf("iam: persona %q must match [a-z][a-z0-9-]*", s)
+	if len(b) == 0 {
+		*p = Persona{}
+		return nil
 	}
-	*p = Persona{s}
+	parsed, err := ParsePersona(string(b))
+	if err != nil {
+		return err
+	}
+	*p = parsed
 	return nil
 }
 
@@ -81,18 +94,27 @@ func (r Role) String() string {
 
 func (r Role) MarshalText() ([]byte, error) { return []byte(r.String()), nil }
 
+// ParseRole parses a non-empty `<persona>:<name>` role identifier. It checks
+// syntax only; use Client.Role to look up a registered role.
+func ParseRole(s string) (Role, error) {
+	persona, name, ok := strings.Cut(s, ":")
+	if !ok || !validSegment(persona) || !validSegment(name) {
+		return Role{}, fmt.Errorf("iam: role %q must be <persona>:<name>, each [a-z][a-z0-9-]*", s)
+	}
+	return Role{persona: Persona{persona}, name: name}, nil
+}
+
 // UnmarshalText reads `<persona>:<name>`; empty is the zero Role.
 func (r *Role) UnmarshalText(b []byte) error {
-	s := string(b)
-	if s == "" {
+	if len(b) == 0 {
 		*r = Role{}
 		return nil
 	}
-	persona, name, ok := strings.Cut(s, ":")
-	if !ok || !validSegment(persona) || !validSegment(name) {
-		return fmt.Errorf("iam: role %q must be <persona>:<name>, each [a-z][a-z0-9-]*", s)
+	parsed, err := ParseRole(string(b))
+	if err != nil {
+		return err
 	}
-	*r = Role{persona: Persona{persona}, name: name}
+	*r = parsed
 	return nil
 }
 
@@ -108,15 +130,29 @@ func (p Perm) IsZero() bool { return p.s == "" }
 
 func (p Perm) MarshalText() ([]byte, error) { return []byte(p.s), nil }
 
+// ParsePerm parses a non-empty permission or pattern (`<persona>:<resource>:<action>`
+// or a wildcard pattern over it). It checks syntax only; use Client.Permission
+// to look up a registered permission.
+func ParsePerm(s string) (Perm, error) {
+	if !validPermText(s) {
+		return Perm{}, fmt.Errorf("iam: permission %q must be <persona>:<resource>:<action> or a pattern over it", s)
+	}
+	return Perm{s}, nil
+}
+
 // UnmarshalText reads a permission or pattern: a persona, then one or more
 // segments, each a name or `*` (catalogs use `<persona>:<resource>:<action>`;
 // tokens from other platforms may not). Empty is the zero Perm.
 func (p *Perm) UnmarshalText(b []byte) error {
-	s := string(b)
-	if s != "" && !validPermText(s) {
-		return fmt.Errorf("iam: permission %q must be <persona>:<resource>:<action> or a pattern over it", s)
+	if len(b) == 0 {
+		*p = Perm{}
+		return nil
 	}
-	*p = Perm{s}
+	parsed, err := ParsePerm(string(b))
+	if err != nil {
+		return err
+	}
+	*p = parsed
 	return nil
 }
 
@@ -146,6 +182,16 @@ type Grant interface{ grant() }
 
 func (Perm) grant() {}
 func (Role) grant() {}
+
+// Perms converts permissions into a []Grant slice so callers can pass a
+// permission list directly to PersonaDef.Role(name, iam.Perms(list...)...).
+func Perms(perms ...Perm) []Grant {
+	out := make([]Grant, len(perms))
+	for i, p := range perms {
+		out[i] = p
+	}
+	return out
+}
 
 // SubjectKind discriminates who holds a role in a permission group.
 type SubjectKind string
@@ -178,32 +224,33 @@ func (p Perm) Persona() Persona {
 	return Persona{s}
 }
 
-// Matches reports whether grant authorizes p. A grant is a literal
-// (`org:members:read`) or a pattern whose segments after the persona may be
-// `*`: `org:*` covers every `org:` permission; any other pattern covers only
-// permissions with as many segments (`org:members:*` covers
-// `org:members:read`, not `org:members:read:x`). The persona is always
-// literal, so a bare `*` matches nothing. When p is itself a pattern, Matches
-// reports whether grant covers all of it. Malformed text on either side
-// matches nothing, and nothing is trimmed. testdata/perm_vectors.json pins
-// this rule.
-func (p Perm) Matches(grant Perm) bool {
-	g, ok := permSegments(grant.s)
+// Covers reports whether grant g authorizes required permission p (e.g.
+// `org:*` covers `org:posts:edit`, while `org:posts:edit` does not cover
+// `org:*`). A grant is a literal (`org:members:read`) or a pattern whose
+// segments after the persona may be `*`: `org:*` covers every `org:`
+// permission; any other pattern covers only permissions with as many
+// segments (`org:members:*` covers `org:members:read`, not
+// `org:members:read:x`). The persona is always literal, so a bare `*` covers
+// nothing. When p is itself a pattern, Covers reports whether g covers all
+// of it. Malformed text on either side covers nothing, and nothing is
+// trimmed. testdata/perm_vectors.json pins this rule.
+func (g Perm) Covers(p Perm) bool {
+	gs, ok := permSegments(g.s)
 	if !ok {
 		return false
 	}
-	c, ok := permSegments(p.s)
-	if !ok || g[0] != c[0] {
+	ps, ok := permSegments(p.s)
+	if !ok || gs[0] != ps[0] {
 		return false
 	}
-	if len(g) == 2 && g[1] == PermWildcard {
+	if len(gs) == 2 && gs[1] == PermWildcard {
 		return true
 	}
-	if len(g) != len(c) {
+	if len(gs) != len(ps) {
 		return false
 	}
-	for i := 1; i < len(g); i++ {
-		if g[i] != PermWildcard && g[i] != c[i] {
+	for i := 1; i < len(gs); i++ {
+		if gs[i] != PermWildcard && gs[i] != ps[i] {
 			return false
 		}
 	}

@@ -53,6 +53,7 @@ export function useSignInKeys(options: GuardOptions = {}) {
       run(async () => {
         await guard(() => client.renameSignInKey(id, label.trim()))
         refetch()
+        return true
       }),
     [client, guard, run, refetch]
   )

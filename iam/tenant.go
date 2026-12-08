@@ -3,7 +3,6 @@ package iam
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -13,9 +12,12 @@ import (
 )
 
 var (
-	ErrTenantRequired = errors.New("authkit: a tenant must be selected")
-	ErrTenantNotFound = errors.New("authkit: tenant not found")
-	ErrTenantMismatch = errors.New("authkit: tenant does not own this account or resource")
+	// ErrTenantRequired refuses an operation that requires a tenant when none is selected.
+	ErrTenantRequired Error = errmodel.E(errmodel.CodeTenantRequired)
+	// ErrTenantNotFound refuses a tenant ID or slug that does not exist.
+	ErrTenantNotFound Error = errmodel.E(errmodel.CodeTenantNotFound)
+	// ErrTenantMismatch refuses an account or resource owned by another tenant.
+	ErrTenantMismatch Error = errmodel.E(errmodel.CodeTenantMismatch)
 )
 
 var (

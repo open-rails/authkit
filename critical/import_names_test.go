@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/iam"
 )
 
@@ -26,7 +25,7 @@ func TestCriticalImportNames(t *testing.T) {
 	}
 	create := func(t *testing.T, f *fixture, name string) iam.User {
 		t.Helper()
-		u, err := f.auth.CreateUser(t.Context(), iam.NewUser{Email: strings.ToLower(name) + "@example.com", Username: name})
+		u, err := f.auth.Users().Create(t.Context(), iam.NewUser{Email: strings.ToLower(name) + "@example.com", Username: name})
 		noError(t, err)
 		return u
 	}
@@ -36,19 +35,19 @@ func TestCriticalImportNames(t *testing.T) {
 		if merge {
 			o.OnConflict = iam.ImportMerge
 		}
-		res, err := f.auth.ImportUsers(t.Context(), rows, o)
+		res, err := f.auth.Imports().Users(t.Context(), rows, o)
 		noError(t, err)
 		return res
 	}
 	// named fails unless the account is named name and resolves by it.
 	named := func(t *testing.T, f *fixture, id, name string) {
 		t.Helper()
-		u, err := f.auth.User(t.Context(), iam.UserByID(id))
+		u, err := f.auth.Users().Get(t.Context(), iam.UserByID(id))
 		noError(t, err)
 		if u.Username != name {
 			t.Fatalf("account %s is named %q, want %q", id, u.Username, name)
 		}
-		got, err := f.auth.ResolveUsername(t.Context(), name)
+		got, err := f.auth.Users().ResolveUsername(t.Context(), name)
 		noError(t, err)
 		if got.ID != id || got.IsAlias {
 			t.Fatalf("%q resolves to %+v, want %s", name, got, id)
@@ -65,13 +64,13 @@ func TestCriticalImportNames(t *testing.T) {
 		wantRow(t, first.Rows[0], iam.ImportInserted, "")
 		former := create(t, f, "Former_"+s)
 		later := "Later_" + s
-		_, err := f.auth.UpdateUser(t.Context(), iam.SystemIdentity(), former.ID, iam.UserUpdate{Username: &later})
+		_, err := f.auth.Users().Update(t.Context(), iam.SystemIdentity(), former.ID, iam.UserUpdate{Username: &later})
 		noError(t, err)
 		deleted := create(t, f, "Gone_"+s)
-		rs, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{deleted.ID})
+		rs, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{deleted.ID})
 		goodBatch(t, rs, err)
 		purged := create(t, f, "Purged_"+s)
-		rs, err = f.auth.PurgeUsers(t.Context(), []string{purged.ID})
+		rs, err = f.auth.Users().Purge(t.Context(), []string{purged.ID})
 		goodBatch(t, rs, err)
 		f.purged(t, purged.ID)
 		f.register(t, "pending-"+s+"@example.com", "Pending_"+s).want(t, http.StatusAccepted, "")
@@ -115,7 +114,7 @@ func TestCriticalImportNames(t *testing.T) {
 		// The holders keep their names.
 		named(t, f, holder.ID, "Paul_"+s)
 		named(t, f, first.Rows[0].UserID, "Paul_"+s+"-I")
-		if got, err := f.auth.ResolveUsername(t.Context(), "Former_"+s); err != nil || got.ID != former.ID || !got.IsAlias {
+		if got, err := f.auth.Users().ResolveUsername(t.Context(), "Former_"+s); err != nil || got.ID != former.ID || !got.IsAlias {
 			t.Fatalf("the former name resolves to %+v, %v", got, err)
 		}
 		f.register(t, "pending-b-"+s+"@example.com", "Pending_"+s).want(t, http.StatusBadRequest, "username_in_use")
@@ -156,7 +155,7 @@ func TestCriticalImportNames(t *testing.T) {
 		if row := res.Rows[3]; row.Status != iam.ImportSkipped || row.Reason != iam.ImportDeleted || row.UserID != gone || row.Username != "" {
 			t.Fatalf("a row of a purged account imported as %+v", row)
 		}
-		if _, err := f.auth.User(t.Context(), iam.UserByID(gone), authkit.IncludeDeleted()); !errors.Is(err, iam.ErrUserNotFound) {
+		if _, err := f.auth.Users().GetIncludingDeleted(t.Context(), iam.UserByID(gone)); !errors.Is(err, iam.ErrUserNotFound) {
 			t.Fatalf("the purged account came back: %v", err)
 		}
 		named(t, f, live.ID, "Live_"+s)

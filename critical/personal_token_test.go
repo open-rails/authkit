@@ -17,7 +17,7 @@ import (
 func (f *fixture) personal(t *testing.T, permissions ...iam.Perm) (iam.PersonalAccessTokenCreated, iam.Group, auth.Identity) {
 	t.Helper()
 	group, _, who := f.ownedGroup(t)
-	token, err := f.auth.CreatePersonalAccessToken(t.Context(), who, iam.NewPersonalAccessToken{Name: "critical personal token", GroupID: group.ID, Permissions: permissions})
+	token, err := f.auth.PersonalTokens().Create(t.Context(), who, iam.NewPersonalAccessToken{Name: "critical personal token", GroupID: group.ID, Permissions: permissions})
 	noError(t, err)
 	return token, group, who
 }
@@ -27,24 +27,24 @@ func TestCriticalPersonalTokens(t *testing.T) {
 	t.Run("AK-J17-C01_create_list_use_revoke_and_expire", func(t *testing.T) {
 		f := newFixture(t)
 		token, group, who := f.personal(t, f.read)
-		resolved, err := f.auth.ResolvePersonalAccessToken(t.Context(), token.Secret)
+		resolved, err := f.auth.PersonalTokens().Resolve(t.Context(), token.Secret)
 		noError(t, err)
 		if resolved.OwnerUserID != who.Subject || resolved.Group.ID != group.ID || len(resolved.Permissions) != 1 || resolved.Permissions[0] != f.read {
 			t.Fatal("personal token did not retain its explicit owner, group and ceiling")
 		}
-		page, err := f.auth.ListPersonalAccessTokens(t.Context(), who, iam.PageRequest{})
+		page, err := f.auth.PersonalTokens().List(t.Context(), who, iam.PageRequest{})
 		noError(t, err)
 		if len(page.Items) != 1 || page.Items[0].ID != token.Token.ID {
 			t.Fatal("personal-token list lost its valid control")
 		}
-		noError(t, f.auth.RevokePersonalAccessToken(t.Context(), who, token.Token.ID))
-		_, err = f.auth.ResolvePersonalAccessToken(t.Context(), token.Secret)
+		noError(t, f.auth.PersonalTokens().Revoke(t.Context(), who, token.Token.ID))
+		_, err = f.auth.PersonalTokens().Resolve(t.Context(), token.Secret)
 		if !errors.Is(err, iam.ErrPersonalAccessTokenInvalid) {
 			t.Fatalf("revoked personal token still resolved: %v", err)
 		}
-		expired, err := f.auth.CreatePersonalAccessToken(t.Context(), who, iam.NewPersonalAccessToken{Name: "expiry control", GroupID: group.ID, Permissions: []iam.Perm{f.read}})
+		expired, err := f.auth.PersonalTokens().Create(t.Context(), who, iam.NewPersonalAccessToken{Name: "expiry control", GroupID: group.ID, Permissions: []iam.Perm{f.read}})
 		noError(t, err)
-		_, err = f.auth.ResolvePersonalAccessToken(t.Context(), expired.Secret)
+		_, err = f.auth.PersonalTokens().Resolve(t.Context(), expired.Secret)
 		noError(t, err)
 		// PostgreSQL owns PAT expiry. Change only this fixture's deadline,
 		// then observe authority through the real public resolver.
@@ -53,7 +53,7 @@ func TestCriticalPersonalTokens(t *testing.T) {
 		if tag.RowsAffected() != 1 {
 			t.Fatal("expiry fixture did not identify its issued token")
 		}
-		_, err = f.auth.ResolvePersonalAccessToken(t.Context(), expired.Secret)
+		_, err = f.auth.PersonalTokens().Resolve(t.Context(), expired.Secret)
 		if !errors.Is(err, iam.ErrPersonalAccessTokenInvalid) {
 			t.Fatalf("expired personal token still resolved: %v", err)
 		}
@@ -64,13 +64,13 @@ func TestCriticalPersonalTokens(t *testing.T) {
 		var unknown iam.Perm
 		noError(t, unknown.UnmarshalText([]byte("shop:orders:unknown")))
 		for _, permission := range []iam.Perm{f.shop.All(), unknown, f.shop.Credentials.Manage} {
-			_, err := f.auth.CreatePersonalAccessToken(t.Context(), who, iam.NewPersonalAccessToken{Name: "forbidden ceiling", GroupID: group.ID, Permissions: []iam.Perm{permission}})
+			_, err := f.auth.PersonalTokens().Create(t.Context(), who, iam.NewPersonalAccessToken{Name: "forbidden ceiling", GroupID: group.ID, Permissions: []iam.Perm{permission}})
 			e, ok := iam.AsError(err)
 			if !ok || e.Code() != "invalid_request" || e.Param() != "permissions" {
 				t.Fatalf("unsafe personal permission %s accepted or misclassified: %v", permission, err)
 			}
 		}
-		page, err := f.auth.ListPersonalAccessTokens(t.Context(), who, iam.PageRequest{})
+		page, err := f.auth.PersonalTokens().List(t.Context(), who, iam.PageRequest{})
 		noError(t, err)
 		if len(page.Items) != 0 {
 			t.Fatal("refused personal-token creation left credentials")
@@ -89,16 +89,16 @@ func TestCriticalPersonalTokens(t *testing.T) {
 		if allowed {
 			t.Fatal("personal token crossed its bound group")
 		}
-		noError(t, f.auth.RevokePersonalAccessToken(t.Context(), otherWho, token.Token.ID))
-		_, err = f.auth.ResolvePersonalAccessToken(t.Context(), token.Secret)
+		noError(t, f.auth.PersonalTokens().Revoke(t.Context(), otherWho, token.Token.ID))
+		_, err = f.auth.PersonalTokens().Resolve(t.Context(), token.Secret)
 		noError(t, err)
-		page, err := f.auth.ListPersonalAccessTokens(t.Context(), otherWho, iam.PageRequest{})
+		page, err := f.auth.PersonalTokens().List(t.Context(), otherWho, iam.PageRequest{})
 		noError(t, err)
 		if len(page.Items) != 0 {
 			t.Fatal("another owner listed the personal token")
 		}
 		peer := authtest.Replica(t, f.auth, authtest.WithConfig(func(c *authkit.Config) { c.Issuer = "https://other-personal-issuer.example" }))
-		_, err = peer.ResolvePersonalAccessToken(t.Context(), token.Secret)
+		_, err = peer.PersonalTokens().Resolve(t.Context(), token.Secret)
 		if !errors.Is(err, iam.ErrPersonalAccessTokenInvalid) {
 			t.Fatalf("another issuer accepted personal token: %v", err)
 		}
@@ -127,7 +127,7 @@ func TestCriticalPersonalTokens(t *testing.T) {
 		f := newFixture(t)
 		token, group, who := f.personal(t, f.read, f.write)
 		ref := iam.GroupByID(group.ID)
-		ownerToken, err := f.auth.MintAccessToken(t.Context(), who.Subject, iam.AccessTokenOptions{SessionID: who.Credential.ID})
+		ownerToken, err := f.auth.Sessions().MintAccessToken(t.Context(), who.Subject, iam.AccessTokenOptions{SessionID: who.Credential.ID})
 		noError(t, err)
 		r := f.call(t, "GET", "/me/personal-access-tokens", ownerToken.Value, nil)
 		r.want(t, http.StatusOK, "")
@@ -145,20 +145,20 @@ func TestCriticalPersonalTokens(t *testing.T) {
 		}
 		second := f.user(t)
 		f.grant(t, group, second, f.shop.Owner)
-		_, err = f.auth.SetGroupRole(t.Context(), iam.SystemIdentity(), ref, iam.UserSubject(who.Subject), f.reader)
+		_, err = f.auth.Groups().SetRole(t.Context(), iam.SystemIdentity(), ref, iam.UserSubject(who.Subject), f.reader)
 		noError(t, err)
-		resolved, err := f.auth.ResolvePersonalAccessToken(t.Context(), token.Secret)
+		resolved, err := f.auth.PersonalTokens().Resolve(t.Context(), token.Secret)
 		noError(t, err)
 		if len(resolved.Permissions) != 1 || resolved.Permissions[0] != f.read {
 			t.Fatal("PAT kept a permission its owner lost or lost an unaffected grant")
 		}
-		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), who.Subject, iam.Ban{}))
-		_, err = f.auth.ResolvePersonalAccessToken(t.Context(), token.Secret)
+		noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), who.Subject, iam.Ban{}))
+		_, err = f.auth.PersonalTokens().Resolve(t.Context(), token.Secret)
 		if !errors.Is(err, iam.ErrPersonalAccessTokenInvalid) {
 			t.Fatalf("banned owner's token remained valid: %v", err)
 		}
-		noError(t, f.auth.Unban(t.Context(), iam.SystemIdentity(), who.Subject))
-		_, err = f.auth.ResolvePersonalAccessToken(t.Context(), token.Secret)
+		noError(t, f.auth.Users().Unban(t.Context(), iam.SystemIdentity(), who.Subject))
+		_, err = f.auth.PersonalTokens().Resolve(t.Context(), token.Secret)
 		if !errors.Is(err, iam.ErrPersonalAccessTokenInvalid) {
 			t.Fatalf("unban revived retired personal token: %v", err)
 		}

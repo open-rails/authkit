@@ -80,13 +80,6 @@ export function createResource<T>(
     reload(): Promise<void> {
       return snap.key === null ? Promise.resolve() : fetchFor(snap.key)
     },
-    // Derives new data from the loaded data (e.g. appends a page), keeping
-    // it shown meanwhile; a reload or a new key supersedes it.
-    extend(job: (current: T, signal: AbortSignal) => Promise<T | null>) {
-      const { key, data } = snap
-      if (key === null || data === null) return Promise.resolve()
-      return run(key, (signal) => job(data, signal))
-    },
   }
 }
 

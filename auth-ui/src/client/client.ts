@@ -1815,6 +1815,22 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         query: { group_id: input.groupId, direct: input.direct },
       }),
 
+    // The caller's role and concrete permissions in up to 20 groups at once.
+    getPermissionsBatch: async (
+      groupIds: readonly string[],
+      opts: { direct?: boolean; signal?: AbortSignal } = {}
+    ): Promise<{ groups: Record<string, PermissionSet> }> =>
+      groupIds.length === 0
+        ? { groups: {} }
+        : request<{ groups: Record<string, PermissionSet> }>(
+            "GET",
+            "/me/permissions/batch",
+            {
+              signal: opts.signal,
+              query: { group_id: groupIds, direct: opts.direct },
+            }
+          ),
+
     // Public profiles, signed in or not: in request order, at most 100;
     // unknown ids are absent and deleted accounts are tombstones.
     getUsers: async (

@@ -143,7 +143,7 @@ func withTarget(target *scimTarget) []authtest.Option {
 func (f *fixture) synced(t *testing.T) {
 	t.Helper()
 	eventually(t, "initial sync", func() bool {
-		targets, err := f.auth.ProvisioningTargets(t.Context())
+		targets, err := f.auth.Provisioning().Targets(t.Context())
 		noError(t, err)
 		return len(targets) == 1 && targets[0].SyncedAt != nil && targets[0].Backlog == 0
 	})
@@ -303,7 +303,7 @@ func TestCriticalProvisioningRuns(t *testing.T) {
 		}
 		t.Logf("retries at +%s and +%s; delivered %s after the first failure", second.Sub(first).Round(time.Millisecond), third.Sub(second).Round(time.Millisecond), delivered.Sub(first).Round(time.Millisecond))
 		eventually(t, "the recovered target reported healthy", func() bool {
-			targets, err := f.auth.ProvisioningTargets(t.Context())
+			targets, err := f.auth.Provisioning().Targets(t.Context())
 			noError(t, err)
 			return targets[0].FailingSince == nil && targets[0].LastError == nil
 		})

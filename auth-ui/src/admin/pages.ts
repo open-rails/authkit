@@ -1,5 +1,6 @@
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
+import type { AuthKitError } from "../client/errors.ts"
 import type { ListPage } from "../client/generated/wire.ts"
 import { toAuthKitError } from "../react/task.ts"
 import { useLoad } from "./load.ts"
@@ -24,35 +25,61 @@ export function usePages<T>(
   const items = first.data
     ? [...first.data.data, ...(extra?.items ?? [])]
     : undefined
-  const [moreError, setMoreError] = useState<unknown>(null)
+  const [moreError, setMoreError] = useState<{
+    key: string
+    error: AuthKitError
+  } | null>(null)
+  const moreCtl = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    return () => {
+      moreCtl.current?.abort()
+      moreCtl.current = null
+    }
+  }, [key])
 
   const loadMore = useCallback(async () => {
     if (!key || !next) return
+    moreCtl.current?.abort()
+    const ctl = new AbortController()
+    moreCtl.current = ctl
     setLoadingMore(true)
+    setMoreError(null)
     try {
-      const p = await page(next)
+      const p = await page(next, ctl.signal)
+      if (ctl.signal.aborted) return
       setMore((m) => ({
         key,
         items: [...(m && m.key === key ? m.items : []), ...p.data],
         next: p.next_cursor,
       }))
     } catch (err) {
-      setMoreError(toAuthKitError(err))
+      if (!ctl.signal.aborted) setMoreError({ key, error: toAuthKitError(err) })
     } finally {
-      setLoadingMore(false)
+      if (moreCtl.current === ctl) {
+        moreCtl.current = null
+        setLoadingMore(false)
+      }
     }
   }, [key, next, page])
 
   const { reload: reloadFirst } = first
   const reload = useCallback(() => {
+    moreCtl.current?.abort()
+    moreCtl.current = null
     setMore(null)
+    setMoreError(null)
+    setLoadingMore(false)
     reloadFirst()
   }, [reloadFirst])
+
+  const scopedMoreError =
+    moreError && moreError.key === key ? moreError.error : null
 
   return {
     items,
     next,
-    error: first.error ?? moreError,
+    error: first.error ?? scopedMoreError,
     loading: first.loading,
     loadingMore,
     loadMore: next ? loadMore : undefined,

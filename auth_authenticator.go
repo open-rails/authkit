@@ -61,7 +61,10 @@ import (
 // headers its credentials use (auth.Headers).
 //
 // The Client itself is not an auth.Authenticator.
-func (a *Client) Authenticator() auth.Authenticator { return authenticator{a, a} }
+func (a *Client) Authenticator() auth.Authenticator { return authenticator{a, &a.scope, true} }
+
+// Authenticator is Client.Authenticator scoped to this TenantClient.
+func (t *TenantClient) Authenticator() auth.Authenticator { return authenticator{t, &t.scope, true} }
 
 // Authenticator is Client.Authenticator for this Verifier's audiences, a
 // resource server's: it also admits the resource access tokens (at+jwt)
@@ -69,26 +72,38 @@ func (a *Client) Authenticator() auth.Authenticator { return authenticator{a, a}
 // credentials) authenticates as an application. That token holds nothing in
 // a group and has no sign-in of its own. Behind a gate over this Verifier it
 // reuses the gate's verification, so a DPoP proof is spent once.
-func (v *Verifier) Authenticator() auth.Authenticator { return authenticator{v, v.client} }
+func (v *Verifier) Authenticator() auth.Authenticator {
+	return authenticator{v, &v.client.scope, false}
+}
 
 // Scope is the group ref names as a library's Can checks it:
 // {Authority: Config.Issuer, ID: the group's id}. Scope(ctx,
 // iam.RootGroup()) is where root roles hold their permissions. A deleted or
 // unknown group is iam.ErrGroupNotFound.
 func (a *Client) Scope(ctx context.Context, ref iam.GroupRef) (auth.Scope, error) {
-	g, err := a.Group(ctx, ref)
+	return a.scope.scopeOf(ctx, ref)
+}
+
+// Scope is Client.Scope for this TenantClient.
+func (t *TenantClient) Scope(ctx context.Context, ref iam.GroupRef) (auth.Scope, error) {
+	return t.scope.scopeOf(ctx, ref)
+}
+
+func (s *clientScope) scopeOf(ctx context.Context, ref iam.GroupRef) (auth.Scope, error) {
+	g, err := s.engine.Group(s.groupContext(ctx), ref)
 	switch {
 	case err != nil:
 		return auth.Scope{}, err
 	case g.DeletedAt != nil:
 		return auth.Scope{}, iam.ErrGroupNotFound
 	}
-	return auth.Scope{Authority: a.engine.Config().Issuer, ID: g.ID}, nil
+	return auth.Scope{Authority: s.engine.Config().Issuer, ID: g.ID}, nil
 }
 
 type authenticator struct {
 	authority verify.Authority
-	client    *Client
+	scope     *clientScope
+	resource  bool
 }
 
 var (
@@ -101,11 +116,11 @@ var (
 // iam.RootGroup())), its id read once. auth.ErrUnavailable when it cannot be
 // read.
 func (a authenticator) RootScope(ctx context.Context) (auth.Scope, error) {
-	id, err := a.client.engine.RootGroupID(ctx)
+	id, err := a.scope.engine.RootGroupID(ctx)
 	if err != nil {
 		return auth.Scope{}, errors.Join(auth.ErrUnavailable, err)
 	}
-	return auth.Scope{Authority: a.client.engine.Config().Issuer, ID: id}, nil
+	return auth.Scope{Authority: a.scope.engine.Config().Issuer, ID: id}, nil
 }
 
 // AllowedHeaders are the request headers credentials travel in: a token
@@ -120,8 +135,8 @@ func (a authenticator) Authenticate(r *http.Request) (auth.Verified, error) {
 	if r == nil {
 		return nil, auth.ErrUnauthenticated
 	}
-	if a.authority == verify.Authority(a.client) && a.client.engine.ResourceEnabled() && engine.IsResourceTokenRequest(r) {
-		return a.client.authenticateResource(r)
+	if a.resource && a.scope.engine.ResourceEnabled() && engine.IsResourceTokenRequest(r) {
+		return a.scope.engine.AuthenticateResource(r)
 	}
 	v, err := verify.AuthenticateSession(r.Context(), a.authority, r)
 	if err != nil {
@@ -131,7 +146,7 @@ func (a authenticator) Authenticate(r *http.Request) (auth.Verified, error) {
 	if id.SubjectKind != auth.SubjectUser || !id.SelfInvoked() || id.Email != "" || id.Username != "" {
 		return v, nil
 	}
-	if u, err := a.client.User(r.Context(), iam.UserByID(id.Subject)); err == nil {
+	if u, err := a.scope.engine.User(a.scope.operationContext(r.Context()), iam.UserByID(id.Subject)); err == nil {
 		id.Username, id.EmailVerified = u.Username, u.EmailVerified
 		if u.Email != nil {
 			id.Email = *u.Email
@@ -143,7 +158,7 @@ func (a authenticator) Authenticate(r *http.Request) (auth.Verified, error) {
 // KnownPermission reports whether permission is one registered permission,
 // never a pattern.
 func (a authenticator) KnownPermission(permission string) bool {
-	return a.client.KnownPermission(ident.Perm(permission))
+	return a.scope.engine.KnownPermission(ident.Perm(permission))
 }
 
 // entitled is the Entitlements capability every Verified of an

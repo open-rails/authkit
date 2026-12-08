@@ -107,7 +107,7 @@ func New(ctx context.Context, origin, schema string, pool *pgxpool.Pool, profile
 	outbox := &authtest.Outbox{}
 	cfg := authkit.Config{
 		Roles:     roles,
-		HTTP:      &authkit.HTTPConfig{DirectPeerIP: true, Groups: append(iam.DefaultRouteGroups(), iam.RoutePasswordless, iam.RoutePersonalAccessTokens)},
+		HTTP:      &authkit.HTTPConfig{DirectPeerIP: true, Groups: append(iam.AllRouteGroups(), iam.RoutePasswordless, iam.RoutePersonalAccessTokens)},
 		Database:  authkit.DatabaseConfig{Schema: schema},
 		Issuer:    origin,
 		TwoFactor: iam.TwoFactorOptional,

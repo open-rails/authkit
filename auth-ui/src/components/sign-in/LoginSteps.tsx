@@ -29,11 +29,11 @@ const startOfDay = (d: Date) =>
 
 // When an account goes for good: "in 19 days" and "Nov 24". Calendar days, so
 // the count and the date agree.
-function purgeTime(purgeAt: string) {
+function purgeTime(purgeAt: string, language?: string) {
   const date = new Date(purgeAt)
   if (Number.isNaN(date.getTime())) return { when: "", date: purgeAt }
   const days = Math.round((startOfDay(date) - startOfDay(new Date())) / DAY_MS)
-  const locale = pageLocale()
+  const locale = pageLocale(language)
   return {
     when: new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(
       Math.max(0, days),
@@ -47,7 +47,7 @@ function purgeTime(purgeAt: string) {
 }
 
 function AccountRecovery({ controller }: { controller: LoginController }) {
-  const { t, error: describe } = useMessages()
+  const { t, error: describe, language } = useMessages()
   const { state, busy, error } = controller
   if (state.step !== "recovery") return null
   return (
@@ -57,7 +57,7 @@ function AccountRecovery({ controller }: { controller: LoginController }) {
         title={t("recovery.title")}
         description={t(
           "recovery.description",
-          purgeTime(state.recovery.purge_at)
+          purgeTime(state.recovery.purge_at, language)
         )}
       />
       {error && <FormAlert>{describe(error)}</FormAlert>}
@@ -95,9 +95,11 @@ function VerificationRequired({ controller }: { controller: LoginController }) {
     void controller.confirmVerification(value)
   }
   const resend = async () => {
-    await controller.resendVerification()
-    setSent(true)
-    cooldown.start()
+    setSent(false)
+    if (await controller.resendVerification()) {
+      setSent(true)
+      cooldown.start()
+    }
   }
   return (
     <form

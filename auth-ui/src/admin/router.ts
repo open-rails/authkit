@@ -12,15 +12,31 @@ export type AdminNavigation = {
 // Lets every history-driven admin component on the page follow a push.
 const NAVIGATED = "authkit:admin-navigate"
 
-const here = () => ({
-  pathname: window.location.pathname,
-  search: window.location.search,
-})
+const EMPTY_LOCATION = { pathname: "/", search: "" }
+
+const here = () =>
+  typeof window === "undefined"
+    ? EMPTY_LOCATION
+    : {
+        pathname: window.location.pathname,
+        search: window.location.search,
+      }
+
+const safeDecode = (segment: string) => {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
 
 // The history API as an AdminNavigation: pushState, popstate.
-export function useHistoryNavigation(): AdminNavigation {
-  const [location, setLocation] = useState(here)
+export function useHistoryNavigation(enabled = true): AdminNavigation {
+  const [location, setLocation] = useState(() =>
+    enabled ? here() : EMPTY_LOCATION
+  )
   useEffect(() => {
+    if (!enabled || typeof window === "undefined") return
     const sync = () => setLocation(here())
     window.addEventListener("popstate", sync)
     window.addEventListener(NAVIGATED, sync)
@@ -28,11 +44,12 @@ export function useHistoryNavigation(): AdminNavigation {
       window.removeEventListener("popstate", sync)
       window.removeEventListener(NAVIGATED, sync)
     }
-  }, [])
+  }, [enabled])
   return useMemo(
     () => ({
       ...location,
       navigate(to, options) {
+        if (typeof window === "undefined") return
         if (options?.replace) window.history.replaceState(null, "", to)
         else window.history.pushState(null, "", to)
         window.dispatchEvent(new Event(NAVIGATED))
@@ -69,7 +86,7 @@ export function createAdminRouter(
   const segments = trimSlashes(inside)
     .split("/")
     .filter(Boolean)
-    .map(decodeURIComponent)
+    .map(safeDecode)
   const href = (to: string) => {
     if (to.startsWith("?"))
       return `${base}${segments.length ? `/${segments.map(encodeURIComponent).join("/")}` : ""}${to === "?" ? "" : to}`

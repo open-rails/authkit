@@ -65,7 +65,7 @@ func run(addr, origin, dist, app string) error {
 	if err = rt.Start(ctx); err != nil {
 		return err
 	}
-	if err = rt.CreateTenant(ctx, iam.Tenant{ID: isolatedID, Slug: "isolated"}); err != nil {
+	if err = rt.Tenants().Create(ctx, iam.Tenant{ID: isolatedID, Slug: "isolated"}); err != nil {
 		return err
 	}
 	isolated, err := rt.ForTenant(ctx, isolatedID)
@@ -162,7 +162,7 @@ func reply(w http.ResponseWriter, status int, value any) {
 
 // All controls seed through trusted public host methods. Outcomes under test are
 // observed through the real SDK/HTTP surface; no direct table mutations exist.
-func fixture(mux *http.ServeMux, rt, unproved, noemail *harness.Runtime, isolated *authkit.Client) {
+func fixture(mux *http.ServeMux, rt, unproved, noemail *harness.Runtime, isolated *authkit.TenantClient) {
 	mux.HandleFunc("GET /__fixture/deliveries", func(w http.ResponseWriter, r *http.Request) {
 		outbox := rt.Outbox
 		switch r.URL.Query().Get("profile") {
@@ -189,15 +189,16 @@ func fixture(mux *http.ServeMux, rt, unproved, noemail *harness.Runtime, isolate
 		case "noemail":
 			client = noemail.Client
 		}
+		users, groups := client.Users(), client.Groups()
 		if in.Isolated {
-			client = isolated
+			users, groups = isolated.Users(), isolated.Groups()
 		}
-		u, err := client.CreateUser(r.Context(), iam.NewUser{Email: in.Email, Phone: in.Phone, Username: in.Username, Password: in.Password, EmailVerified: in.Verified && in.Email != "", PhoneVerified: in.Verified && in.Phone != ""})
+		u, err := users.Create(r.Context(), iam.NewUser{Email: in.Email, Phone: in.Phone, Username: in.Username, Password: in.Password, EmailVerified: in.Verified && in.Email != "", PhoneVerified: in.Verified && in.Phone != ""})
 		if err == nil && in.RootRole != "" {
 			var role iam.Role
 			role, err = client.Role("root:" + in.RootRole)
 			if err == nil {
-				_, err = client.EnsureUserRole(r.Context(), iam.RootGroup(), iam.UserByID(u.ID), role)
+				_, err = groups.EnsureUserRole(r.Context(), iam.RootGroup(), iam.UserByID(u.ID), role)
 			}
 		}
 		if err != nil {
@@ -217,7 +218,7 @@ func fixture(mux *http.ServeMux, rt, unproved, noemail *harness.Runtime, isolate
 			reply(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		g, err := rt.CreateGroup(r.Context(), iam.NewGroup{Persona: persona})
+		g, err := rt.Groups().Create(r.Context(), iam.NewGroup{Persona: persona})
 		if err == nil && in.UserID != "" {
 			if in.Role == "" {
 				in.Role = "manager"
@@ -225,7 +226,7 @@ func fixture(mux *http.ServeMux, rt, unproved, noemail *harness.Runtime, isolate
 			var role iam.Role
 			role, err = rt.Role(harness.Persona + ":" + in.Role)
 			if err == nil {
-				_, err = rt.EnsureUserRole(r.Context(), iam.GroupByID(g.ID), iam.UserByID(in.UserID), role)
+				_, err = rt.Groups().EnsureUserRole(r.Context(), iam.GroupByID(g.ID), iam.UserByID(in.UserID), role)
 			}
 		}
 		if err != nil {
@@ -243,7 +244,7 @@ func fixture(mux *http.ServeMux, rt, unproved, noemail *harness.Runtime, isolate
 			reply(w, 400, map[string]string{"error": err.Error()})
 			return
 		}
-		u, err := rt.UpdateUser(r.Context(), iam.SystemIdentity(), in.UserID, iam.UserUpdate{MFARequired: &in.Required})
+		u, err := rt.Users().Update(r.Context(), iam.SystemIdentity(), in.UserID, iam.UserUpdate{MFARequired: &in.Required})
 		if err != nil {
 			reply(w, 400, map[string]string{"error": err.Error()})
 			return

@@ -87,7 +87,7 @@ func TestCriticalPasswordless(t *testing.T) {
 	t.Run("AK-J33-C01_existing_email_and_SMS_codes_and_links_sign_in_the_owner", func(t *testing.T) {
 		f := newFixture(t)
 		email := f.user(t)
-		phone, err := f.auth.CreateUser(t.Context(), iam.NewUser{Phone: "+12025550186", PhoneVerified: true, Username: "passwordlessphone"})
+		phone, err := f.auth.Users().Create(t.Context(), iam.NewUser{Phone: "+12025550186", PhoneVerified: true, Username: "passwordlessphone"})
 		noError(t, err)
 		for _, account := range []struct{ address, id string }{{email.Email, email.ID}, {"+12025550186", phone.ID}} {
 			for _, mode := range []string{"code", "link"} {
@@ -117,7 +117,7 @@ func TestCriticalPasswordless(t *testing.T) {
 		}))
 		proof := f.passwordlessProof(t, "agreement-signup@example.com", "code")
 		f.confirmCode(t, "/passwordless/confirm", "", proof).want(t, http.StatusConflict, "agreement_required")
-		_, err := f.auth.User(t.Context(), iam.UserByEmail(proof.To))
+		_, err := f.auth.Users().Get(t.Context(), iam.UserByEmail(proof.To))
 		if !errors.Is(err, iam.ErrUserNotFound) {
 			t.Fatal("missing consent created an account")
 		}
@@ -128,7 +128,7 @@ func TestCriticalPasswordless(t *testing.T) {
 		if result.Status != "complete" || result.User == nil || result.Tokens == nil {
 			t.Fatal("valid proof was consumed by the earlier consent refusal")
 		}
-		accepted, err := f.auth.UserAgreements(t.Context(), result.User.ID)
+		accepted, err := f.auth.Agreements().UserAcceptances(t.Context(), result.User.ID)
 		noError(t, err)
 		if len(accepted) != 1 || accepted[0].Key != "terms" || accepted[0].Version != "v1" {
 			t.Fatal("signup failed to record its literal accepted document")
@@ -143,7 +143,7 @@ func TestCriticalPasswordless(t *testing.T) {
 		if len(closed.out.Messages(iam.MessageVerification, "not-invited@example.com")) != 0 {
 			t.Fatal("invite-only refusal delivered a signup proof")
 		}
-		if _, err := closed.auth.User(t.Context(), iam.UserByEmail("not-invited@example.com")); !errors.Is(err, iam.ErrUserNotFound) {
+		if _, err := closed.auth.Users().Get(t.Context(), iam.UserByEmail("not-invited@example.com")); !errors.Is(err, iam.ErrUserNotFound) {
 			t.Fatal("invite-only passwordless start created an account")
 		}
 		closed.call(t, "POST", "/passwordless/start", "", map[string]string{"identifier": "not-invited@example.com", "mode": "code", "invite_code": "bogus-invite"}).want(t, http.StatusForbidden, "registration_disabled")
@@ -181,7 +181,7 @@ func TestCriticalPasswordless(t *testing.T) {
 			t.Fatalf("one proof issued%d sessions", success)
 		}
 		f.call(t, "POST", "/passwordless/confirm", "", body).want(t, http.StatusUnauthorized, "invalid_code")
-		sessions, err := f.auth.Sessions(t.Context(), u.ID)
+		sessions, err := f.auth.Sessions().List(t.Context(), u.ID)
 		noError(t, err)
 		if len(sessions) != 1 {
 			t.Fatal("proof replay forked session authority")
@@ -196,12 +196,12 @@ func TestCriticalPasswordless(t *testing.T) {
 		otherProof := f.passwordlessProof(t, other.Email, "code")
 		f.call(t, "POST", "/passwordless/confirm", "", map[string]string{"challenge": otherProof.Challenge, "code": proof.Code}).want(t, http.StatusUnauthorized, "invalid_code")
 		id := iam.NewTenantID()
-		noError(t, f.auth.CreateTenant(t.Context(), iam.Tenant{ID: id, Slug: "passwordless-other"}))
+		noError(t, f.auth.Tenants().Create(t.Context(), iam.Tenant{ID: id, Slug: "passwordless-other"}))
 		view, err := f.auth.ForTenant(t.Context(), id)
 		noError(t, err)
 		server := httptest.NewServer(view.Handler())
 		t.Cleanup(server.Close)
-		g := &fixture{auth: view, server: server, t: t, dpop: f.dpop, cfg: f.cfg}
+		g := &fixture{auth: f.auth, server: server, t: t, dpop: f.dpop, cfg: f.cfg}
 		g.confirmCode(t, "/passwordless/confirm", "", proof).want(t, http.StatusUnauthorized, "invalid_code")
 		tokensFrom(t, f.confirmCode(t, "/passwordless/confirm", "", proof), u.ID)
 		reset := f.resetProof(t, u.Email)
@@ -218,10 +218,10 @@ func TestCriticalPasswordless(t *testing.T) {
 				proof := f.passwordlessProof(t, u.Email, "code")
 				switch change {
 				case "ban":
-					noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))
+					noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))
 				case "delete":
 					noError(t, f.auth.Start(context.Background()))
-					rows, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{u.ID})
+					rows, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{u.ID})
 					noError(t, err)
 					if len(rows) != 1 || rows[0].Err != nil {
 						t.Fatalf("delete:%+v", rows)
@@ -235,7 +235,7 @@ func TestCriticalPasswordless(t *testing.T) {
 					code = "user_banned"
 				}
 				f.confirmCode(t, "/passwordless/confirm", "", proof).want(t, http.StatusUnauthorized, code)
-				sessions, err := f.auth.Sessions(t.Context(), u.ID)
+				sessions, err := f.auth.Sessions().List(t.Context(), u.ID)
 				if change == "delete" {
 					if err == nil && len(sessions) != 0 {
 						t.Fatal("retired account obtained a session")
@@ -342,7 +342,7 @@ func TestCriticalPasswordless(t *testing.T) {
 			config.Tune(c, func(tn *config.Tuning) { tn.RateLimits["sms_number"] = config.RateLimit{Limit: 1, Window: time.Hour} })
 		}))
 		const phone = "+12025550187"
-		p, err := g.auth.CreateUser(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "smsquotaowner"})
+		p, err := g.auth.Users().Create(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "smsquotaowner"})
 		noError(t, err)
 		sent := g.passwordlessProof(t, phone, "code")
 		withheld := challengeOf(t, g.call(t, "POST", "/passwordless/start", "", map[string]string{"identifier": phone, "mode": "code"}))

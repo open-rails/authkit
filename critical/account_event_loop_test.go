@@ -124,7 +124,7 @@ func (f *fixture) drain(t *testing.T, after string, authority bool) ([]iam.Event
 	t.Helper()
 	var events []iam.Event
 	for {
-		page, err := f.auth.ListEvents(t.Context(), iam.EventQuery{After: after, Limit: 100, Authority: authority})
+		page, err := f.auth.Events().List(t.Context(), iam.EventQuery{After: after, Limit: 100, Authority: authority})
 		noError(t, err)
 		events = append(events, page.Events...)
 		after = page.NextCursor
@@ -150,9 +150,9 @@ func TestCriticalAccountEventLoop(t *testing.T) {
 		f := newFixture(t)
 		f.createAccountEventTables(t)
 		gone, barred := f.user(t), f.user(t)
-		rows, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{gone.ID})
+		rows, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{gone.ID})
 		goodBatch(t, rows, err)
-		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), barred.ID, iam.Ban{}))
+		noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), barred.ID, iam.Ban{}))
 		bad, good := f.user(t), f.user(t)
 		h := &accountHost{fail: map[string]bool{bad.ID: true}}
 		// Syncing live accounts on first use would never finish inside one pass.
@@ -254,7 +254,7 @@ func TestCriticalAccountEventLoop(t *testing.T) {
 		_, mid := f.drain(t, "", false)
 		_, authorityEnd := f.drain(t, "", true)
 		gone := f.user(t)
-		rows, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{gone.ID})
+		rows, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{gone.ID})
 		goodBatch(t, rows, err)
 		f.user(t)
 		// The rows the Doujins loop wrote, with its own statement.
@@ -496,7 +496,7 @@ func TestCriticalAccountEventLoop(t *testing.T) {
 		f := newFixture(t)
 		f.createAccountEventTables(t)
 		gone := f.user(t)
-		rows, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{gone.ID})
+		rows, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{gone.ID})
 		goodBatch(t, rows, err)
 		_, end := f.drain(t, "", false)
 		var calls atomic.Int32

@@ -39,7 +39,8 @@ type AccountEventOptions struct {
 
 // AccountEventLoop is a running StartAccountEvents loop.
 type AccountEventLoop struct {
-	client      *Client
+	scope       clientScope
+	tenantID    iam.TenantID
 	options     AccountEventOptions
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -48,20 +49,42 @@ type AccountEventLoop struct {
 	lastSuccess time.Time
 }
 
-// StartAccountEvents reads this tenant view's events and the authority events
+// StartAccountEvents reads this client's tenant events and the authority events
 // into the host. It runs one bounded pass immediately and then every thirty
-// seconds. A session advisory lock on a direct connection of its own
-// (AccountEventOptions.Session) elects one reader per host schema and tenant
-// without occupying a pooled connection while a handler uses the database. An
-// event whose Handle fails, overruns or panics parks its account for Sync and
-// the stream moves on. Stopping parks nothing: an unfinished page is delivered
-// again.
+// seconds. On a single-tenant Client (or a Client with DefaultTenantID) it acts
+// on TenantID(); on a multi-tenant Client without a default tenant, obtain a
+// *TenantClient with ForTenant first. A session advisory lock on a direct
+// connection of its own (AccountEventOptions.Session) elects one reader per
+// host schema and tenant without occupying a pooled connection while a handler
+// uses the database. An event whose Handle fails, overruns or panics parks its
+// account for Sync and the stream moves on. Stopping parks nothing: an
+// unfinished page is delivered again.
 func (a *Client) StartAccountEvents(ctx context.Context, o AccountEventOptions) (*AccountEventLoop, error) {
-	if a == nil || a.tenantID.IsZero() || o.Pool == nil || o.Schema == "" || o.Handle == nil || o.Sync == nil {
-		return nil, errors.New("authkit: account events need a ForTenant view, Pool, Schema, Handle and Sync")
+	if a == nil {
+		return nil, errors.New("authkit: account events need a tenant-scoped client, Pool, Schema, Handle and Sync")
+	}
+	return a.scope.startAccountEvents(ctx, o)
+}
+
+// StartAccountEvents reads this TenantClient's events and the authority events
+// into the host (Client.StartAccountEvents).
+func (t *TenantClient) StartAccountEvents(ctx context.Context, o AccountEventOptions) (*AccountEventLoop, error) {
+	if t == nil {
+		return nil, errors.New("authkit: account events need a tenant-scoped client, Pool, Schema, Handle and Sync")
+	}
+	return t.scope.startAccountEvents(ctx, o)
+}
+
+func (s *clientScope) startAccountEvents(ctx context.Context, o AccountEventOptions) (*AccountEventLoop, error) {
+	if s == nil || s.engine == nil {
+		return nil, errors.New("authkit: account events need a tenant-scoped client, Pool, Schema, Handle and Sync")
+	}
+	tenantID := s.tenantIDValue()
+	if tenantID.IsZero() || o.Pool == nil || o.Schema == "" || o.Handle == nil || o.Sync == nil {
+		return nil, errors.New("authkit: account events need a tenant-scoped client, Pool, Schema, Handle and Sync")
 	}
 	// Syncing live accounts on first use would never finish inside one pass.
-	if len(o.Reconcile) == 0 || slices.ContainsFunc(o.Reconcile, func(s iam.UserStatus) bool { return s != iam.UserStatusDeleted && s != iam.UserStatusBanned }) {
+	if len(o.Reconcile) == 0 || slices.ContainsFunc(o.Reconcile, func(st iam.UserStatus) bool { return st != iam.UserStatusDeleted && st != iam.UserStatusBanned }) {
 		return nil, fmt.Errorf("authkit: account events reconcile only deleted and banned accounts, not %q", o.Reconcile)
 	}
 	if o.HandlerTimeout <= 0 {
@@ -70,8 +93,10 @@ func (a *Client) StartAccountEvents(ctx context.Context, o AccountEventOptions) 
 		// the poll cadence is not a deadline for that business operation.
 		o.HandlerTimeout = 5 * time.Minute
 	}
+	pinned := *s
+	pinned.tenantID = tenantID
 	ctx, cancel := context.WithCancel(ctx)
-	r := &AccountEventLoop{client: a, options: o, cancel: cancel, done: make(chan struct{})}
+	r := &AccountEventLoop{scope: pinned, tenantID: tenantID, options: o, cancel: cancel, done: make(chan struct{})}
 	go func() {
 		defer close(r.done)
 		interval := o.Interval
@@ -89,7 +114,7 @@ func (a *Client) StartAccountEvents(ctx context.Context, o AccountEventOptions) 
 			}
 			r.mu.Unlock()
 			if err != nil && ctx.Err() == nil {
-				a.Logger().WarnContext(ctx, "authkit: account event polling failed; cursor retained for retry", "failure", "pass_error", "schema", o.Schema, "error", err)
+				r.scope.logger().WarnContext(ctx, "authkit: account event polling failed; cursor retained for retry", "failure", "pass_error", "schema", o.Schema, "error", err)
 			}
 			select {
 			case <-ctx.Done():
@@ -179,7 +204,7 @@ func (r *AccountEventLoop) park(ctx context.Context, userID, kind string, cause 
 	if err != nil {
 		return fmt.Errorf("park account %s after %v: %w", userID, cause, err)
 	}
-	r.client.Logger().WarnContext(ctx, "authkit: account event failed; user parked for resync", "failure", "parked_user", "schema", r.options.Schema, "user_id", userID, "kind", kind, "attempts", attempts, "error", cause)
+	r.scope.logger().WarnContext(ctx, "authkit: account event failed; user parked for resync", "failure", "parked_user", "schema", r.options.Schema, "user_id", userID, "kind", kind, "attempts", attempts, "error", cause)
 	return nil
 }
 
@@ -228,7 +253,7 @@ func (r *AccountEventLoop) poll(ctx context.Context) (err error) {
 			err = fmt.Errorf("auth event pass panic: %v", p)
 		}
 	}()
-	o, tenant := r.options, r.client.tenantID.String()
+	o, tenant := r.options, r.tenantID.String()
 	session := o.Session
 	if session == nil {
 		session = o.Pool.Config()
@@ -258,6 +283,7 @@ func (r *AccountEventLoop) poll(ctx context.Context) (err error) {
 		return err
 	}
 	table := pgx.Identifier{o.Schema, "auth_event_cursors"}.Sanitize()
+	events := &EventsClient{scope: &r.scope}
 	for _, authority := range []bool{false, true} {
 		stream := "tenant:" + tenant
 		if authority {
@@ -280,7 +306,7 @@ func (r *AccountEventLoop) poll(ctx context.Context) (err error) {
 				}
 			}
 			fetch, finishFetch := context.WithTimeout(ctx, 30*time.Second)
-			page, err := r.client.ListEvents(fetch, iam.EventQuery{After: after, Limit: 100, Authority: authority})
+			page, err := events.List(fetch, iam.EventQuery{After: after, Limit: 100, Authority: authority})
 			finishFetch()
 			if errors.Is(err, iam.ErrEventCursorExpired) {
 				// Current soft-deleted accounts cannot reconstruct missed hard
@@ -324,12 +350,13 @@ func (r *AccountEventLoop) poll(ctx context.Context) (err error) {
 // reconcile cannot reconstruct hard purges after event history expires, and it
 // does not reveal accounts restored or unbanned inside a gap.
 func (r *AccountEventLoop) reconcile(ctx context.Context) error {
+	users := &UsersClient{scope: &r.scope}
 	for _, status := range r.options.Reconcile {
 		query := iam.UserQuery{Status: status}
 		query.Page.Limit = 100
 		for {
 			read, finishRead := context.WithTimeout(ctx, 30*time.Second)
-			page, err := r.client.ListUsers(read, query)
+			page, err := users.List(read, query)
 			finishRead()
 			if err != nil {
 				return err

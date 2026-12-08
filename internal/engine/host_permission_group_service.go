@@ -180,7 +180,7 @@ func (s *Engine) can(ctx context.Context, a auth.Identity, ref iam.GroupRef, per
 
 // EffectivePermissions returns a's effective grant patterns per group id, for
 // clients that gate UI on permission strings (glob-matching with
-// iam.Perm.Matches). Globs are returned verbatim; a ceiling narrows them.
+// iam.Perm.Covers). Globs are returned verbatim; a ceiling narrows them.
 // Unknown and deleted groups and groups granting nothing are absent; a dead
 // identity has none, and one whose bound session was revoked is
 // ErrSessionRevoked. The system gets each persona's owner grant. A user's
@@ -300,7 +300,7 @@ func (s *Engine) effectiveGrants(auth authority, g groupTarget) []iam.Perm {
 		}
 		persona, _ := sch.Persona(grant.Persona())
 		for _, perm := range persona.Permissions {
-			if perm.Matches(grant) && stateOf(auth.who).CeilingCovers(perm) {
+			if grant.Covers(perm) && stateOf(auth.who).CeilingCovers(perm) {
 				add(perm)
 			}
 		}

@@ -671,9 +671,9 @@ func intersectGrants(held, ceiling []string) []string {
 		for _, c := range ceiling {
 			hp, cp := ident.Perm(h), ident.Perm(c)
 			switch {
-			case hp.Matches(cp): // h within c
+			case cp.Covers(hp): // h within c
 				out = append(out, h)
-			case cp.Matches(hp): // c within h
+			case hp.Covers(cp): // c within h
 				out = append(out, c)
 			}
 		}
@@ -684,7 +684,7 @@ func intersectGrants(held, ceiling []string) []string {
 	for i, p := range out {
 		covered := false
 		for j, q := range out {
-			if i != j && ident.Perm(p).Matches(ident.Perm(q)) && p != q {
+			if i != j && ident.Perm(q).Covers(ident.Perm(p)) && p != q {
 				covered = true
 				break
 			}

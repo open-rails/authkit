@@ -168,7 +168,7 @@ func criticalDependencyBoundaries(t *testing.T) {
 			t.Fatal("unavailable sender claimed delivery")
 		}
 		f.call(t, "POST", "/oidc/unavailable/login/start", "", map[string]string{"return_to": "/"}).want(t, 503, "provider_unavailable")
-		sessions, err := f.auth.Sessions(t.Context(), u.ID)
+		sessions, err := f.auth.Sessions().List(t.Context(), u.ID)
 		noError(t, err)
 		if len(sessions) != 0 {
 			t.Fatal("dependency failure created a session")
@@ -297,7 +297,7 @@ var innerBuckets = map[string]func(t *testing.T, g *fixture){
 		sendsOnce(t, g, "+12025550141", func() response { return smsStart(t, g, "+12025550141", nil) })
 	},
 	"sms_account": func(t *testing.T, g *fixture) {
-		_, err := g.auth.CreateUser(t.Context(), iam.NewUser{Phone: "+12025550142", PhoneVerified: true, Username: "bucketsmsaccount"})
+		_, err := g.auth.Users().Create(t.Context(), iam.NewUser{Phone: "+12025550142", PhoneVerified: true, Username: "bucketsmsaccount"})
 		noError(t, err)
 		sendsOnce(t, g, "+12025550142", func() response { return smsStart(t, g, "+12025550142", nil) })
 	},
@@ -332,7 +332,7 @@ func inviter(t *testing.T, g *fixture) (string, string) {
 	persona, err := g.auth.Persona("shop")
 	noError(t, err)
 	owner := iam.UserSubject(u.ID)
-	group, err := g.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: persona, Owner: &owner})
+	group, err := g.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: persona, Owner: &owner})
 	noError(t, err)
 	return token, "/groups/" + group.ID + "/invitations"
 }

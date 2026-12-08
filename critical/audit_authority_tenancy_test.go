@@ -33,7 +33,7 @@ func TestAuditAuthorityRequireAccount(t *testing.T) {
 	ctx := t.Context()
 
 	tenantOwner := f.user(t)
-	_, err := f.auth.SetGroupRole(ctx, iam.SystemIdentity(), iam.GroupByID(f.tenant.String()), iam.UserSubject(tenantOwner.ID), iam.TenantPersona().OwnerRole())
+	_, err := f.auth.Groups().SetRole(ctx, iam.SystemIdentity(), iam.GroupByID(f.tenant.String()), iam.UserSubject(tenantOwner.ID), iam.TenantPersona().OwnerRole())
 	noError(t, err)
 	ownerWho := f.identity(t, f.signIn(t, tenantOwner).AccessToken)
 
@@ -42,12 +42,12 @@ func TestAuditAuthorityRequireAccount(t *testing.T) {
 	// overwrote auth with tenantAuth and skipped reloading rootAuth, letting
 	// the tenant owner take over this global operator's account.
 	globalShopOp := f.user(t)
-	_, err = f.auth.SetGroupRole(ctx, iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(globalShopOp.ID), rootShopReader)
+	_, err = f.auth.Groups().SetRole(ctx, iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(globalShopOp.ID), rootShopReader)
 	noError(t, err)
 
 	// Victim 2 holds a root:users:read auditor role on root.
 	globalAuditor := f.user(t)
-	_, err = f.auth.SetGroupRole(ctx, iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(globalAuditor.ID), f.rootReader)
+	_, err = f.auth.Groups().SetRole(ctx, iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(globalAuditor.ID), f.rootReader)
 	noError(t, err)
 
 	for _, victim := range []struct {
@@ -58,19 +58,19 @@ func TestAuditAuthorityRequireAccount(t *testing.T) {
 		{"root_auditor", globalAuditor},
 	} {
 		t.Run(victim.name, func(t *testing.T) {
-			if err := f.auth.Ban(ctx, ownerWho, victim.user.ID, iam.Ban{Reason: "escalation"}); !errors.Is(err, iam.ErrAccountAuthorityEscalation) {
+			if err := f.auth.Users().Ban(ctx, ownerWho, victim.user.ID, iam.Ban{Reason: "escalation"}); !errors.Is(err, iam.ErrAccountAuthorityEscalation) {
 				t.Fatalf("tenant owner banned %s: %v, want ErrAccountAuthorityEscalation", victim.name, err)
 			}
-			results, err := f.auth.DeleteUsers(ctx, ownerWho, []string{victim.user.ID})
+			results, err := f.auth.Users().Delete(ctx, ownerWho, []string{victim.user.ID})
 			noError(t, err)
 			if len(results) != 1 || !errors.Is(results[0].Err, iam.ErrAccountAuthorityEscalation) {
 				t.Fatalf("tenant owner deleted %s: %+v, want ErrAccountAuthorityEscalation", victim.name, results)
 			}
 			newName := "hijacked" + strings.ReplaceAll(victim.name, "_", "")
-			if _, err := f.auth.UpdateUser(ctx, ownerWho, victim.user.ID, iam.UserUpdate{Username: &newName}); !errors.Is(err, iam.ErrAccountAuthorityEscalation) {
+			if _, err := f.auth.Users().Update(ctx, ownerWho, victim.user.ID, iam.UserUpdate{Username: &newName}); !errors.Is(err, iam.ErrAccountAuthorityEscalation) {
 				t.Fatalf("tenant owner updated %s: %v, want ErrAccountAuthorityEscalation", victim.name, err)
 			}
-			if _, err := f.auth.RevokeAccountSessions(ctx, ownerWho, victim.user.ID); !errors.Is(err, iam.ErrAccountAuthorityEscalation) {
+			if _, err := f.auth.Sessions().RevokeAll(ctx, ownerWho, victim.user.ID); !errors.Is(err, iam.ErrAccountAuthorityEscalation) {
 				t.Fatalf("tenant owner revoked sessions of %s: %v, want ErrAccountAuthorityEscalation", victim.name, err)
 			}
 		})
@@ -78,8 +78,8 @@ func TestAuditAuthorityRequireAccount(t *testing.T) {
 
 	// Sanity check: the same tenant owner CAN manage an ordinary user in its tenant.
 	ordinary := f.user(t)
-	noError(t, f.auth.Ban(ctx, ownerWho, ordinary.ID, iam.Ban{Reason: "policy"}))
-	noError(t, f.auth.Unban(ctx, ownerWho, ordinary.ID))
+	noError(t, f.auth.Users().Ban(ctx, ownerWho, ordinary.ID, iam.Ban{Reason: "policy"}))
+	noError(t, f.auth.Users().Unban(ctx, ownerWho, ordinary.ID))
 }
 
 // TestAuditCrossTenantGroupIsolation covers S-H5: a ForTenant view cannot read
@@ -97,164 +97,164 @@ func TestAuditCrossTenantGroupIsolation(t *testing.T) {
 	ctx := t.Context()
 
 	tenantA, tenantB := iam.NewTenantID(), iam.NewTenantID()
-	noError(t, f.auth.CreateTenant(ctx, iam.Tenant{ID: tenantA, Slug: "iso-a"}))
-	noError(t, f.auth.CreateTenant(ctx, iam.Tenant{ID: tenantB, Slug: "iso-b"}))
+	noError(t, f.auth.Tenants().Create(ctx, iam.Tenant{ID: tenantA, Slug: "iso-a"}))
+	noError(t, f.auth.Tenants().Create(ctx, iam.Tenant{ID: tenantB, Slug: "iso-b"}))
 	viewA, err := f.auth.ForTenant(ctx, tenantA)
 	noError(t, err)
 	viewB, err := f.auth.ForTenant(ctx, tenantB)
 	noError(t, err)
 
-	userA, err := viewA.CreateUser(ctx, iam.NewUser{Email: "user-a@example.com", Username: "userisoa", Password: authtest.Password, EmailVerified: true})
+	userA, err := viewA.Users().Create(ctx, iam.NewUser{Email: "user-a@example.com", Username: "userisoa", Password: authtest.Password, EmailVerified: true})
 	noError(t, err)
-	userB, err := viewB.CreateUser(ctx, iam.NewUser{Email: "user-b@example.com", Username: "userisob", Password: authtest.Password, EmailVerified: true})
+	userB, err := viewB.Users().Create(ctx, iam.NewUser{Email: "user-b@example.com", Username: "userisob", Password: authtest.Password, EmailVerified: true})
 	noError(t, err)
 	subA, subB := iam.UserSubject(userA.ID), iam.UserSubject(userB.ID)
 
-	groupA, err := viewA.CreateGroup(ctx, iam.NewGroup{Persona: oauthShop.Persona, Owner: &subA})
+	groupA, err := viewA.Groups().Create(ctx, iam.NewGroup{Persona: oauthShop.Persona, Owner: &subA})
 	noError(t, err)
-	groupB, err := viewB.CreateGroup(ctx, iam.NewGroup{Persona: oauthShop.Persona, Owner: &subB})
+	groupB, err := viewB.Groups().Create(ctx, iam.NewGroup{Persona: oauthShop.Persona, Owner: &subB})
 	noError(t, err)
 	refA, refB := iam.GroupByID(groupA.ID), iam.GroupByID(groupB.ID)
 
 	// Populate groupB with API key, custom role, OAuth client, remote app, invitation.
 	sys := iam.SystemIdentity()
-	keyB, err := viewB.CreateAPIKey(ctx, sys, refB, iam.NewAPIKey{Name: "b-key", Role: oauthShopReader})
+	keyB, err := viewB.APIKeys().Create(ctx, sys, refB, iam.NewAPIKey{Name: "b-key", Role: oauthShopReader})
 	noError(t, err)
-	customRoleB, err := viewB.CreateGroupRole(ctx, sys, refB, iam.NewGroupRole{Name: "helper", Permissions: []iam.Perm{oauthShop.Permission("items", "read")}})
+	customRoleB, err := viewB.Groups().CreateRole(ctx, sys, refB, iam.NewGroupRole{Name: "helper", Permissions: []iam.Perm{oauthShop.Permission("items", "read")}})
 	noError(t, err)
-	oauthB, err := viewB.CreateGroupOAuthClient(ctx, sys, refB, iam.NewOAuthClient{
+	oauthB, err := viewB.OAuth().CreateClient(ctx, sys, refB, iam.NewOAuthClient{
 		ClientName:              "B App",
 		RedirectURIs:            []string{"https://b.example/callback"},
 		TokenEndpointAuthMethod: iam.OAuthClientSecretBasic,
 		Scope:                   "openid",
 	})
 	noError(t, err)
-	appB, err := viewB.UpsertRemoteApplication(ctx, sys, refB, iam.RemoteApplication{
+	appB, err := viewB.RemoteApps().Upsert(ctx, sys, refB, iam.RemoteApplication{
 		Issuer:  "https://remote-b.example",
 		JWKSURI: "https://remote-b.example/.well-known/jwks.json",
 		Enabled: true,
 	})
 	noError(t, err)
-	invB, err := viewB.CreateInvitation(ctx, sys, refB, iam.NewInvitation{Role: oauthShopReader})
+	invB, err := viewB.Invitations().Create(ctx, sys, refB, iam.NewInvitation{Role: oauthShopReader})
 	noError(t, err)
 
-	// Also test a soft-deleted groupB2's remote app via viewA.RemoteApplication.
-	groupB2, err := viewB.CreateGroup(ctx, iam.NewGroup{Persona: oauthShop.Persona})
+	// Also test a soft-deleted groupB2's remote app via viewA.RemoteApps().Get.
+	groupB2, err := viewB.Groups().Create(ctx, iam.NewGroup{Persona: oauthShop.Persona})
 	noError(t, err)
-	appBDeleted, err := viewB.UpsertRemoteApplication(ctx, sys, iam.GroupByID(groupB2.ID), iam.RemoteApplication{
+	appBDeleted, err := viewB.RemoteApps().Upsert(ctx, sys, iam.GroupByID(groupB2.ID), iam.RemoteApplication{
 		Issuer:  "https://remote-b-deleted.example",
 		JWKSURI: "https://remote-b-deleted.example/.well-known/jwks.json",
 		Enabled: true,
 	})
 	noError(t, err)
-	noError(t, viewB.DeleteGroup(ctx, iam.GroupByID(groupB2.ID)))
+	noError(t, viewB.Groups().Delete(ctx, iam.GroupByID(groupB2.ID)))
 
 	// Every group-scoped read & mutation via viewA targeting groupB must fail closed.
 	t.Run("native_for_tenant_blocks_cross_tenant_groups", func(t *testing.T) {
-		if _, err := viewA.SetGroupRole(ctx, sys, refB, subA, oauthShopReader); !errors.Is(err, iam.ErrGroupNotFound) {
+		if _, err := viewA.Groups().SetRole(ctx, sys, refB, subA, oauthShopReader); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("SetGroupRole cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if err := viewA.RemoveGroupMember(ctx, sys, refB, subB); !errors.Is(err, iam.ErrGroupNotFound) {
+		if err := viewA.Groups().RemoveMember(ctx, sys, refB, subB); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("RemoveGroupMember cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := viewA.CreateGroupRole(ctx, sys, refB, iam.NewGroupRole{Name: "intruder", Permissions: []iam.Perm{oauthShop.Permission("items", "read")}}); !errors.Is(err, iam.ErrGroupNotFound) {
+		if _, err := viewA.Groups().CreateRole(ctx, sys, refB, iam.NewGroupRole{Name: "intruder", Permissions: []iam.Perm{oauthShop.Permission("items", "read")}}); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("CreateGroupRole cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := viewA.UpdateGroupRole(ctx, sys, refB, customRoleB.Name, iam.GroupRoleUpdate{Permissions: []iam.Perm{oauthShop.Permission("items", "read")}}); !errors.Is(err, iam.ErrGroupNotFound) {
+		if _, err := viewA.Groups().UpdateRole(ctx, sys, refB, customRoleB.Name, iam.GroupRoleUpdate{Permissions: []iam.Perm{oauthShop.Permission("items", "read")}}); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("UpdateGroupRole cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if err := viewA.DeleteGroupRole(ctx, sys, refB, customRoleB.Name); !errors.Is(err, iam.ErrGroupNotFound) {
+		if err := viewA.Groups().DeleteRole(ctx, sys, refB, customRoleB.Name); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("DeleteGroupRole cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := viewA.CreateAPIKey(ctx, sys, refB, iam.NewAPIKey{Name: "stolen", Role: oauthShopReader}); !errors.Is(err, iam.ErrGroupNotFound) {
+		if _, err := viewA.APIKeys().Create(ctx, sys, refB, iam.NewAPIKey{Name: "stolen", Role: oauthShopReader}); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("CreateAPIKey cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := viewA.ListAPIKeys(ctx, refB, iam.PageRequest{}); !errors.Is(err, iam.ErrGroupNotFound) {
+		if _, err := viewA.APIKeys().List(ctx, refB, iam.PageRequest{}); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("ListAPIKeys cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if err := viewA.RevokeAPIKey(ctx, sys, refB, keyB.APIKey.ID); !errors.Is(err, iam.ErrGroupNotFound) {
+		if err := viewA.APIKeys().Revoke(ctx, sys, refB, keyB.APIKey.ID); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("RevokeAPIKey cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := viewA.CreateGroupOAuthClient(ctx, sys, refB, iam.NewOAuthClient{
+		if _, err := viewA.OAuth().CreateClient(ctx, sys, refB, iam.NewOAuthClient{
 			ClientName: "Cross", RedirectURIs: []string{"https://evil.example/cb"}, TokenEndpointAuthMethod: iam.OAuthClientNone, Scope: "openid",
 		}); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("CreateGroupOAuthClient cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := viewA.GroupOAuthClients(ctx, refB); !errors.Is(err, iam.ErrGroupNotFound) {
+		if _, err := viewA.OAuth().ListClients(ctx, refB); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("GroupOAuthClients cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := viewA.GroupOAuthClient(ctx, refB, oauthB.ClientID); !errors.Is(err, iam.ErrGroupNotFound) {
+		if _, err := viewA.OAuth().GetClient(ctx, refB, oauthB.ClientID); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("GroupOAuthClient cross-tenant = %v, want ErrGroupNotFound", err)
 		}
 		disabled := true
-		if _, err := viewA.UpdateGroupOAuthClient(ctx, sys, refB, oauthB.ClientID, iam.OAuthClientUpdate{Disabled: &disabled}); !errors.Is(err, iam.ErrGroupNotFound) {
+		if _, err := viewA.OAuth().UpdateClient(ctx, sys, refB, oauthB.ClientID, iam.OAuthClientUpdate{Disabled: &disabled}); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("UpdateGroupOAuthClient cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := viewA.RotateGroupOAuthClientSecret(ctx, sys, refB, oauthB.ClientID); !errors.Is(err, iam.ErrGroupNotFound) {
+		if _, err := viewA.OAuth().RotateClientSecret(ctx, sys, refB, oauthB.ClientID); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("RotateGroupOAuthClientSecret cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if err := viewA.DeleteGroupOAuthClient(ctx, sys, refB, oauthB.ClientID); !errors.Is(err, iam.ErrGroupNotFound) {
+		if err := viewA.OAuth().DeleteClient(ctx, sys, refB, oauthB.ClientID); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("DeleteGroupOAuthClient cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := viewA.UpsertRemoteApplication(ctx, sys, refB, iam.RemoteApplication{
+		if _, err := viewA.RemoteApps().Upsert(ctx, sys, refB, iam.RemoteApplication{
 			Issuer: "https://evil-b.example", JWKSURI: "https://evil-b.example/jwks.json", Enabled: true,
 		}); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("UpsertRemoteApplication cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if err := viewA.DeleteRemoteApplication(ctx, sys, refB, appB.ID); !errors.Is(err, iam.ErrGroupNotFound) {
+		if err := viewA.RemoteApps().Delete(ctx, sys, refB, appB.ID); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("DeleteRemoteApplication cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := viewA.ListRemoteApplications(ctx, refB, iam.PageRequest{}); !errors.Is(err, iam.ErrGroupNotFound) {
+		if _, err := viewA.RemoteApps().List(ctx, refB, iam.PageRequest{}); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("ListRemoteApplications cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if err := viewA.DeclareRemoteApplications(ctx, refB, nil); !errors.Is(err, iam.ErrGroupNotFound) {
+		if err := viewA.RemoteApps().Declare(ctx, refB, nil); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("DeclareRemoteApplications cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := viewA.RemoteApplication(ctx, iam.AppByID(appB.ID)); !errors.Is(err, iam.ErrRemoteApplicationNotFound) {
+		if _, err := viewA.RemoteApps().Get(ctx, iam.AppByID(appB.ID)); !errors.Is(err, iam.ErrRemoteApplicationNotFound) {
 			t.Fatalf("RemoteApplication(by ID) cross-tenant = %v, want ErrRemoteApplicationNotFound", err)
 		}
-		if _, err := viewA.RemoteApplication(ctx, iam.AppByIssuer(appB.Issuer)); !errors.Is(err, iam.ErrRemoteApplicationNotFound) {
+		if _, err := viewA.RemoteApps().Get(ctx, iam.AppByIssuer(appB.Issuer)); !errors.Is(err, iam.ErrRemoteApplicationNotFound) {
 			t.Fatalf("RemoteApplication(by Issuer) cross-tenant = %v, want ErrRemoteApplicationNotFound", err)
 		}
-		if _, err := viewA.RemoteApplication(ctx, iam.AppByID(appBDeleted.ID)); !errors.Is(err, iam.ErrRemoteApplicationNotFound) {
+		if _, err := viewA.RemoteApps().Get(ctx, iam.AppByID(appBDeleted.ID)); !errors.Is(err, iam.ErrRemoteApplicationNotFound) {
 			t.Fatalf("RemoteApplication(deleted group) cross-tenant = %v, want ErrRemoteApplicationNotFound", err)
 		}
-		if _, err := viewA.RemoteUserRoles(ctx, refB); !errors.Is(err, iam.ErrGroupNotFound) {
+		if _, err := viewA.RemoteApps().UserRoles(ctx, refB); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("RemoteUserRoles cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if err := viewA.RemoveRemoteUserRole(ctx, sys, refB, iam.NewTenantID().String()); !errors.Is(err, iam.ErrGroupNotFound) {
+		if err := viewA.RemoteApps().RemoveUserRole(ctx, sys, refB, iam.NewTenantID().String()); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("RemoveRemoteUserRole cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := viewA.CreateInvitation(ctx, sys, refB, iam.NewInvitation{Role: oauthShopReader}); !errors.Is(err, iam.ErrGroupNotFound) {
+		if _, err := viewA.Invitations().Create(ctx, sys, refB, iam.NewInvitation{Role: oauthShopReader}); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("CreateInvitation cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := viewA.ListInvitations(ctx, refB, iam.PageRequest{}); !errors.Is(err, iam.ErrGroupNotFound) {
+		if _, err := viewA.Invitations().List(ctx, refB, iam.PageRequest{}); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("ListInvitations cross-tenant = %v, want ErrGroupNotFound", err)
 		}
-		if err := viewA.RevokeInvitation(ctx, sys, refB, invB.Invitation.ID); !errors.Is(err, iam.ErrGroupNotFound) {
+		if err := viewA.Invitations().Revoke(ctx, sys, refB, invB.Invitation.ID); !errors.Is(err, iam.ErrGroupNotFound) {
 			t.Fatalf("RevokeInvitation cross-tenant = %v, want ErrGroupNotFound", err)
 		}
 
 		// Sanity: own tenant groupA and root remain accessible through viewA,
 		// and viewB still sees its untouched resources.
-		if _, err := viewA.ListAPIKeys(ctx, refA, iam.PageRequest{}); err != nil {
+		if _, err := viewA.APIKeys().List(ctx, refA, iam.PageRequest{}); err != nil {
 			t.Fatalf("ListAPIKeys own group = %v", err)
 		}
-		if _, err := viewA.ListInvitations(ctx, iam.RootGroup(), iam.PageRequest{}); err != nil {
+		if _, err := viewA.Invitations().List(ctx, iam.RootGroup(), iam.PageRequest{}); err != nil {
 			t.Fatalf("ListInvitations root via viewA = %v", err)
 		}
-		if got, err := viewB.RemoteApplication(ctx, iam.AppByID(appB.ID)); err != nil || got.ID != appB.ID {
+		if got, err := viewB.RemoteApps().Get(ctx, iam.AppByID(appB.ID)); err != nil || got.ID != appB.ID {
 			t.Fatalf("viewB lost its own app: %+v, %v", got, err)
 		}
-		if got, err := viewB.RemoteApplication(ctx, iam.AppByID(appBDeleted.ID)); err != nil || got.ID != appBDeleted.ID {
+		if got, err := viewB.RemoteApps().Get(ctx, iam.AppByID(appBDeleted.ID)); err != nil || got.ID != appBDeleted.ID {
 			t.Fatalf("viewB lost its deleted-group app: %+v, %v", got, err)
 		}
 	})
 
 	t.Run("http_group_handler_blocks_cross_tenant_group_even_for_root_owner", func(t *testing.T) {
-		rootA, err := viewA.CreateUser(ctx, iam.NewUser{Email: "root-a@example.com", Username: "rootisoa", Password: authtest.Password, EmailVerified: true})
+		rootA, err := viewA.Users().Create(ctx, iam.NewUser{Email: "root-a@example.com", Username: "rootisoa", Password: authtest.Password, EmailVerified: true})
 		noError(t, err)
-		_, err = f.auth.SetGroupRole(ctx, sys, iam.RootGroup(), iam.UserSubject(rootA.ID), iam.RootPersona().OwnerRole())
+		_, err = f.auth.Groups().SetRole(ctx, sys, iam.RootGroup(), iam.UserSubject(rootA.ID), iam.RootPersona().OwnerRole())
 		noError(t, err)
 
 		srvA := httptest.NewServer(viewA.Handler())
@@ -287,9 +287,9 @@ func TestAuditTenantGroupStepUp(t *testing.T) {
 	owner := f.user(t)
 	mate := f.user(t)
 	tenantRef := iam.GroupByID(f.tenant.String())
-	_, err := f.auth.SetGroupRole(ctx, iam.SystemIdentity(), tenantRef, iam.UserSubject(owner.ID), iam.TenantPersona().OwnerRole())
+	_, err := f.auth.Groups().SetRole(ctx, iam.SystemIdentity(), tenantRef, iam.UserSubject(owner.ID), iam.TenantPersona().OwnerRole())
 	noError(t, err)
-	_, err = f.auth.SetGroupRole(ctx, iam.SystemIdentity(), tenantRef, iam.UserSubject(mate.ID), f.tenantReader)
+	_, err = f.auth.Groups().SetRole(ctx, iam.SystemIdentity(), tenantRef, iam.UserSubject(mate.ID), f.tenantReader)
 	noError(t, err)
 
 	fresh := f.signIn(t, owner).AccessToken
@@ -326,19 +326,19 @@ func TestAuditMePermissionsOracle(t *testing.T) {
 	ctx := t.Context()
 
 	otherID := iam.NewTenantID()
-	noError(t, f.auth.CreateTenant(ctx, iam.Tenant{ID: otherID, Slug: "oracle-other"}))
+	noError(t, f.auth.Tenants().Create(ctx, iam.Tenant{ID: otherID, Slug: "oracle-other"}))
 	other, err := f.auth.ForTenant(ctx, otherID)
 	noError(t, err)
 
-	groupA, err := f.auth.CreateGroup(ctx, iam.NewGroup{Persona: f.shop.Persona})
+	groupA, err := f.auth.Groups().Create(ctx, iam.NewGroup{Persona: f.shop.Persona})
 	noError(t, err)
-	groupB, err := other.CreateGroup(ctx, iam.NewGroup{Persona: f.shop.Persona})
+	groupB, err := other.Groups().Create(ctx, iam.NewGroup{Persona: f.shop.Persona})
 	noError(t, err)
 
 	stranger := f.user(t)
 	strangerTok := f.signIn(t, stranger).AccessToken
 	member := f.user(t)
-	_, err = f.auth.SetGroupRole(ctx, iam.SystemIdentity(), iam.GroupByID(groupA.ID), iam.UserSubject(member.ID), f.reader)
+	_, err = f.auth.Groups().SetRole(ctx, iam.SystemIdentity(), iam.GroupByID(groupA.ID), iam.UserSubject(member.ID), f.reader)
 	noError(t, err)
 	memberTok := f.signIn(t, member).AccessToken
 	_, rootTok := f.rootOwner(t)
@@ -419,7 +419,7 @@ func TestAuditSelfDeletionCheckFailClosed(t *testing.T) {
 	// falling through to withAccountMutation (which returns raw context.Canceled).
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	results, err := f.auth.DeleteUsers(cancelled, who, []string{u.ID})
+	results, err := f.auth.Users().Delete(cancelled, who, []string{u.ID})
 	noError(t, err)
 	if len(results) != 1 || results[0].Err == nil {
 		t.Fatalf("expected failure on cancelled self-delete, got %+v", results)
@@ -433,7 +433,7 @@ func TestAuditSelfDeletionCheckFailClosed(t *testing.T) {
 	}
 
 	// On a live context, DeletionCheck runs and refuses deletion cleanly.
-	results, err = f.auth.DeleteUsers(t.Context(), who, []string{u.ID})
+	results, err = f.auth.Users().Delete(t.Context(), who, []string{u.ID})
 	noError(t, err)
 	if len(results) != 1 || !errors.Is(results[0].Err, iam.ErrDeletionRefused) {
 		t.Fatalf("live self-delete = %+v, want ErrDeletionRefused", results)
@@ -441,7 +441,7 @@ func TestAuditSelfDeletionCheckFailClosed(t *testing.T) {
 	if !checked {
 		t.Fatal("DeletionCheck was not invoked")
 	}
-	live, err := f.auth.User(t.Context(), iam.UserByID(u.ID))
+	live, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 	noError(t, err)
 	if live.DeletedAt != nil {
 		t.Fatal("refused self-delete soft-deleted the user")
@@ -588,7 +588,7 @@ func TestAuditPasskeyClonePersistenceAndDeleteLock(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				_, grantErr = f.auth.SetGroupRole(ctx, iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(u.ID), mfaRole)
+				_, grantErr = f.auth.Groups().SetRole(ctx, iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(u.ID), mfaRole)
 			}()
 			close(start)
 			wg.Wait()
@@ -597,7 +597,7 @@ func TestAuditPasskeyClonePersistenceAndDeleteLock(t *testing.T) {
 			if delStatus == http.StatusNoContent && grantErr == nil {
 				t.Fatal("DeletePasskey and MFA-required SetGroupRole both succeeded concurrently, breaking the MFA invariant")
 			}
-			roles, err := f.auth.GroupRoles(ctx, iam.RootGroup(), []iam.Subject{iam.UserSubject(u.ID)})
+			roles, err := f.auth.Groups().Roles(ctx, iam.RootGroup(), []iam.Subject{iam.UserSubject(u.ID)})
 			noError(t, err)
 			var remaining int
 			noError(t, f.pool.QueryRow(ctx,

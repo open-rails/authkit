@@ -130,7 +130,7 @@ func (s *Schema) compilePersona(name iam.Persona, spec PersonaSpec) (Persona, er
 		}
 		matched := false
 		for _, perm := range p.Permissions {
-			if perm.Matches(pattern) {
+			if pattern.Covers(perm) {
 				matched = true
 				if !slices.Contains(s.mfa, perm) {
 					s.mfa = append(s.mfa, perm)
@@ -162,7 +162,7 @@ func Catalog(spec PersonaSpec) []iam.Perm {
 func Expand(catalog, grants []iam.Perm) []iam.Perm {
 	out := []iam.Perm{}
 	for _, p := range catalog {
-		if slices.ContainsFunc(grants, p.Matches) {
+		if slices.ContainsFunc(grants, func(g iam.Perm) bool { return g.Covers(p) }) {
 			out = append(out, p)
 		}
 	}
@@ -301,7 +301,7 @@ func (s *Schema) validRoleGrant(persona iam.Persona, pattern iam.Perm) error {
 		return fmt.Errorf("grant %q names unknown persona %q", pattern, target)
 	}
 	for _, perm := range p.Permissions {
-		if perm.Matches(pattern) {
+		if pattern.Covers(perm) {
 			return nil
 		}
 	}
@@ -330,7 +330,7 @@ func (s *Schema) RequiresMFA(grants []string) bool {
 // Covers reports whether any grant pattern covers the concrete perm.
 func Covers(grants []string, perm iam.Perm) bool {
 	for _, g := range grants {
-		if perm.Matches(ident.Perm(g)) {
+		if ident.Perm(g).Covers(perm) {
 			return true
 		}
 	}

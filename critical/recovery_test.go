@@ -35,7 +35,7 @@ func TestCriticalRecovery(t *testing.T) {
 		u.Password = changed
 		f.signIn(t, u)
 		phone := "+12025550177"
-		p, err := f.auth.CreateUser(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "smsresetperson", Password: authtest.Password})
+		p, err := f.auth.Users().Create(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "smsresetperson", Password: authtest.Password})
 		noError(t, err)
 		proof = f.resetProof(t, phone)
 		f.call(t, "POST", "/password/reset/confirm", "", map[string]string{"token": proof, "new_password": changed}).want(t, http.StatusNoContent, "")
@@ -74,7 +74,7 @@ func TestCriticalRecovery(t *testing.T) {
 		session := f.signIn(t, u)
 		newEmail := "changed-contact@example.com"
 		challenge := challengeOf(t, f.call(t, "PUT", "/me/email", session.AccessToken, map[string]string{"email": newEmail}))
-		before, err := f.auth.User(t.Context(), iam.UserByID(u.ID))
+		before, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if before.Email == nil || *before.Email != u.Email {
 			t.Fatal("unconfirmed contact replaced the current address")
@@ -88,14 +88,14 @@ func TestCriticalRecovery(t *testing.T) {
 		phone := "+12025550178"
 		challenge = challengeOf(t, f.call(t, "PUT", "/me/phone", session.AccessToken, map[string]string{"phone_number": phone}))
 		f.confirmCode(t, "/verify/confirm", session.AccessToken, codeProof{f.out.Last(t, iam.MessageVerification, phone), challenge}).want(t, http.StatusNoContent, "")
-		got, err := f.auth.User(t.Context(), iam.UserByID(u.ID))
+		got, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if got.Email == nil || *got.Email != newEmail || !got.EmailVerified || got.Phone == nil || *got.Phone != phone || !got.PhoneVerified {
 			t.Fatal("contact confirmation has the wrong public account state")
 		}
 		session = f.signIn(t, u)
 		f.call(t, "DELETE", "/me/phone", session.AccessToken, nil).want(t, http.StatusNoContent, "")
-		got, err = f.auth.User(t.Context(), iam.UserByID(u.ID))
+		got, err = f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if got.Phone != nil || got.Email == nil || *got.Email != newEmail {
 			t.Fatal("phone removal damaged the remaining recovery contact")
@@ -127,7 +127,7 @@ func TestCriticalRecovery(t *testing.T) {
 		winners := 0
 		for i, r := range results {
 			noError(t, errs[i])
-			user, err := f.auth.User(t.Context(), iam.UserByID(users[i].ID))
+			user, err := f.auth.Users().Get(t.Context(), iam.UserByID(users[i].ID))
 			noError(t, err)
 			if r.status == http.StatusNoContent {
 				winners++
@@ -183,17 +183,17 @@ func TestCriticalRecovery(t *testing.T) {
 		tokensFrom(t, g.call(t, "POST", "/account/recovery/confirm", "", map[string]string{"token": recovery.Recovery.Token}), u.ID)
 		g.call(t, "POST", "/account/recovery/confirm", "", map[string]string{"token": recovery.Recovery.Token}).want(t, http.StatusUnauthorized, "invalid_credentials")
 		g.signIn(t, u)
-		result, err := g.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{u.ID})
+		result, err := g.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{u.ID})
 		noError(t, err)
 		if len(result) != 1 || result[0].Err != nil {
 			t.Fatalf("admin deletion failed: %+v", result)
 		}
 		g.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}).want(t, http.StatusUnauthorized, "account_disabled")
-		_, err = g.auth.User(t.Context(), iam.UserByID(u.ID))
+		_, err = g.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		if !errors.Is(err, iam.ErrUserNotFound) {
 			t.Fatal("admin-deleted account remained in active reads")
 		}
-		result, err = g.auth.RestoreUsers(t.Context(), iam.SystemIdentity(), []string{u.ID})
+		result, err = g.auth.Users().Restore(t.Context(), iam.SystemIdentity(), []string{u.ID})
 		noError(t, err)
 		if len(result) != 1 || result[0].Err != nil {
 			t.Fatalf("authorized restore failed: %+v", result)
@@ -202,11 +202,11 @@ func TestCriticalRecovery(t *testing.T) {
 	})
 	t.Run("AK-J06-C06_last_native_recovery_contact_cannot_be_removed", func(t *testing.T) {
 		const phone = "+12025550179"
-		u, err := f.auth.CreateUser(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "phoneonlyrecovery"})
+		u, err := f.auth.Users().Create(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "phoneonlyrecovery"})
 		noError(t, err)
 		tokens := tokensFrom(t, f.confirmCode(t, "/passwordless/confirm", "", f.passwordlessProof(t, phone, "login")), u.ID)
 		f.call(t, "DELETE", "/me/phone", tokens.AccessToken, nil).want(t, http.StatusConflict, "cannot_remove_last_contact")
-		user, err := f.auth.User(t.Context(), iam.UserByID(u.ID))
+		user, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if user.Phone == nil || *user.Phone != phone || !user.PhoneVerified {
 			t.Fatal("refused unlink removed the last recovery contact")

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/open-rails/authkit/config"
 	"github.com/open-rails/authkit/internal/engine"
 )
 
@@ -12,7 +13,8 @@ import (
 // and errors.As. Run Migrate explicitly before starting the application.
 var ErrMigrationsRequired = engine.ErrMigrationsRequired
 
-type MigrationOptions = engine.MigrationOptions
+// MigrationOptions configure Migrate.
+type MigrationOptions = config.MigrationOptions
 
 // Migrate explicitly prepares AuthKit's and River's schemas without building
 // an AuthKit runtime. It applies migrations even when SkipMigrations is true;

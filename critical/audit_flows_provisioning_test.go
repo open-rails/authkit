@@ -92,7 +92,7 @@ func TestAuditProvisioningSelectedPreservedOnReregistration(t *testing.T) {
 
 	unselected := f.user(t)
 	selected := f.user(t)
-	noError(t, f.auth.ProvisionUsers(ctx, "directory", []string{selected.ID}))
+	noError(t, f.auth.Provisioning().ProvisionUsers(ctx, "directory", []string{selected.ID}))
 	target.await(t, selected.ID)
 
 	// Simulate an older-config replica pruning the target row from provisioning_targets.
@@ -133,7 +133,7 @@ func TestAuditProvisioningBlocksRedirectsAndNonLoopbackHTTP(t *testing.T) {
 	fBad := newFixture(t, authtest.WithConfig(func(c *authkit.Config) {
 		c.Provisioning = []authkit.ProvisioningTarget{{Name: "insecure", URL: "http://partner.example/scim/v2", BearerToken: "secret"}}
 	}))
-	targets, err := fBad.auth.ProvisioningTargets(t.Context())
+	targets, err := fBad.auth.Provisioning().Targets(t.Context())
 	noError(t, err)
 	if len(targets) != 1 || targets[0].LastError == nil || !strings.Contains(*targets[0].LastError, "https") {
 		t.Fatalf("expected non-loopback http provisioning target to be refused, got %+v", targets)
@@ -169,7 +169,7 @@ func TestAuditProvisioningBlocksRedirectsAndNonLoopbackHTTP(t *testing.T) {
 		if redirHits.Load() == 0 {
 			return false
 		}
-		ts, err := f.auth.ProvisioningTargets(t.Context())
+		ts, err := f.auth.Provisioning().Targets(t.Context())
 		noError(t, err)
 		return len(ts) == 1 && ts[0].FailingSince != nil
 	})
@@ -249,7 +249,7 @@ func TestAuditDeviceKeyEnrollmentRejectsBannedUserAfterBegin(t *testing.T) {
 	noError(t, err)
 	code1 := f.out.Last(t, iam.MessageVerification, raceEmail).Code
 
-	raceUser, err := f.auth.CreateUser(t.Context(), iam.NewUser{
+	raceUser, err := f.auth.Users().Create(t.Context(), iam.NewUser{
 		Email: raceEmail, EmailVerified: true, Username: "deviceracemfa", Password: authtest.Password,
 	})
 	noError(t, err)
@@ -259,7 +259,7 @@ func TestAuditDeviceKeyEnrollmentRejectsBannedUserAfterBegin(t *testing.T) {
 	if _, err := machine.FinishEnrollment(t.Context(), e1, priv1, code1, ""); err == nil {
 		t.Fatal("device key enrolled without MFA on account created with MFA after Begin")
 	}
-	keys, err := f.auth.DeviceKeys(t.Context(), raceUser.ID)
+	keys, err := f.auth.Sessions().DeviceKeys(t.Context(), raceUser.ID)
 	noError(t, err)
 	if len(keys) != 0 {
 		t.Fatalf("expected 0 device keys after refused race enrollment, got %d", len(keys))
@@ -272,12 +272,12 @@ func TestAuditDeviceKeyEnrollmentRejectsBannedUserAfterBegin(t *testing.T) {
 	e2, err := machine.BeginEnrollment(t.Context(), u.Email, pub2, "banned-key")
 	noError(t, err)
 	code2 := f.out.Last(t, iam.MessageVerification, u.Email).Code
-	noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))
+	noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))
 
 	if _, err := machine.FinishEnrollment(t.Context(), e2, priv2, code2, ""); err == nil {
 		t.Fatal("banned user enrolled a device key")
 	}
-	keys, err = f.auth.DeviceKeys(t.Context(), u.ID)
+	keys, err = f.auth.Sessions().DeviceKeys(t.Context(), u.ID)
 	noError(t, err)
 	if len(keys) != 0 {
 		t.Fatalf("expected 0 device keys for banned user, got %d", len(keys))
@@ -378,7 +378,7 @@ func TestAuditOAuthRefreshEnforcesLiveMFA(t *testing.T) {
 	// Now require MFA on the account: the non-MFA session must NOT continue
 	// minting RFC 9068 tokens on refresh.
 	requireMFA := true
-	_, err = as.Client.UpdateUser(t.Context(), iam.SystemIdentity(), u.ID, iam.UserUpdate{MFARequired: &requireMFA})
+	_, err = as.Client.Users().Update(t.Context(), iam.SystemIdentity(), u.ID, iam.UserUpdate{MFARequired: &requireMFA})
 	noError(t, err)
 
 	status, raw = as.Token(t, authtest.TokenRequest{

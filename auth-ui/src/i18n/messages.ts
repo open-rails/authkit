@@ -90,6 +90,10 @@ function lookup(messages: AuthUiMessages, key: string): string | undefined {
 
 export interface Translator {
   messages: AuthUiMessages
+  /** Active language tag supplied to `AuthUiProvider` or `AdminRoot`, if any. */
+  language?: string
+  /** Host translation override, preserved across nested providers. */
+  hostT?: AuthUiTranslate
   t(key: MessageKey, vars?: MessageVars): string
   /** Message for an AuthKit error, error code, or thrown value. */
   error(error: unknown, vars?: MessageVars): string
@@ -113,7 +117,8 @@ function serverMessage(error: unknown): string | undefined {
 
 export function createTranslator(
   messages: AuthUiMessages,
-  hostT?: AuthUiTranslate
+  hostT?: AuthUiTranslate,
+  language?: string
 ): Translator {
   const translate = (key: string, vars?: MessageVars): string | undefined => {
     const hosted = hostT?.(key, vars)
@@ -123,6 +128,8 @@ export function createTranslator(
   }
   return {
     messages,
+    language,
+    hostT,
     t: (key, vars) => translate(key, vars) ?? key,
     error(error, vars) {
       const code = transportFailure(error) ?? errorCode(error)

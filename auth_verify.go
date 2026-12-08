@@ -11,37 +11,53 @@ import (
 	"github.com/open-rails/authkit/verify"
 )
 
-// Request authentication. The Client is a verify.Authority for
-// the Issuer: pass it to verify.Required,
-// verify.RequirePermission and the adapters. NewVerifier builds one for a
-// host resource server's own audiences.
+// Request authentication. Both Client and TenantClient are verify.Authority
+// implementations for the Issuer: pass either to verify.Required,
+// verify.RequirePermission and the adapters. NewVerifier builds one for a host
+// resource server's own audiences.
 
 // VerifyRequest authenticates r: one of this deployment's API keys or a
-// token it issued. Its tokens are verified statelessly, so a token outlives its revoked session
-// until it expires; CheckSession and the live gates (verify.RequireSession,
-// RequirePermission, Sensitive) check it.
+// token it issued. Its tokens are verified statelessly, so a token outlives its
+// revoked session until it expires; CheckSession and the live gates
+// (verify.RequireSession, RequirePermission, Sensitive) check it.
 func (a *Client) VerifyRequest(r *http.Request) (verify.Claims, error) {
-	return a.engine.VerifyRequest(r)
+	return a.scope.engine.VerifyRequest(r)
 }
 
-// Verify is VerifyRequest for a token detached from any request (a
-// WebSocket message, a queue job).
+// VerifyRequest is Client.VerifyRequest for this TenantClient.
+func (t *TenantClient) VerifyRequest(r *http.Request) (verify.Claims, error) {
+	return t.scope.engine.VerifyRequest(r)
+}
+
+// Verify is VerifyRequest for a token detached from any request (a WebSocket
+// message, a queue job).
 func (a *Client) Verify(ctx context.Context, token string) (verify.Claims, error) {
-	return a.engine.Verify(ctx, token)
+	return a.scope.engine.Verify(ctx, token)
+}
+
+// Verify is Client.Verify for this TenantClient.
+func (t *TenantClient) Verify(ctx context.Context, token string) (verify.Claims, error) {
+	return t.scope.engine.Verify(ctx, token)
 }
 
 // AuthenticateRequest is r's authkit/auth Verified request, whose Can checks
-// permissions live (verify.AuthenticateRequest: behind a gate over the
-// Client it reuses the gate's verification).
+// permissions live (verify.AuthenticateRequest: behind a gate over the Client
+// it reuses the gate's verification).
 func (a *Client) AuthenticateRequest(ctx context.Context, r *http.Request) (auth.Verified, error) {
 	return verify.AuthenticateRequest(ctx, a, r)
 }
 
+// AuthenticateRequest is Client.AuthenticateRequest for this TenantClient.
+func (t *TenantClient) AuthenticateRequest(ctx context.Context, r *http.Request) (auth.Verified, error) {
+	return verify.AuthenticateRequest(ctx, t, r)
+}
+
 // NewVerifier builds a Verifier for a host resource server in this process:
-// this deployment's API keys and tokens, for audiences. DPoP proofs are spent once in AuthKit's replay store and
-// checked against verify.WithPublicURL (default: the issuer's origin).
+// this deployment's API keys and tokens, for audiences. DPoP proofs are spent
+// once in AuthKit's replay store and checked against verify.WithPublicURL
+// (default: the issuer's origin).
 func (a *Client) NewVerifier(audiences []string, opts ...verify.VerifierOption) (*Verifier, error) {
-	v, err := a.engine.NewAuthenticator(audiences, opts...)
+	v, err := a.scope.engine.NewAuthenticator(audiences, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -50,9 +66,8 @@ func (a *Client) NewVerifier(audiences []string, opts ...verify.VerifierOption) 
 
 // Verifier is a Client's verifier for a host resource server's audiences
 // (Client.NewVerifier), a verify.Authority like the Client: it reads API
-// keys from AuthKit's database, and its live gates
-// check sessions and permissions through the Client. It applies no 2FA
-// policy.
+// keys from AuthKit's database, and its live gates check sessions and
+// permissions through the Client. It applies no 2FA policy.
 type Verifier struct {
 	client *Client
 	auth   *engine.Authenticator
@@ -109,5 +124,10 @@ func (v *Verifier) CheckRecentSignIn(ctx context.Context, cl verify.Claims) erro
 // The caller compares the audience, nonce and auth_time it expects. Any
 // refusal is iam.ErrInvalidIDToken.
 func (a *Client) VerifyIDToken(ctx context.Context, raw string) (iam.IDToken, error) {
-	return a.engine.VerifyIDToken(ctx, raw)
+	return a.scope.engine.VerifyIDToken(ctx, raw)
+}
+
+// VerifyIDToken is Client.VerifyIDToken for this TenantClient.
+func (t *TenantClient) VerifyIDToken(ctx context.Context, raw string) (iam.IDToken, error) {
+	return t.scope.engine.VerifyIDToken(ctx, raw)
 }

@@ -50,6 +50,7 @@ export function useAuth(): AuthState {
   const { user: loaded } = useUser()
   const [kept, setKept] = useState<UserProfile | null>(loaded)
   if (loaded && loaded !== kept) setKept(loaded)
+  else if (session.status === "anonymous" && kept !== null) setKept(null)
   const userId = sessionUser(session)
   const status = authStatus(session)
   useEffect(() => {

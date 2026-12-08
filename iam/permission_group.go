@@ -1,10 +1,10 @@
 package iam
 
-import "errors"
+import "github.com/open-rails/authkit/internal/errmodel"
 
 // ErrUnknownPermission reports a permission no persona catalog registers. It
-// is a programming error, so it has no wire code.
-var ErrUnknownPermission = errors.New("iam: unknown permission")
+// is a programming error, so it answers 500 internal_error on the wire.
+var ErrUnknownPermission Error = errmodel.Internal("unknown_permission", nil)
 
 // validSegment reports whether s is one permission segment (a persona,
 // resource, action or role name): [a-z][a-z0-9-]*.

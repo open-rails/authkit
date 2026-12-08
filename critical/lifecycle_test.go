@@ -154,7 +154,7 @@ func goodBatch(t *testing.T, rows []iam.OpResult, err error) {
 func (f *fixture) purged(t *testing.T, id string) {
 	t.Helper()
 	eventually(t, "account purge visible through public lookup", func() bool {
-		_, err := f.auth.User(t.Context(), iam.UserByID(id), authkit.IncludeDeleted())
+		_, err := f.auth.Users().GetIncludingDeleted(t.Context(), iam.UserByID(id))
 		if errors.Is(err, iam.ErrUserNotFound) {
 			return true
 		}
@@ -168,27 +168,27 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 	t.Run("AK-J25-C01_ban_authority_and_last_owner_survive_adversarial_calls", func(t *testing.T) {
 		f := newFixture(t)
 		group, owner, who := f.ownedGroup(t)
-		if err := f.auth.Ban(t.Context(), who, owner.ID, iam.Ban{}); !errors.Is(err, iam.ErrCannotTargetSelf) {
+		if err := f.auth.Users().Ban(t.Context(), who, owner.ID, iam.Ban{}); !errors.Is(err, iam.ErrCannotTargetSelf) {
 			t.Fatalf("self ban was accepted: %v", err)
 		}
-		if err := f.auth.Ban(t.Context(), iam.SystemIdentity(), owner.ID, iam.Ban{}); !errors.Is(err, iam.ErrLastOwner) {
+		if err := f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), owner.ID, iam.Ban{}); !errors.Is(err, iam.ErrLastOwner) {
 			t.Fatalf("last owner was disabled: %v", err)
 		}
 		u := f.user(t)
 		token := f.signIn(t, u)
 		intruder := f.identity(t, token.AccessToken)
-		if err := f.auth.Ban(t.Context(), intruder, owner.ID, iam.Ban{}); !errors.Is(err, iam.ErrInsufficientAuthority) {
+		if err := f.auth.Users().Ban(t.Context(), intruder, owner.ID, iam.Ban{}); !errors.Is(err, iam.ErrInsufficientAuthority) {
 			t.Fatalf("unprivileged peer ban: %v", err)
 		}
-		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))
-		noError(t, f.auth.Unban(t.Context(), iam.SystemIdentity(), u.ID))
+		noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))
+		noError(t, f.auth.Users().Unban(t.Context(), iam.SystemIdentity(), u.ID))
 		f.signIn(t, u)
 		cl, err := verifyToken(t, f.auth, token.AccessToken)
 		noError(t, err)
 		if !errors.Is(f.auth.CheckSession(t.Context(), cl), iam.ErrSessionRevoked) {
 			t.Fatal("unban revived a retired session")
 		}
-		roles, err := f.auth.GroupRoles(t.Context(), iam.GroupByID(group.ID), []iam.Subject{iam.UserSubject(owner.ID)})
+		roles, err := f.auth.Groups().Roles(t.Context(), iam.GroupByID(group.ID), []iam.Subject{iam.UserSubject(owner.ID)})
 		noError(t, err)
 		if roles[iam.UserSubject(owner.ID)] != f.shop.Owner {
 			t.Fatal("refused calls changed owner authority")
@@ -200,31 +200,31 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 		f.startFleet(t)
 		u := f.user(t)
 		token := f.signIn(t, u)
-		rows, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{u.ID})
+		rows, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{u.ID})
 		goodBatch(t, rows, err)
-		_, err = f.auth.User(t.Context(), iam.UserByID(u.ID))
+		_, err = f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		if !errors.Is(err, iam.ErrUserNotFound) {
 			t.Fatal("deleted account remained in ordinary reads")
 		}
-		deleted, err := f.auth.User(t.Context(), iam.UserByID(u.ID), authkit.IncludeDeleted())
+		deleted, err := f.auth.Users().GetIncludingDeleted(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if deleted.DeletedAt == nil {
 			t.Fatal("deleted account lost its recovery record")
 		}
-		public, err := f.auth.PublicUsers(t.Context(), []string{u.ID})
+		public, err := f.auth.Users().Public(t.Context(), []string{u.ID})
 		noError(t, err)
 		tombstone := public[u.ID]
 		if tombstone.ID != u.ID || !tombstone.Deleted || tombstone.Username != "" || tombstone.CreatedAt != nil || len(tombstone.PublicMetadata) != 0 {
 			t.Fatal("deleted account leaked its old public profile")
 		}
-		rows, err = f.auth.RestoreUsers(t.Context(), auth.Identity{}, []string{u.ID})
+		rows, err = f.auth.Users().Restore(t.Context(), auth.Identity{}, []string{u.ID})
 		noError(t, err)
 		if len(rows) != 1 || rows[0].Err == nil {
 			t.Fatal("unverified identity restored an account")
 		}
-		rows, err = f.auth.RestoreUsers(t.Context(), iam.SystemIdentity(), []string{u.ID})
+		rows, err = f.auth.Users().Restore(t.Context(), iam.SystemIdentity(), []string{u.ID})
 		goodBatch(t, rows, err)
-		restored, err := f.auth.User(t.Context(), iam.UserByID(u.ID))
+		restored, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if restored.DeletedAt != nil {
 			t.Fatal("authorized restoration did not reopen the account")
@@ -255,7 +255,7 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 		}))
 		created := time.Now().UTC().Add(-60 * 24 * time.Hour)
 		deleted := created.Add(29 * 24 * time.Hour)
-		imported, err := f.auth.ImportUsers(t.Context(), []iam.ImportUser{{Username: "beforedue", CreatedAt: &created, DeletedAt: &deleted}, {Username: "atdue", CreatedAt: &created, DeletedAt: &deleted}, {Username: "pastdue", CreatedAt: &created, DeletedAt: &deleted}}, iam.ImportOptions{})
+		imported, err := f.auth.Imports().Users(t.Context(), []iam.ImportUser{{Username: "beforedue", CreatedAt: &created, DeletedAt: &deleted}, {Username: "atdue", CreatedAt: &created, DeletedAt: &deleted}, {Username: "pastdue", CreatedAt: &created, DeletedAt: &deleted}}, iam.ImportOptions{})
 		noError(t, err)
 		if imported.Inserted != 3 {
 			t.Fatalf("due fixture rejected: %+v", imported)
@@ -283,7 +283,7 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 		if next := barrier.cutoff(t); next.Before(anchor.Add(time.Microsecond)) {
 			t.Fatalf("next pass's cutoff %s is before its deadline", next)
 		}
-		still, err := f.auth.User(t.Context(), iam.UserByID(imported.Rows[0].UserID), authkit.IncludeDeleted())
+		still, err := f.auth.Users().GetIncludingDeleted(t.Context(), iam.UserByID(imported.Rows[0].UserID))
 		noError(t, err)
 		if still.DeletedAt == nil {
 			t.Fatal("account beyond the fixed scan cutoff was purged")
@@ -330,14 +330,14 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 		}))
 		f.startFleet(t)
 		u := f.user(t)
-		rows, err := f.auth.PurgeUsers(t.Context(), []string{u.ID})
+		rows, err := f.auth.Users().Purge(t.Context(), []string{u.ID})
 		goodBatch(t, rows, err)
 		select {
 		case <-entered:
 		case <-time.After(10 * time.Second):
 			t.Fatal("real cleanup worker did not reach its external obligation")
 		}
-		rows, err = f.auth.RestoreUsers(t.Context(), iam.SystemIdentity(), []string{u.ID})
+		rows, err = f.auth.Users().Restore(t.Context(), iam.SystemIdentity(), []string{u.ID})
 		noError(t, err)
 		if len(rows) != 1 || rows[0].Err == nil {
 			t.Fatal("restore crossed an irreversible finalization")
@@ -359,7 +359,7 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 			t.Cleanup(pool.Close)
 			d.Postgres = pool
 			d.OnPurge = func(ctx context.Context, deletion iam.UserDeletion) error {
-				user, err := client.User(ctx, iam.UserByID(deletion.UserID), authkit.IncludeDeleted())
+				user, err := client.Users().GetIncludingDeleted(ctx, iam.UserByID(deletion.UserID))
 				if err != nil {
 					return err
 				}
@@ -375,10 +375,10 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 		client = f.auth
 		fleet := f.startFleet(t)
 		u := f.user(t)
-		rows, err := f.auth.PurgeUsers(t.Context(), []string{u.ID})
+		rows, err := f.auth.Users().Purge(t.Context(), []string{u.ID})
 		goodBatch(t, rows, err)
 		eventually(t, "first failed external cleanup", func() bool { return attempts.Load() >= 1 })
-		_, err = f.auth.User(t.Context(), iam.UserByID(u.ID), authkit.IncludeDeleted())
+		_, err = f.auth.Users().GetIncludingDeleted(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		f.retrySweep(t, fleet, "authkit_account_delete_due", authtest.Issuer)
 		f.purged(t, u.ID)
@@ -393,24 +393,24 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 		}))
 		fleet := f.startFleet(t)
 		u := f.user(t)
-		rows, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{u.ID})
+		rows, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{u.ID})
 		goodBatch(t, rows, err)
-		rows, err = f.auth.RestoreUsers(t.Context(), iam.SystemIdentity(), []string{u.ID})
+		rows, err = f.auth.Users().Restore(t.Context(), iam.SystemIdentity(), []string{u.ID})
 		goodBatch(t, rows, err)
 		f.retrySweep(t, fleet, "authkit_account_delete_due", authtest.Issuer)
-		_, err = f.auth.User(t.Context(), iam.UserByID(u.ID))
+		_, err = f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if calls.Load() != 0 {
 			t.Fatal("late sweep erased a restored account")
 		}
-		rows, err = f.auth.PurgeUsers(t.Context(), []string{u.ID})
+		rows, err = f.auth.Users().Purge(t.Context(), []string{u.ID})
 		goodBatch(t, rows, err)
 		f.purged(t, u.ID)
 		f.retrySweep(t, fleet, "authkit_account_delete_due", authtest.Issuer)
 		if calls.Load() != 1 {
 			t.Fatalf("completed cleanup repeated%d times", calls.Load())
 		}
-		page, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Types: []string{"user.purged"}})
+		page, err := f.auth.Events().List(t.Context(), iam.EventQuery{Types: []string{"user.purged"}})
 		noError(t, err)
 		if len(page.Events) != 1 || page.Events[0].UserID != u.ID {
 			t.Fatal("purge replay duplicated or lost the retained fact")
@@ -423,18 +423,18 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 		replacement := f.user(t)
 		f.grant(t, g, replacement, f.shop.Owner)
 		session := f.signIn(t, u)
-		pat, err := f.auth.CreatePersonalAccessToken(t.Context(), who, iam.NewPersonalAccessToken{Name: "owner token", GroupID: g.ID, Permissions: []iam.Perm{f.read}})
+		pat, err := f.auth.PersonalTokens().Create(t.Context(), who, iam.NewPersonalAccessToken{Name: "owner token", GroupID: g.ID, Permissions: []iam.Perm{f.read}})
 		noError(t, err)
-		key, err := f.auth.CreateAPIKey(t.Context(), who, iam.GroupByID(g.ID), iam.NewAPIKey{Name: "group automation", Role: f.reader})
+		key, err := f.auth.APIKeys().Create(t.Context(), who, iam.GroupByID(g.ID), iam.NewAPIKey{Name: "group automation", Role: f.reader})
 		noError(t, err)
 		proof := f.passwordlessProof(t, u.Email, "code")
-		rows, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{u.ID})
+		rows, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{u.ID})
 		goodBatch(t, rows, err)
 		_, err = f.authenticate(t, session.AccessToken)
 		if !errors.Is(err, auth.ErrRevoked) {
 			t.Fatalf("deleted session retained authority: %v", err)
 		}
-		_, err = f.auth.ResolvePersonalAccessToken(t.Context(), pat.Secret)
+		_, err = f.auth.PersonalTokens().Resolve(t.Context(), pat.Secret)
 		if !errors.Is(err, iam.ErrPersonalAccessTokenInvalid) {
 			t.Fatalf("deleted owner's PAT retained authority: %v", err)
 		}
@@ -463,7 +463,7 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 		created := time.Now().Add(-60 * 24 * time.Hour)
 		deleted := time.Now().Add(window - 30*24*time.Hour).Truncate(time.Microsecond)
 		purgeAt := deleted.Add(30 * 24 * time.Hour)
-		imported, err := f.auth.ImportUsers(t.Context(), []iam.ImportUser{{Username: "duesoon", CreatedAt: &created, DeletedAt: &deleted}, {Username: "restoredsoon", CreatedAt: &created, DeletedAt: &deleted}}, iam.ImportOptions{})
+		imported, err := f.auth.Imports().Users(t.Context(), []iam.ImportUser{{Username: "duesoon", CreatedAt: &created, DeletedAt: &deleted}, {Username: "restoredsoon", CreatedAt: &created, DeletedAt: &deleted}}, iam.ImportOptions{})
 		noError(t, err)
 		if imported.Inserted != 2 {
 			t.Fatalf("due fixture rejected: %+v", imported)
@@ -473,10 +473,10 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 		if len(jobs) != 1 || jobs[0].State != rivertype.JobStateScheduled || !jobs[0].ScheduledAt.Equal(purgeAt) {
 			t.Fatalf("deletions scheduled %d batches, want one at %s", len(jobs), purgeAt)
 		}
-		rows, err := f.auth.RestoreUsers(t.Context(), iam.SystemIdentity(), []string{restored})
+		rows, err := f.auth.Users().Restore(t.Context(), iam.SystemIdentity(), []string{restored})
 		goodBatch(t, rows, err)
 		for time.Now().Before(purgeAt) {
-			if _, err := f.auth.User(t.Context(), iam.UserByID(due), authkit.IncludeDeleted()); err != nil {
+			if _, err := f.auth.Users().GetIncludingDeleted(t.Context(), iam.UserByID(due)); err != nil {
 				t.Fatalf("account gone %s before its purge_at: %v", time.Until(purgeAt), err)
 			}
 			time.Sleep(20 * time.Millisecond)
@@ -489,7 +489,7 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 		if !ok || at.Before(purgeAt) || at.Sub(purgeAt) > riverLatency+2*time.Second {
 			t.Fatalf("purge callback %s after purge_at", at.Sub(purgeAt))
 		}
-		if _, err := f.auth.User(t.Context(), iam.UserByID(restored)); err != nil || restoredPurged {
+		if _, err := f.auth.Users().Get(t.Context(), iam.UserByID(restored)); err != nil || restoredPurged {
 			t.Fatalf("restored account purged: %v", err)
 		}
 		eventually(t, "the batch done with nothing left", func() bool {
@@ -512,7 +512,7 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 		before := map[string]int{}
 		for _, u := range []authtest.User{gone, kept} {
 			f.signIn(t, u)
-			got, err := f.auth.ImportSessionEvents(t.Context(), []iam.ImportSessionEvent{{UserID: u.ID, ID: "legacy-sign-in", Kind: iam.SessionEventCreated,
+			got, err := f.auth.Imports().SessionEvents(t.Context(), []iam.ImportSessionEvent{{UserID: u.ID, ID: "legacy-sign-in", Kind: iam.SessionEventCreated,
 				OccurredAt: time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond), Method: "legacy-logins", IP: "192.0.2.47", UserAgent: "legacy browser"}})
 			noError(t, err)
 			if len(got.Rows) != 1 || got.Rows[0].Status != iam.SessionEventImported {
@@ -528,10 +528,10 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 		noError(t, err)
 		_, err = f.pool.Exec(t.Context(), "INSERT INTO "+hold+" VALUES ($1)", gone.ID)
 		noError(t, err)
-		rows, err := f.auth.PurgeUsers(t.Context(), []string{gone.ID})
+		rows, err := f.auth.Users().Purge(t.Context(), []string{gone.ID})
 		goodBatch(t, rows, err)
 		eventually(t, "the purge refused by the host's reference", func() bool { return logs.has("failed; will retry") })
-		_, err = f.auth.User(t.Context(), iam.UserByID(gone.ID), authkit.IncludeDeleted())
+		_, err = f.auth.Users().GetIncludingDeleted(t.Context(), iam.UserByID(gone.ID))
 		noError(t, err)
 		if n := events(gone.ID); n < before[gone.ID] {
 			t.Fatalf("a failed purge erased %d of %d session events", before[gone.ID]-n, before[gone.ID])
@@ -590,15 +590,18 @@ func checkNativeCallbackTenants(t *testing.T) {
 	}))
 	f.startFleet(t)
 	other := iam.NewTenantID()
-	noError(t, f.auth.CreateTenant(t.Context(), iam.Tenant{ID: other, Slug: "lifecycle-other"}))
+	noError(t, f.auth.Tenants().Create(t.Context(), iam.Tenant{ID: other, Slug: "lifecycle-other"}))
 	var firstToken string
 	for _, tenant := range []iam.TenantID{f.tenant, other} {
 		view, err := f.auth.ForTenant(t.Context(), tenant)
 		noError(t, err)
 		handler := view.Handler()
 		selected.Store(&handler)
-		caller := &fixture{auth: view, server: front, t: t, dpop: f.dpop, cfg: f.cfg}
-		user := authtest.NewUser(t, view)
+		caller := &fixture{auth: f.auth, server: front, t: t, dpop: f.dpop, cfg: f.cfg}
+		name := "cb" + strings.ReplaceAll(tenant.String(), "-", "")[:12]
+		createdUser, err := view.Users().Create(t.Context(), iam.NewUser{Email: name + "@example.com", Username: name, Password: authtest.Password, EmailVerified: true})
+		noError(t, err)
+		user := authtest.User{User: createdUser, Email: name + "@example.com", Password: authtest.Password}
 		session := caller.signIn(t, user)
 		if firstToken == "" {
 			firstToken = session.AccessToken
@@ -611,11 +614,11 @@ func checkNativeCallbackTenants(t *testing.T) {
 			}
 		}
 		owner := iam.UserSubject(user.ID)
-		group, err := view.CreateGroup(t.Context(), iam.NewGroup{Persona: persona, Owner: &owner})
+		group, err := view.Groups().Create(t.Context(), iam.NewGroup{Persona: persona, Owner: &owner})
 		noError(t, err)
-		client, err := view.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), iam.NewOAuthClient{ClientName: "Callback", RedirectURIs: []string{"https://client.example/callback"}, TokenEndpointAuthMethod: iam.OAuthClientSecretBasic, Scope: "openid"})
+		client, err := view.OAuth().CreateClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), iam.NewOAuthClient{ClientName: "Callback", RedirectURIs: []string{"https://client.example/callback"}, TokenEndpointAuthMethod: iam.OAuthClientSecretBasic, Scope: "openid"})
 		noError(t, err)
-		as := authtest.Attach(t, view, front)
+		as := authtest.Attach(t, f.auth, front)
 		as.AuthorizeAs(t, session, authtest.CodeFlow{ClientID: client.ClientID, ClientSecret: *client.ClientSecret, RedirectURI: "https://client.example/callback", Scopes: []string{"openid"}, Consent: true})
 		caller.call(t, "DELETE", "/me/oauth-consents/"+client.ClientID, session.AccessToken, nil).want(t, http.StatusConflict, "consent_revocation_refused")
 		var got observed
@@ -636,12 +639,12 @@ func checkNativeCallbackTenants(t *testing.T) {
 		if !got.present || got.tenant != tenant || got.user != user.ID {
 			t.Fatalf("deletion callback target: %+v, want tenant%s user%s", got, tenant, user.ID)
 		}
-		retained, err := view.User(t.Context(), iam.UserByID(user.ID))
+		retained, err := view.Users().Get(t.Context(), iam.UserByID(user.ID))
 		noError(t, err)
 		if retained.DeletedAt != nil {
 			t.Fatal("refused deletion changed the account")
 		}
-		kept, err := view.OAuthConsents(t.Context(), user.ID)
+		kept, err := view.OAuth().Consents(t.Context(), user.ID)
 		noError(t, err)
 		if len(kept) != 1 || kept[0].ClientID != client.ClientID {
 			t.Fatal("refused revocation changed consent")

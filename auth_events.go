@@ -3,33 +3,54 @@ package authkit
 import (
 	"context"
 	"encoding/json"
-	"github.com/open-rails/helpers/eventlog"
 
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/helpers/eventlog"
 )
 
-// ListEvents reads retained, committed changes in the selected tenant. The
-// trusted host owns authorization, processing and cursor persistence. An
-// explicit Authority query reads only authority-wide events, not every tenant.
-// Reads register nothing and change no publisher state.
-func (a *Client) ListEvents(ctx context.Context, q iam.EventQuery) (iam.EventPage, error) {
-	return a.engine.ListEvents(a.operationContext(ctx), q)
+// EventsClient reads committed tenant and authority event logs.
+type EventsClient struct {
+	scope *clientScope
 }
 
-// EventReader adapts the selected client's event facade to the shared reader.
-// The optional authority flag selects authority-wide events instead of tenant
-// events. Remote requests still undergo the authority's normal authorization.
-func (a *Client) EventReader(authority ...bool) eventlog.Reader {
+// Events returns the event log sub-client.
+func (a *Client) Events() *EventsClient { return &EventsClient{scope: &a.scope} }
+
+// Events returns the event log sub-client scoped to this tenant.
+func (t *TenantClient) Events() *EventsClient { return &EventsClient{scope: &t.scope} }
+
+// List reads retained, committed changes in the selected tenant. The trusted
+// host owns authorization, processing and cursor persistence. An explicit
+// Authority query reads only authority-wide events, not every tenant. Reads
+// register nothing and change no publisher state.
+func (c *EventsClient) List(ctx context.Context, q iam.EventQuery) (iam.EventPage, error) {
+	return c.scope.engine.ListEvents(c.scope.operationContext(ctx), q)
+}
+
+// Reader adapts this client's tenant event log to the shared eventlog.Reader
+// interface.
+func (c *EventsClient) Reader() eventlog.Reader {
+	return c.reader(false)
+}
+
+// AuthorityReader adapts this client's authority-wide event log to the shared
+// eventlog.Reader interface.
+func (c *EventsClient) AuthorityReader() eventlog.Reader {
+	return c.reader(true)
+}
+
+func (c *EventsClient) reader(authority bool) eventlog.Reader {
 	return eventlog.ReaderFunc(func(ctx context.Context, q eventlog.Query) (eventlog.Page, error) {
 		normalized, err := eventlog.Normalize(q)
 		if err != nil {
 			return eventlog.Page{}, err
 		}
-		query := iam.EventQuery{After: normalized.After, Types: normalized.Types, Limit: normalized.Limit}
-		if len(authority) > 0 {
-			query.Authority = authority[0]
-		}
-		page, err := a.ListEvents(ctx, query)
+		page, err := c.List(ctx, iam.EventQuery{
+			After:     normalized.After,
+			Types:     normalized.Types,
+			Limit:     normalized.Limit,
+			Authority: authority,
+		})
 		if err != nil {
 			return eventlog.Page{}, err
 		}
