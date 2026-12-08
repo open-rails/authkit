@@ -532,7 +532,8 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     let res: Response
     try {
       res = await post(proveInitial)
-      if (await asksForSessionKey(res, proveInitial)) res = await post(true)
+      if (!coldProbe && (await asksForSessionKey(res, proveInitial)))
+        res = await post(true)
     } catch {
       if (gen === generation) backoff(gen)
       return false
@@ -542,8 +543,9 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       const err = await readAuthKitError(res)
       if (gen !== generation) return false
       if (
-        [400, 401, 403].includes(res.status) &&
-        TERMINAL_REFRESH.has(err.code as AuthErrorCode)
+        (coldProbe && err.code === "sender_proof_required") ||
+        ([400, 401, 403].includes(res.status) &&
+          TERMINAL_REFRESH.has(err.code as AuthErrorCode))
       )
         endRefresh(current, null)
       else backoff(gen, err.retryAfterSeconds)
@@ -1846,12 +1848,11 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       request<Membership>("POST", "/invitations/redeem", { body: { code } }),
 
     // Needs a recent sign-in (step_up_required otherwise); the session ends.
+    // The DPoP key is kept so the caller can still read its tombstone with the
+    // existing token (AK-UI-07).
     deleteAccount: async () => {
-      const bound = bindSessions || boundToken(accessToken())
       await request<void>("DELETE", "/me")
       clear("signed_out")
-      const gen = generation
-      if (bound && gen === generation) await deleteDPoPKey(sessionKeyName)
     },
 
     // The authorization server's sign-in requests (the page at

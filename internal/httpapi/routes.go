@@ -137,11 +137,11 @@ func (s *Service) routes(surface Surface, groups []iam.RouteGroup, wrap func(Rou
 		if route.Auth == iam.AuthPermission && strings.HasPrefix(route.Perm, iam.RootPersona().String()+":") {
 			h = s.requirePermission(iam.RootGroup(), ident.Perm(route.Perm), h)
 		}
-		if route.signsIn() && s.countsDevices() {
-			h = s.withSignInDevice(h)
-		}
 		if surface == SurfaceAPI && route.signsIn() && route.Group != iam.RouteDeviceKeys {
 			h = requireSignInKey(s, h)
+		}
+		if route.signsIn() && s.countsDevices() {
+			h = s.withSignInDevice(h)
 		}
 		route.Handler = s.languageMiddleware(s.withClientAddress(wrap(route, h)))
 		out = append(out, route)
