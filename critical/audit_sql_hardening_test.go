@@ -359,4 +359,162 @@ func TestAuditSQLHardening(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("group_oauth_client_redirect_origins_cors_and_sync", func(t *testing.T) {
+		var merchant iam.Persona
+		f := newFixture(t, authtest.WithConfig(func(c *authkit.Config) {
+			merchant = c.Roles.Persona("merchant", authkit.OAuthClients).Persona
+		}))
+		ctx := t.Context()
+
+		g, err := f.auth.Groups().Create(ctx, iam.NewGroup{Persona: merchant})
+		noError(t, err)
+		ref := iam.GroupByID(g.ID)
+
+		created, err := f.auth.OAuth().CreateClient(ctx, iam.SystemIdentity(), ref, iam.NewOAuthClient{
+			ClientName: "CORS Client",
+			RedirectURIs: []string{
+				"https://app.example/cb1",
+				"https://app.example/cb2?mode=popup",
+				"https://port.example:8443/callback",
+				"https://bare.example",
+				"http://[::1]:8080/callback",
+			},
+			TokenEndpointAuthMethod: iam.OAuthClientNone,
+			Scope:                   "openid",
+		})
+		noError(t, err)
+
+		// Trigger must materialize sorted, distinct scheme://host[:port] origins.
+		clientsTbl := pgx.Identifier{f.schema, "group_oauth_clients"}.Sanitize()
+		var storedOrigins []string
+		err = f.pool.QueryRow(ctx,
+			`SELECT redirect_origins FROM `+clientsTbl+` WHERE client_id = $1`, created.ClientID,
+		).Scan(&storedOrigins)
+		noError(t, err)
+		wantOrigins := []string{
+			"http://[::1]:8080",
+			"https://app.example",
+			"https://bare.example",
+			"https://port.example:8443",
+		}
+		if !slices.Equal(storedOrigins, wantOrigins) {
+			t.Fatalf("redirect_origins = %v, want %v", storedOrigins, wantOrigins)
+		}
+
+		checkCORS := func(origin string, wantAllowed bool) {
+			t.Helper()
+			r := wire(t, f.server.Client(), http.MethodOptions, f.server.URL+"/oauth2/token", "", "", "", http.Header{
+				"Origin":                        {origin},
+				"Access-Control-Request-Method": {http.MethodPost},
+			})
+			r.want(t, http.StatusNoContent, "")
+			got := r.header.Get("Access-Control-Allow-Origin")
+			want := ""
+			if wantAllowed {
+				want = origin
+			}
+			if got != want {
+				t.Fatalf("OPTIONS /oauth2/token Origin=%q: Access-Control-Allow-Origin=%q, want %q", origin, got, want)
+			}
+		}
+
+		for _, okOrigin := range wantOrigins {
+			checkCORS(okOrigin, true)
+		}
+		for _, badOrigin := range []string{
+			"https://app.example.evil.com",
+			"https://port.example",
+			"https://app.example/cb1",
+			"https://unknown.example",
+		} {
+			checkCORS(badOrigin, false)
+		}
+
+		// Updating redirect_uris refreshes redirect_origins via trigger.
+		moved := []string{"https://moved.example/oauth/callback"}
+		_, err = f.auth.OAuth().UpdateClient(ctx, iam.SystemIdentity(), ref, created.ClientID, iam.OAuthClientUpdate{
+			RedirectURIs: &moved,
+		})
+		noError(t, err)
+		checkCORS("https://app.example", false)
+		checkCORS("https://moved.example", true)
+
+		// Disabling the client drops it from the partial GIN index and CORS check.
+		disabled := true
+		_, err = f.auth.OAuth().UpdateClient(ctx, iam.SystemIdentity(), ref, created.ClientID, iam.OAuthClientUpdate{
+			Disabled: &disabled,
+		})
+		noError(t, err)
+		checkCORS("https://moved.example", false)
+
+		// Re-enabling restores CORS; soft-deleting the group revokes it.
+		disabled = false
+		_, err = f.auth.OAuth().UpdateClient(ctx, iam.SystemIdentity(), ref, created.ClientID, iam.OAuthClientUpdate{
+			Disabled: &disabled,
+		})
+		noError(t, err)
+		checkCORS("https://moved.example", true)
+		noError(t, f.auth.Groups().Delete(ctx, ref))
+		checkCORS("https://moved.example", false)
+	})
+
+	t.Run("remote_users_trgm_search_and_migration_0013_indexes", func(t *testing.T) {
+		var merchant iam.Persona
+		f := newFixture(t, authtest.WithConfig(func(c *authkit.Config) {
+			merchant = c.Roles.Persona("merchant", authkit.RemoteApplications).Persona
+		}))
+		ctx := t.Context()
+
+		for _, idx := range []string{
+			"group_oauth_clients_redirect_origins_idx",
+			"remote_users_search_trgm_idx",
+		} {
+			var exists bool
+			err := f.pool.QueryRow(ctx,
+				`SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname = $1 AND indexname = $2)`,
+				f.schema, idx,
+			).Scan(&exists)
+			noError(t, err)
+			if !exists {
+				t.Fatalf("expected index %s to exist after migration 0013", idx)
+			}
+		}
+
+		g, err := f.auth.Groups().Create(ctx, iam.NewGroup{Persona: merchant})
+		noError(t, err)
+		ref := iam.GroupByID(g.ID)
+		const issuer = "https://idp-trgm.example"
+		_, err = f.auth.RemoteApps().Upsert(ctx, iam.SystemIdentity(), ref, iam.RemoteApplication{
+			Issuer:  issuer,
+			JWKSURI: issuer + "/.well-known/jwks.json",
+			Enabled: true,
+		})
+		noError(t, err)
+
+		remoteTbl := pgx.Identifier{f.schema, "remote_users"}.Sanitize()
+		_, err = f.pool.Exec(ctx, `
+			INSERT INTO `+remoteTbl+`
+				(permission_group_id, issuer, subject, user_name, email, display_name, name_formatted, given_name, family_name, active)
+			VALUES
+				($1, $2, 'sub-active', 'ZephyrHandle', 'quartz.person@example.com', 'Boreal Display', 'Formatted Solstice', 'Aurelia', 'Vancewood', true),
+				($1, $2, 'sub-inactive', 'ZephyrInactive', 'inactive.quartz@example.com', 'Inactive Display', 'Inactive Solstice', 'InactiveAurelia', 'InactiveVancewood', false),
+				($1, 'https://other-idp.example', 'sub-other', 'ZephyrOther', 'other.quartz@example.com', 'Other Display', 'Other Solstice', 'OtherAurelia', 'OtherVancewood', true)
+		`, g.ID, issuer)
+		noError(t, err)
+
+		lookup := f.auth.RemoteUserInfo(ref, issuer)
+		for _, q := range []string{"zephyr", "QUARTZ.PERSON", "boreal", "solstice", "aurel", "vance"} {
+			got, err := lookup.Search(ctx, q, 20)
+			noError(t, err)
+			if len(got) != 1 || got[0].ID != "sub-active" {
+				t.Fatalf("RemoteUserInfo.Search(%q) = %+v, want [sub-active]", q, got)
+			}
+		}
+		got, err := lookup.Search(ctx, "inactive", 20)
+		noError(t, err)
+		if len(got) != 0 {
+			t.Fatalf("RemoteUserInfo.Search(inactive) = %+v, want empty", got)
+		}
+	})
 }
