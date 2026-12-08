@@ -54,19 +54,28 @@ func (s *Engine) PasswordLogin(ctx context.Context, in authflow.PasswordLoginInp
 	switch {
 	case strings.Contains(identifier, "@"):
 		u, err = s.getUserByEmail(ctx, identifier)
-		if err != nil || u == nil {
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return authflow.LoginOutcome{}, errmodel.Internal("login_lookup", err)
+		}
+		if u == nil {
 			// No account: a pending (unverified) email registration whose password
 			// matches is re-sent.
 			return s.recoverPendingLogin(ctx, in, kindRegisterEmail, identifier)
 		}
 	case strings.HasPrefix(identifier, "+"):
 		u, err = s.getUserByPhone(ctx, identifier)
-		if err != nil || u == nil {
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return authflow.LoginOutcome{}, errmodel.Internal("login_lookup", err)
+		}
+		if u == nil {
 			return s.recoverPendingLogin(ctx, in, kindRegisterPhone, identifier)
 		}
 	default:
 		u, err = s.loginUserByUsername(ctx, identifier)
-		if err != nil || u == nil {
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return authflow.LoginOutcome{}, errmodel.Internal("login_lookup", err)
+		}
+		if u == nil {
 			if err := spendPasswordCheck(ctx, in.Password); err != nil {
 				return authflow.LoginOutcome{}, err
 			}

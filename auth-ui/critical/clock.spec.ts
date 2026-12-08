@@ -70,12 +70,14 @@ for (const skew of skews) {
   }) => {
     await page.clock.install({ time: Date.now() + skew.ms })
     const seen = proofs(context)
+    const restored = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/auth/v1/token"
+    )
     await open(page)
-    // The page's restore is refused for want of a nonce and sent again with
-    // it; a sign-in sent before that answer would carry none.
-    await expect
-      .poll(() => seen.some((p) => p.path === "/auth/v1/token" && !!p.nonce))
-      .toBe(true)
+    await restored
+    // The anonymous cold-boot probe sends no DPoP proof (so no key is created);
+    // the sign-in below triggers the first nonce challenge and caches it.
+    expect(seen).toEqual([])
     const who = await seed(request)
     expect((await login(page, who)).status).toBe("complete")
     await expect(page.getByTestId("session-status")).toHaveText("authenticated")

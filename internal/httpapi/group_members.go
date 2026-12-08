@@ -12,6 +12,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/rbac"
+	"github.com/open-rails/authkit/internal/tenancy"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -169,8 +170,10 @@ func (s *Service) handleMePermissionsGET(w http.ResponseWriter, r *http.Request)
 		s.writeError(w, err)
 		return
 	}
-	out.GroupID = g.ID
-	out.Persona = g.Persona.String()
+	if selected, ok := tenancy.From(r.Context()); ok && !selected.IsZero() && g.Persona != iam.RootPersona() && g.TenantID != selected {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	if persona, ok := s.svc.PermissionGroupSchema().Persona(g.Persona); ok {
 		if q.Direct {
 			for _, permission := range persona.Permissions {
@@ -202,6 +205,10 @@ func (s *Service) handleMePermissionsGET(w http.ResponseWriter, r *http.Request)
 		if role, ok := held[subject]; ok && !role.IsZero() {
 			out.Role = &role
 		}
+	}
+	if len(out.Permissions) > 0 || out.Role != nil || g.Persona == iam.RootPersona() {
+		out.GroupID = g.ID
+		out.Persona = g.Persona.String()
 	}
 	writeJSON(w, http.StatusOK, out)
 }

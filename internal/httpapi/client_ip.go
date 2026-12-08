@@ -50,6 +50,7 @@ func ClientIPFromForwardedHeaders(trusted, cloudflare []netip.Prefix, log *slog.
 		if err != nil {
 			return ""
 		}
+		peerAddr = peerAddr.Unmap().WithZone("")
 		fromCloudflare := inPrefixes(peerAddr, cloudflare)
 		if !fromCloudflare && !inPrefixes(peerAddr, trusted) {
 			return peerAddr.String()
@@ -59,8 +60,11 @@ func ClientIPFromForwardedHeaders(trusted, cloudflare []netip.Prefix, log *slog.
 		xff := forwardedForClient(strings.Join(r.Header.Values("X-Forwarded-For"), ","), trusted, cloudflare)
 		var cf netip.Addr
 		if fromCloudflare {
-			if a, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil && isPublicAddr(a) {
-				cf = a
+			if a, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil {
+				a = a.Unmap().WithZone("")
+				if isPublicAddr(a) {
+					cf = a
+				}
 			}
 		}
 		switch {
@@ -89,8 +93,9 @@ func forwardedForClient(header string, trusted, cloudflare []netip.Prefix) netip
 	for i := len(parts) - 1; i >= 0; i-- {
 		a, err := netip.ParseAddr(strings.TrimSpace(parts[i]))
 		if err != nil {
-			continue
+			break
 		}
+		a = a.Unmap().WithZone("")
 		if inPrefixes(a, trusted) || inPrefixes(a, cloudflare) {
 			continue
 		}
@@ -104,6 +109,7 @@ func forwardedForClient(header string, trusted, cloudflare []netip.Prefix) netip
 
 // inPrefixes reports whether a is contained in any of the given CIDR prefixes.
 func inPrefixes(a netip.Addr, prefixes []netip.Prefix) bool {
+	a = a.Unmap().WithZone("")
 	for _, p := range prefixes {
 		if p.Contains(a) {
 			return true
@@ -131,6 +137,7 @@ func isPublicAddr(a netip.Addr) bool {
 	if !a.IsValid() {
 		return false
 	}
+	a = a.Unmap().WithZone("")
 	if a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalMulticast() || a.IsLinkLocalUnicast() {
 		return false
 	}

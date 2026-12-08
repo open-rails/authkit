@@ -30,11 +30,11 @@ func (a *Client) AcceptRemoteInvitation(ctx context.Context, v auth.Verified, id
 // RemoteUserRoles are the roles trusted issuers' users hold in the group
 // ref.
 func (a *Client) RemoteUserRoles(ctx context.Context, ref iam.GroupRef) ([]iam.RemoteUserRole, error) {
-	return a.ops.RemoteUserRoles(a.operationContext(ctx), ref)
+	return a.ops.RemoteUserRoles(a.groupContext(ctx), ref)
 }
 
 // RemoveRemoteUserRole ends the role a trusted issuer's user holds in the
 // group ref, as who: <persona>:members:manage and coverage of the role.
 func (a *Client) RemoveRemoteUserRole(ctx context.Context, who auth.Identity, ref iam.GroupRef, remoteUserID string, opts ...Option) error {
-	return a.ops.RemoveRemoteUserRole(a.operationContext(ctx), who, ref, remoteUserID, opts...)
+	return a.ops.RemoveRemoteUserRole(a.groupContext(ctx), who, ref, remoteUserID, opts...)
 }

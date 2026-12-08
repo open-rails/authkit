@@ -330,9 +330,9 @@ func (s *Service) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		s.handleRemoteAssertion(w, r, params)
 		return
 	}
-	client, oerr := s.authenticateOAuthClient(r, params)
-	if oerr != nil {
-		s.oauthClientFail(w, r, oerr)
+	client, err := s.authenticateOAuthClient(r, params)
+	if err != nil {
+		s.oauthClientFail(w, r, err)
 		return
 	}
 	grant := config.OAuthGrantType(params.Get("grant_type"))
@@ -443,9 +443,9 @@ func (s *Service) handleOAuthRevoke(w http.ResponseWriter, r *http.Request) {
 		s.oauthFail(w, err)
 		return
 	}
-	client, oerr := s.authenticateOAuthClient(r, params)
-	if oerr != nil {
-		s.oauthClientFail(w, r, oerr)
+	client, err := s.authenticateOAuthClient(r, params)
+	if err != nil {
+		s.oauthClientFail(w, r, err)
 		return
 	}
 	if params.Get("token") == "" {
@@ -461,11 +461,12 @@ func (s *Service) handleOAuthRevoke(w http.ResponseWriter, r *http.Request) {
 
 // oauthClientFail answers a failed client authentication; one that used
 // the Authorization header gets its Basic challenge (RFC 6749 §5.2).
-func (s *Service) oauthClientFail(w http.ResponseWriter, r *http.Request, oerr *authflow.OAuthError) {
-	if _, _, basic := r.BasicAuth(); basic && oerr.Code == authflow.OAuthInvalidClient {
+func (s *Service) oauthClientFail(w http.ResponseWriter, r *http.Request, err error) {
+	var oe *authflow.OAuthError
+	if _, _, basic := r.BasicAuth(); basic && errors.As(err, &oe) && oe.Code == authflow.OAuthInvalidClient {
 		w.Header().Set("WWW-Authenticate", `Basic realm="authkit"`)
 	}
-	s.oauthFail(w, oerr)
+	s.oauthFail(w, err)
 }
 
 // authenticateOAuthClient applies RFC 6749 §2.3: a confidential client
@@ -473,7 +474,7 @@ func (s *Service) oauthClientFail(w http.ResponseWriter, r *http.Request, oerr *
 // public client names itself and sends no secret. A group client uses the
 // one method it registered: client_secret_basic, private_key_jwt (RFC 7523
 // §2.2) or none.
-func (s *Service) authenticateOAuthClient(r *http.Request, params url.Values) (authflow.OAuthClient, *authflow.OAuthError) {
+func (s *Service) authenticateOAuthClient(r *http.Request, params url.Values) (authflow.OAuthClient, error) {
 	invalid := &authflow.OAuthError{Code: authflow.OAuthInvalidClient, Description: "client authentication failed", Status: http.StatusUnauthorized}
 	id, secretValue, basic := r.BasicAuth()
 	if params.Has("client_assertion") || params.Has("client_assertion_type") {
@@ -486,11 +487,14 @@ func (s *Service) authenticateOAuthClient(r *http.Request, params url.Values) (a
 			return authflow.OAuthClient{}, invalid
 		}
 		client, found, err := s.svc.OAuthClient(r.Context(), id)
-		if err != nil || !found {
+		if err != nil {
+			return authflow.OAuthClient{}, err
+		}
+		if !found {
 			return authflow.OAuthClient{}, invalid
 		}
 		if err := s.svc.AuthenticateClientAssertion(r.Context(), client, params.Get("client_assertion")); err != nil {
-			return authflow.OAuthClient{}, invalid
+			return authflow.OAuthClient{}, err
 		}
 		return client, nil
 	}
@@ -506,7 +510,9 @@ func (s *Service) authenticateOAuthClient(r *http.Request, params url.Values) (a
 	}
 	client, ok, err := s.svc.OAuthClient(r.Context(), id)
 	switch {
-	case err != nil || !ok:
+	case err != nil:
+		return authflow.OAuthClient{}, err
+	case !ok:
 		return authflow.OAuthClient{}, invalid
 	case client.ThirdParty():
 		switch client.Group.AuthMethod {
@@ -670,9 +676,6 @@ func (s *Service) oauthOrigin(ctx context.Context, origin string) bool {
 	if s.cfg.Resource.Enabled() {
 		return true
 	}
-	if ok, err := s.svc.OAuthClientOrigin(ctx, origin); err == nil && ok {
-		return true
-	}
 	for _, c := range s.cfg.AuthorizationServer.Clients {
 		if slices.Contains(c.Origins, origin) {
 			return true
@@ -683,7 +686,8 @@ func (s *Service) oauthOrigin(ctx context.Context, origin string) bool {
 			}
 		}
 	}
-	return false
+	ok, err := s.svc.OAuthClientOrigin(ctx, origin)
+	return err == nil && ok
 }
 
 // oauthParams reads a protocol request's parameters. The token endpoint
@@ -739,9 +743,13 @@ func oauthParams(r *http.Request, bodyOnly bool) (url.Values, error) {
 func (s *Service) oauthFail(w http.ResponseWriter, err error) {
 	var oe *authflow.OAuthError
 	if !errors.As(err, &oe) {
-		if e := errmodel.As(err); e != nil && e.Status() < 500 {
-			oe = authflow.NewOAuthError(authflow.OAuthInvalidRequest, e.Error())
-		} else {
+		switch {
+		case errors.Is(err, dpop.ErrReplayUnavailable):
+			s.log.Error("authkit: oauth request failed", slog.String("error", errorString(err)))
+			oe = &authflow.OAuthError{Code: authflow.OAuthTemporarilyUnavailable, Description: "the request could not be completed", Status: http.StatusServiceUnavailable}
+		case errmodel.As(err) != nil && errmodel.As(err).Status() < 500:
+			oe = authflow.NewOAuthError(authflow.OAuthInvalidRequest, errmodel.As(err).Error())
+		default:
 			s.log.Error("authkit: oauth request failed", slog.String("error", errorString(err)))
 			oe = &authflow.OAuthError{Code: authflow.OAuthServerError, Description: "the request could not be completed", Status: http.StatusInternalServerError}
 		}

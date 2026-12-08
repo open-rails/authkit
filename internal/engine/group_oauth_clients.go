@@ -249,7 +249,7 @@ func (s *Engine) GroupOAuthClients(ctx context.Context, ref iam.GroupRef) ([]iam
 		return nil, err
 	}
 	st := s.groupStore()
-	g, err := s.resolveGroup(ctx, st, ref)
+	g, err := s.viewGroup(ctx, st, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +269,7 @@ func (s *Engine) GroupOAuthClient(ctx context.Context, ref iam.GroupRef, clientI
 	if err := s.requirePG(); err != nil {
 		return iam.OAuthClient{}, err
 	}
-	g, err := s.resolveGroup(ctx, s.groupStore(), ref)
+	g, err := s.viewGroup(ctx, s.groupStore(), ref)
 	if err != nil {
 		return iam.OAuthClient{}, err
 	}
@@ -356,6 +356,9 @@ func (s *Engine) UpdateGroupOAuthClient(ctx context.Context, who auth.Identity, 
 		out = publicClient(updated)
 		return st.record(ctx, clientEvent(iam.EventOAuthClientUpdated, g, row.ClientID))
 	})
+	if err == nil && (out.Disabled || u.JWKSURI != nil) {
+		s.evictClientAssertion(out.ClientID)
+	}
 	return out, err
 }
 
@@ -399,7 +402,7 @@ func (s *Engine) DeleteGroupOAuthClient(ctx context.Context, who auth.Identity, 
 	if err := requireIdentity(who); err != nil {
 		return err
 	}
-	return s.withGroupMutationIn(ctx, who, host, ref, func(st *permissionGroupStore, g groupTarget) error {
+	err = s.withGroupMutationIn(ctx, who, host, ref, func(st *permissionGroupStore, g groupTarget) error {
 		if err := s.clientsManager(ctx, st, who, g); err != nil {
 			return err
 		}
@@ -412,6 +415,11 @@ func (s *Engine) DeleteGroupOAuthClient(ctx context.Context, who auth.Identity, 
 		}
 		return st.record(ctx, clientEvent(iam.EventOAuthClientDeleted, g, clientID))
 	})
+	if err != nil {
+		return err
+	}
+	s.evictClientAssertion(clientID)
+	return nil
 }
 
 // OAuthClient resolves clientID for the authorization and resource servers:

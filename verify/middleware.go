@@ -205,7 +205,14 @@ func requirePermission(a Authority, perm iam.Perm, fixed iam.GroupRef) func(http
 			switch {
 			case errors.Is(err, iam.ErrSessionRevoked):
 				iam.WriteError(w, err)
-			case err != nil || !allowed:
+			case err != nil:
+				if e := errmodel.As(err); e != nil && e.Status() < 500 {
+					iam.WriteError(w, err)
+					return
+				}
+				log.ErrorContext(r.Context(), "authkit: RequirePermission check failed", "permission", perm.String(), "error", err)
+				iam.WriteError(w, errmodel.E(errmodel.CodeInternalError))
+			case !allowed:
 				iam.WriteError(w, errmodel.E(errmodel.CodeForbidden))
 			default:
 				next.ServeHTTP(w, r)

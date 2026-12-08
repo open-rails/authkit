@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/ident"
@@ -218,13 +219,25 @@ func (s *Service) authenticate(tier iam.RouteAuthTier, h http.Handler) http.Hand
 	h = s.notGroupBound(h)
 	switch tier {
 	case iam.AuthOptional:
-		return verify.Optional(s.svc)(h)
+		return verify.Optional(s.svc)(s.withVerifiedDPoPKey(h))
 	case iam.AuthRequired, iam.AuthPermission:
-		return verify.Required(s.svc)(h)
+		return verify.Required(s.svc)(s.withVerifiedDPoPKey(h))
 	case iam.AuthSession:
-		return verify.Required(s.svc)(s.requireSession(h))
+		return verify.Required(s.svc)(s.withVerifiedDPoPKey(s.requireSession(h)))
 	}
 	return h
+}
+
+// withVerifiedDPoPKey records the DPoP key thumbprint only from claims that
+// VerifyRequest has already cryptographically verified alongside their DPoP
+// proof. Unverified Authorization headers are never trusted.
+func (s *Service) withVerifiedDPoPKey(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cl, ok := verify.ClaimsFromContext(r.Context()); ok && cl.JWKThumbprint != "" {
+			r = r.WithContext(authflow.WithDPoPKey(r.Context(), cl.JWKThumbprint))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // notGroupBound refuses a user's token bound to a group (a host's

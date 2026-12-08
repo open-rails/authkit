@@ -55,7 +55,11 @@ export function AuthCallback({
       case "sign_in": {
         const { result } = redirect
         provider.current = redirect.provider
-        if (result.status !== "complete") return resume(result)
+        if (
+          result.status !== "complete" ||
+          (result.agreements_due?.length ?? 0) > 0
+        )
+          return resume(result)
         const returnTo = result.return_to ?? undefined
         h.onSignedIn?.({ returnTo, provider: redirect.provider })
         return h.navigate(returnTo ?? h.fallbackPath)

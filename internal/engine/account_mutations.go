@@ -685,10 +685,14 @@ func (s *Engine) checkSelfDeletion(ctx context.Context, a auth.Identity, userID 
 	if s.deletionCheck == nil || by == nil || !ok || *by != id {
 		return nil
 	}
-	if u, err := s.q.UserByID(ctx, id); err != nil || u.DeletedAt != nil {
+	u, err := s.q.UserByID(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && u.DeletedAt != nil {
 		return nil
 	}
-	err := s.deletionCheck(ctx, id)
+	if err != nil {
+		return errmodel.Internal("deletion_check", err)
+	}
+	err = s.deletionCheck(ctx, id)
 	switch {
 	case err == nil:
 		return nil

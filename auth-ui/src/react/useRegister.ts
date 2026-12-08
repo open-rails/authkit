@@ -44,7 +44,13 @@ export function useRegister(options: RegisterOptions = {}) {
   useEffect(() => {
     opts.current = options
   })
-  useEffect(() => () => lookup.current?.abort(), [])
+  useEffect(
+    () => () => {
+      lookup.current?.abort()
+      pending.current = null
+    },
+    []
+  )
 
   const done = useCallback((signedIn: boolean, returnTo?: string) => {
     pending.current = null
@@ -121,11 +127,12 @@ export function useRegister(options: RegisterOptions = {}) {
   const resend = useCallback(
     () =>
       run(async () => {
-        if (state.step !== "verify") return
+        if (state.step !== "verify") return false
         const { challenge } = await client.requestVerification({
           identifier: state.identifier,
         })
         setState({ ...state, challenge })
+        return true
       }),
     [client, run, state]
   )

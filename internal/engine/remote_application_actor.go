@@ -52,6 +52,7 @@ func (s *Engine) UpsertRemoteApplication(ctx context.Context, who auth.Identity,
 		return iam.RemoteApplication{}, fmt.Errorf("%w: unknown trust root", iam.ErrInvalidRemoteApplication)
 	}
 	var out *iam.RemoteApplication
+	var evict bool
 	err = s.withGroupMutationIn(ctx, who, host, ref, func(st *permissionGroupStore, g groupTarget) error {
 		in.GroupID = g.ID
 		if err := s.validRoleMap(ctx, st.q, g, in.RoleMap); err != nil {
@@ -77,6 +78,7 @@ func (s *Engine) UpsertRemoteApplication(ctx context.Context, who auth.Identity,
 		if out, err = s.upsertRemoteApplication(ctx, st, in, false); err != nil {
 			return err
 		}
+		evict = !out.Enabled || (existing != nil && rekeys(existing, out))
 		if rekey {
 			if err := db.New(st.q).RemoteApplicationSetRegistrar(ctx, db.RemoteApplicationSetRegistrarParams{ID: out.ID, RegisteredBy: stateOf(who).ID(), CatalogIssuer: s.cfg.Issuer}); err != nil {
 				return err
@@ -91,6 +93,9 @@ func (s *Engine) UpsertRemoteApplication(ctx context.Context, who auth.Identity,
 	})
 	if err != nil {
 		return iam.RemoteApplication{}, err
+	}
+	if evict {
+		s.evictIssuerKeys(out.Issuer)
 	}
 	return *out, nil
 }
@@ -140,7 +145,8 @@ func (s *Engine) DeleteRemoteApplication(ctx context.Context, who auth.Identity,
 		return err
 	}
 	id = strings.TrimSpace(id)
-	return s.withGroupMutationIn(ctx, who, host, ref, func(st *permissionGroupStore, g groupTarget) error {
+	var deletedIssuer string
+	err = s.withGroupMutationIn(ctx, who, host, ref, func(st *permissionGroupStore, g groupTarget) error {
 		if !isUUID(id) {
 			return iam.ErrRemoteApplicationNotFound
 		}
@@ -163,9 +169,17 @@ func (s *Engine) DeleteRemoteApplication(ctx context.Context, who auth.Identity,
 		if err := s.refuseSubjectOwnerLoss(ctx, st, iam.RemoteApplicationSubject(app.ID)); err != nil {
 			return err
 		}
-		_, err = q.RemoteApplicationDelete(ctx, app.Issuer)
-		return err
+		if _, err = q.RemoteApplicationDelete(ctx, app.Issuer); err != nil {
+			return err
+		}
+		deletedIssuer = app.Issuer
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	s.evictIssuerKeys(deletedIssuer)
+	return nil
 }
 
 // authorizeApplicationControl is CAP(<persona>:credentials:manage) in g plus,
@@ -217,7 +231,7 @@ func (s *Engine) ListRemoteApplications(ctx context.Context, ref iam.GroupRef, p
 		return out, err
 	}
 	st := s.groupStore()
-	g, err := s.resolveGroup(ctx, st, ref)
+	g, err := s.viewGroup(ctx, st, ref)
 	if err != nil {
 		return out, err
 	}

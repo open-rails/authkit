@@ -103,8 +103,8 @@ func validProvisioningTarget(t *ProvisioningTarget, inProcess bool) error {
 	switch {
 	case (t.URL == "") != inProcess:
 		return errors.New("set exactly one of URL and Deps.SCIMHandlers[Name]")
-	case t.URL != "" && !httpURL(t.URL):
-		return fmt.Errorf("URL %q must be an absolute http or https URL", t.URL)
+	case t.URL != "" && !provisioningURL(t.URL):
+		return fmt.Errorf("URL %q must be an absolute https URL (http only on a loopback host) without user info or fragment", t.URL)
 	}
 	t.ClientID = strings.TrimSpace(t.ClientID)
 	switch {
@@ -119,7 +119,10 @@ func validProvisioningTarget(t *ProvisioningTarget, inProcess bool) error {
 
 }
 
-func httpURL(raw string) bool {
+func provisioningURL(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && u.Fragment == ""
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	return u.Scheme == "https" || (u.Scheme == "http" && loopbackHost(u.Hostname()))
 }

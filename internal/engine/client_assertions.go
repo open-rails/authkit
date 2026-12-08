@@ -27,11 +27,26 @@ type clientAssertionVerifier struct {
 func (s *Engine) clientAssertionVerifier() *clientAssertionVerifier {
 	s.clientAssertionsOnce.Do(func() {
 		s.clientAssertions = &clientAssertionVerifier{
-			v:          verify.NewVerifier(verify.WithHTTPClient(netguard.Client(netguard.DefaultTimeout, config.Tuned(s.cfg).PrivateNetworkJWKS)), verify.WithLogger(s.log)),
+			v: verify.NewVerifier(
+				verify.WithSkew(authflow.AssertionSkew),
+				verify.WithHTTPClient(netguard.Client(netguard.DefaultTimeout, config.Tuned(s.cfg).PrivateNetworkJWKS)),
+				verify.WithLogger(s.log),
+			),
 			registered: map[string]time.Time{},
 		}
 	})
 	return s.clientAssertions
+}
+
+func (s *Engine) evictClientAssertion(clientID string) {
+	if clientID == "" {
+		return
+	}
+	cv := s.clientAssertionVerifier()
+	cv.mu.Lock()
+	delete(cv.registered, clientID)
+	cv.v.RemoveIssuer(clientID)
+	cv.mu.Unlock()
 }
 
 // AuthenticateClientAssertion checks a private_key_jwt client's assertion:
@@ -66,12 +81,16 @@ func (s *Engine) AuthenticateClientAssertion(ctx context.Context, client authflo
 	switch {
 	case jose.String(claims, "iss") != client.ID, jose.String(claims, "sub") != client.ID:
 		return invalid
-	case !ok || exp.After(now.Add(5*time.Minute+authflow.AssertionSkew)):
+	case !ok || !now.Before(exp.Add(authflow.AssertionSkew)) || exp.After(now.Add(5*time.Minute+authflow.AssertionSkew)):
 		return invalid
 	case len(jti) < 16 || len(jti) > 128 || strings.ContainsAny(jti, " \t\r\n"):
 		return invalid
 	}
-	fresh, err := s.replays.Claim(ctx, "client-assertion:"+client.ID+":"+jti, time.Until(exp)+authflow.AssertionSkew)
+	ttl := exp.Sub(now) + authflow.AssertionSkew + time.Second
+	if ttl <= 0 {
+		return invalid
+	}
+	fresh, err := s.replays.Claim(ctx, "client-assertion:"+client.ID+":"+jti, ttl)
 	if err != nil {
 		return err
 	}

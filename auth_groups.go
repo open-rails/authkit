@@ -19,13 +19,13 @@ import (
 // SetGroupRole makes subject hold role in ref, replacing the role it holds.
 // Holding role already changes nothing.
 func (a *Client) SetGroupRole(ctx context.Context, who auth.Identity, ref iam.GroupRef, subject iam.Subject, role iam.Role, opts ...Option) (iam.GroupMember, error) {
-	return a.ops.SetGroupRole(a.operationContext(ctx), who, ref, subject, role, opts...)
+	return a.ops.SetGroupRole(a.groupContext(ctx), who, ref, subject, role, opts...)
 }
 
 // RemoveGroupMember takes subject's role in ref away; removing a non-member
 // changes nothing. With IfRole, a subject holding another role keeps it.
 func (a *Client) RemoveGroupMember(ctx context.Context, who auth.Identity, ref iam.GroupRef, subject iam.Subject, opts ...Option) error {
-	return a.ops.RemoveGroupMember(a.operationContext(ctx), who, ref, subject, opts...)
+	return a.ops.RemoveGroupMember(a.groupContext(ctx), who, ref, subject, opts...)
 }
 
 // GroupRoles returns the direct role of each subject holding one in the group,
@@ -55,7 +55,7 @@ func (a *Client) GroupRole(ctx context.Context, ref iam.GroupRef, role iam.Role)
 // CreateGroupRole defines a custom role in the group. A name it already uses
 // is iam.ErrRoleExists; past iam.MaxGroupRoles, iam.ErrRoleLimitReached.
 func (a *Client) CreateGroupRole(ctx context.Context, who auth.Identity, ref iam.GroupRef, r iam.NewGroupRole, opts ...Option) (iam.GroupRole, error) {
-	return a.ops.CreateGroupRole(a.operationContext(ctx), who, ref, r, opts...)
+	return a.ops.CreateGroupRole(a.groupContext(ctx), who, ref, r, opts...)
 }
 
 // UpdateGroupRole replaces what a custom role grants. While the role is held
@@ -64,7 +64,7 @@ func (a *Client) CreateGroupRole(ctx context.Context, who auth.Identity, ref iam
 // credentials whose issuers no longer cover their role are revoked. A
 // declared role is iam.ErrRoleNotEditable.
 func (a *Client) UpdateGroupRole(ctx context.Context, who auth.Identity, ref iam.GroupRef, role iam.Role, u iam.GroupRoleUpdate, opts ...Option) (iam.GroupRole, error) {
-	return a.ops.UpdateGroupRole(a.operationContext(ctx), who, ref, role, u, opts...)
+	return a.ops.UpdateGroupRole(a.groupContext(ctx), who, ref, role, u, opts...)
 }
 
 // DeleteGroupRole deletes a custom role, under UpdateGroupRole's authority,
@@ -72,7 +72,7 @@ func (a *Client) UpdateGroupRole(ctx context.Context, who auth.Identity, ref iam
 // the API keys and invitations carrying it are revoked. Deleting a role the
 // group does not define changes nothing.
 func (a *Client) DeleteGroupRole(ctx context.Context, who auth.Identity, ref iam.GroupRef, role iam.Role, opts ...Option) error {
-	return a.ops.DeleteGroupRole(a.operationContext(ctx), who, ref, role, opts...)
+	return a.ops.DeleteGroupRole(a.groupContext(ctx), who, ref, role, opts...)
 }
 
 // Groups. A persona is a type of permission group (channel, org, merchant); a

@@ -8,9 +8,11 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/db"
@@ -65,7 +67,11 @@ func (s *Engine) resolveExternalIdentity(ctx context.Context, in authflow.Extern
 		}
 		return in.Link.UserID, false, nil
 	}
-	if uid, _, err := s.GetProviderLinkByIssuer(ctx, issuer, id.Subject); err == nil && uid != "" {
+	uid, _, err := s.GetProviderLinkByIssuer(ctx, issuer, id.Subject)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", false, errmodel.Internal("provider_lookup", err)
+	}
+	if err == nil && uid != "" {
 		setUsername(uid, "login succeeded, username not updated")
 		return uid, false, nil
 	}
@@ -79,7 +85,11 @@ func (s *Engine) resolveExternalIdentity(ctx context.Context, in authflow.Extern
 	// local account by matching its asserted email — the user must sign in and
 	// link the provider explicitly.
 	if accountEmail != "" {
-		if u, err := s.getUserByEmail(ctx, accountEmail); err == nil && u != nil {
+		u, err := s.getUserByEmail(ctx, accountEmail)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", false, errmodel.Internal("external_login_email_lookup", err)
+		}
+		if u != nil {
 			return "", false, errmodel.ErrAccountExistsLinkRequired
 		}
 	}

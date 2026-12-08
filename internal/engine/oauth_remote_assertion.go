@@ -43,12 +43,14 @@ func (s *Engine) OAuthRemoteAssertion(ctx context.Context, in authflow.OAuthJWTB
 	}
 	now := s.nowTime()
 	sub, jti := jose.String(claims, "sub"), jose.String(claims, "jti")
-	exp, _ := jose.Time(claims, "exp")
+	exp, ok := jose.Time(claims, "exp")
 	switch {
 	case sub == "" || len(sub) > 255:
 		return authflow.OAuthTokens{}, invalid("the assertion names no subject")
 	case len(jti) < 16 || len(jti) > 128:
 		return authflow.OAuthTokens{}, invalid("the assertion's jti must be 16-128 characters")
+	case !ok || !now.Before(exp.Add(authflow.AssertionSkew)):
+		return authflow.OAuthTokens{}, invalid("the assertion is invalid, expired or not for this token endpoint")
 	case exp.After(now.Add(authflow.MaxRemoteAssertionLifetime + authflow.AssertionSkew)):
 		return authflow.OAuthTokens{}, invalid("the assertion expires too far ahead")
 	case in.Resource != "" && in.Resource != s.cfg.Resource.ID:
