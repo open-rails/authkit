@@ -329,13 +329,24 @@ func (q *Queries) ImportInsertProviders(ctx context.Context, arg ImportInsertPro
 }
 
 const importInsertUsers = `-- name: ImportInsertUsers :many
-INSERT INTO users (id,tenant_id,email, phone_number, username, banned, banned_at, banned_until,
-                   ban_reason, public_metadata, created_at, updated_at, last_login, preferred_language, deleted_at, imported_at)
-SELECT r.id,$1::uuid,r.email, r.phone_number, r.username, r.banned, r.banned_at, r.banned_until,
-       r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.last_login, r.preferred_language, r.deleted_at, now()
-FROM jsonb_populate_recordset(NULL::users, $2::jsonb) AS r
-ON CONFLICT DO NOTHING
-RETURNING id::text
+WITH inserted AS (
+  INSERT INTO users (id,tenant_id,email, phone_number, username, banned, banned_at, banned_until,
+                     ban_reason, public_metadata, created_at, updated_at, preferred_language, deleted_at, imported_at)
+  SELECT r.id,$1::uuid,r.email, r.phone_number, r.username, r.banned, r.banned_at, r.banned_until,
+         r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.preferred_language, r.deleted_at, now()
+  FROM jsonb_populate_recordset(NULL::users, $2::jsonb) AS r
+  ON CONFLICT DO NOTHING
+  RETURNING id, tenant_id
+), login_state AS (
+  INSERT INTO user_login_state (user_id, tenant_id, last_login)
+  SELECT i.id, i.tenant_id, r.last_login
+  FROM inserted i
+  JOIN jsonb_populate_recordset(NULL::users, $2::jsonb) AS r ON r.id = i.id
+  WHERE r.last_login IS NOT NULL
+  ON CONFLICT (user_id) DO UPDATE
+  SET last_login = GREATEST(user_login_state.last_login, EXCLUDED.last_login)
+)
+SELECT id::text FROM inserted
 `
 
 type ImportInsertUsersParams struct {
@@ -407,23 +418,32 @@ func (q *Queries) ImportMergePassword(ctx context.Context, arg ImportMergePasswo
 }
 
 const importMergeUser = `-- name: ImportMergeUser :one
-UPDATE users SET
-  public_metadata = public_metadata || $1::jsonb,
-  created_at = LEAST(created_at, $2),
-  last_login = GREATEST(last_login, $3),
-  preferred_language = COALESCE(preferred_language, $4),
-  updated_at = now()
-WHERE tenant_id=$5::uuid AND id = $6::uuid
-RETURNING created_at
+WITH updated AS (
+  UPDATE users SET
+    public_metadata = public_metadata || $1::jsonb,
+    created_at = LEAST(created_at, $2),
+    preferred_language = COALESCE(preferred_language, $3),
+    updated_at = now()
+  WHERE tenant_id=$4::uuid AND id = $5::uuid
+  RETURNING id, tenant_id, created_at, last_login
+), login_state AS (
+  INSERT INTO user_login_state (user_id, tenant_id, last_login)
+  SELECT u.id, u.tenant_id, GREATEST(u.last_login, $6::timestamptz)
+  FROM updated u
+  WHERE $6::timestamptz IS NOT NULL
+  ON CONFLICT (user_id) DO UPDATE
+  SET last_login = GREATEST(user_login_state.last_login, EXCLUDED.last_login)
+)
+SELECT created_at FROM updated
 `
 
 type ImportMergeUserParams struct {
 	PublicMetadata    []byte
 	CreatedAt         *time.Time
-	LastLogin         *time.Time
 	PreferredLanguage *string
 	TenantID          string
 	ID                string
+	LastLogin         *time.Time
 }
 
 // LEAST and GREATEST ignore NULL: a known time fills an unknown one. Returns
@@ -432,10 +452,10 @@ func (q *Queries) ImportMergeUser(ctx context.Context, arg ImportMergeUserParams
 	row := q.db.QueryRow(ctx, importMergeUser,
 		arg.PublicMetadata,
 		arg.CreatedAt,
-		arg.LastLogin,
 		arg.PreferredLanguage,
 		arg.TenantID,
 		arg.ID,
+		arg.LastLogin,
 	)
 	var created_at *time.Time
 	err := row.Scan(&created_at)

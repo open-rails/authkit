@@ -15,6 +15,20 @@ const terminalRetention = 90 * 24 * time.Hour
 // unbounded statement, same rule as session_events (#245).
 const sessionsGCBatchSize int64 = 5000
 
+// cleanupMaxBatches bounds per-tick work for each table sweep so one
+// maintenance tick catches up on backlogs without holding a worker forever.
+const cleanupMaxBatches = 10
+
+func runCleanupBatches(batchSize int64, fn func() (int64, error)) error {
+	for range cleanupMaxBatches {
+		n, err := fn()
+		if err != nil || n < batchSize {
+			return err
+		}
+	}
+	return nil
+}
+
 // gcDeadSessions removes revoked/expired refresh sessions (history cascades)
 // in bounded batches until a short batch; it reports the batches issued.
 func (s *Engine) gcDeadSessions(ctx context.Context, batchSize int64) (int, error) {
@@ -49,28 +63,40 @@ func (s *Engine) cleanupExpiredAuthState(ctx context.Context) error {
 		return err
 	}
 
-	// One bounded alias batch per maintenance tick. Request-time expiry is the
+	// Bounded alias batches per maintenance tick. Request-time expiry is the
 	// authority regardless of whether this best-effort storage cleanup has run.
-	if _, err := s.q.NameClaimsDeleteExpired(ctx, s.namingNow()); err != nil {
+	if err := runCleanupBatches(sessionsGCBatchSize, func() (int64, error) {
+		return s.q.NameClaimsDeleteExpired(ctx, s.namingNow())
+	}); err != nil {
 		return err
 	}
 
 	cutoff := time.Now().UTC().Add(-terminalRetention)
-	if _, err := s.gcTerminalAccountDeletions(ctx, cutoff, sessionsGCBatchSize); err != nil {
+	if err := runCleanupBatches(sessionsGCBatchSize, func() (int64, error) {
+		return s.gcTerminalAccountDeletions(ctx, cutoff, sessionsGCBatchSize)
+	}); err != nil {
 		return err
 	}
-	// One bounded batch per table; each locks only its batch, so another
-	// worker can make progress without waiting.
-	if err := s.q.InviteLinksDeleteExpiredBatch(ctx, db.InviteLinksDeleteExpiredBatchParams{Cutoff: cutoff, BatchSize: sessionsGCBatchSize}); err != nil {
+	// Bounded batches per table; each locks only its batch (SKIP LOCKED), so
+	// another worker can make progress without waiting.
+	if err := runCleanupBatches(sessionsGCBatchSize, func() (int64, error) {
+		return s.q.InviteLinksDeleteExpiredBatch(ctx, db.InviteLinksDeleteExpiredBatchParams{Cutoff: cutoff, BatchSize: sessionsGCBatchSize})
+	}); err != nil {
 		return err
 	}
-	if err := s.q.AccountInvitesDeleteExpiredBatch(ctx, db.AccountInvitesDeleteExpiredBatchParams{Cutoff: cutoff, BatchSize: sessionsGCBatchSize}); err != nil {
+	if err := runCleanupBatches(sessionsGCBatchSize, func() (int64, error) {
+		return s.q.AccountInvitesDeleteExpiredBatch(ctx, db.AccountInvitesDeleteExpiredBatchParams{Cutoff: cutoff, BatchSize: sessionsGCBatchSize})
+	}); err != nil {
 		return err
 	}
-	if err := s.q.APIKeysDeleteExpiredBatch(ctx, db.APIKeysDeleteExpiredBatchParams{Cutoff: cutoff, BatchSize: sessionsGCBatchSize}); err != nil {
+	if err := runCleanupBatches(sessionsGCBatchSize, func() (int64, error) {
+		return s.q.APIKeysDeleteExpiredBatch(ctx, db.APIKeysDeleteExpiredBatchParams{Cutoff: cutoff, BatchSize: sessionsGCBatchSize})
+	}); err != nil {
 		return err
 	}
-	if err := s.q.PersonalTokensDeleteExpiredBatch(ctx, db.PersonalTokensDeleteExpiredBatchParams{Cutoff: cutoff, BatchSize: sessionsGCBatchSize}); err != nil {
+	if err := runCleanupBatches(sessionsGCBatchSize, func() (int64, error) {
+		return s.q.PersonalTokensDeleteExpiredBatch(ctx, db.PersonalTokensDeleteExpiredBatchParams{Cutoff: cutoff, BatchSize: sessionsGCBatchSize})
+	}); err != nil {
 		return err
 	}
 	if err := s.pruneSessionEvents(ctx); err != nil {

@@ -32,13 +32,15 @@ END::text AS outcome;
 -- One bounded retention batch: delete up to batch_size rows older than cutoff,
 -- walking the occurred_at index. Callers loop until a short batch — never an
 -- unbounded single DELETE.
-DELETE FROM session_events
-WHERE id IN (
+WITH batch AS (
     SELECT id FROM session_events
     WHERE occurred_at < sqlc.arg(cutoff)::timestamptz
     ORDER BY occurred_at
     LIMIT sqlc.arg(batch_size)::bigint
-);
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM session_events
+WHERE id IN (SELECT id FROM batch);
 
 -- name: SessionEventsDeleteByUser :exec
 -- A purged account's history, its IP addresses and user agents, goes with it.

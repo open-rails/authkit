@@ -306,7 +306,7 @@ func graceKeystream(predecessor string, n int) []byte {
 
 func (s *Engine) issueLoginSessionTx(ctx context.Context, q *db.Queries, user *db.User, mfa authflow.MFAStatus, in loginSessionInput) (authflow.IssuedSession, *time.Time, []string, error) {
 	now := time.Now().UTC()
-	if err := q.UserSetLastLogin(ctx, db.UserSetLastLoginParams{ID: user.ID, LastLogin: &now}); err != nil {
+	if err := q.UserSetLastLogin(ctx, db.UserSetLastLoginParams{ID: user.ID, LastLogin: now}); err != nil {
 		return authflow.IssuedSession{}, nil, nil, err
 	}
 	sid, rt, exp, evicted, err := s.insertRefreshSessionTx(ctx, q, user.ID, in.UserAgent, net.ParseIP(in.IP), in.AuthMethods)

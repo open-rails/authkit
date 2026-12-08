@@ -130,18 +130,29 @@ RETURNING id::text;
 
 -- name: SessionsDeleteRevokedOrExpiredBatch :execrows
 -- One bounded GC batch (#325): collect up to batch_size dead sessions through
--- the two partial indexes (revoked / expired), then delete them by tuple id so
--- the outer step is a Tid Scan, never a table scan. Callers loop until a short
--- batch. History rows cascade.
-DELETE FROM refresh_sessions
-WHERE ctid = ANY(ARRAY(
-    SELECT ctid FROM refresh_sessions
+-- the two partial indexes (revoked / expired) with SKIP LOCKED so concurrent
+-- sweeps do not block each other. Callers loop until a short batch. History
+-- rows cascade.
+WITH revoked AS (
+    SELECT id FROM refresh_sessions
     WHERE revoked_at IS NOT NULL
-    UNION ALL
-    SELECT ctid FROM refresh_sessions
+    LIMIT sqlc.arg(batch_size)::bigint
+    FOR UPDATE SKIP LOCKED
+), expired AS (
+    SELECT id FROM refresh_sessions
     WHERE revoked_at IS NULL AND expires_at IS NOT NULL AND expires_at <= NOW()
     LIMIT sqlc.arg(batch_size)::bigint
-));
+    FOR UPDATE SKIP LOCKED
+), batch AS (
+    SELECT id FROM (
+        SELECT id FROM revoked
+        UNION ALL
+        SELECT id FROM expired
+    ) dead
+    LIMIT sqlc.arg(batch_size)::bigint
+)
+DELETE FROM refresh_sessions
+WHERE id IN (SELECT id FROM batch);
 
 -- name: SessionFreshSinceForUpdate :one
 SELECT COALESCE(last_authenticated_at, created_at)::timestamptz AS fresh_since, auth_methods, mfa_authenticated_at

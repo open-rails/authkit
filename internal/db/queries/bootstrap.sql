@@ -30,3 +30,20 @@ SELECT
 
 -- name: BootstrapApplyInsert :exec
 INSERT INTO bootstrap_applies (name) VALUES (sqlc.arg(name));
+
+-- name: BootstrapLockAccounts :exec
+-- Pre-locks existing target accounts in id order before any name claim lock
+-- is taken (0007_name_claim_locks lock order: authority -> users -> name claims).
+SELECT id FROM users
+WHERE tenant_id = NULLIF(sqlc.arg(tenant_id)::text, '')::uuid
+  AND (
+    (cardinality(sqlc.arg(emails)::text[]) > 0 AND email = ANY(sqlc.arg(emails)::text[]::public.citext[]))
+    OR (cardinality(sqlc.arg(phones)::text[]) > 0 AND phone_number = ANY(sqlc.arg(phones)::text[]))
+    OR (cardinality(sqlc.arg(name_keys)::text[]) > 0 AND id IN (
+      SELECT owner_id FROM name_claims
+      WHERE tenant_id = NULLIF(sqlc.arg(tenant_id)::text, '')::uuid
+        AND key = ANY(sqlc.arg(name_keys)::text[]) AND canonical
+    ))
+  )
+ORDER BY id
+FOR UPDATE;

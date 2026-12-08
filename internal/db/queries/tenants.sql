@@ -7,6 +7,11 @@ INSERT INTO tenants(id, slug) VALUES(sqlc.arg(id)::uuid, sqlc.arg(slug)::text)
 ON CONFLICT(id) DO UPDATE SET id=EXCLUDED.id
 RETURNING *;
 
+-- name: LockTenantSlug :exec
+-- Matches guard_tenant_name()'s schema-scoped slug advisory lock so
+-- RenameTenant acquires slug locks before locking the tenants row.
+SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':tenant-slug:' || sqlc.arg(slug)::text, 471));
+
 -- name: LockTenantForRename :one
 SELECT * FROM tenants WHERE id=sqlc.arg(id)::uuid FOR UPDATE;
 

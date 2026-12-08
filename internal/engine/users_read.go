@@ -203,7 +203,7 @@ func userSortColumn(sort iam.UserSort) (col, cast string, ok bool) {
 	case "", iam.UserSortCreatedAt:
 		return "u.created_at", "timestamptz", true
 	case iam.UserSortLastLogin:
-		return "u.last_login", "timestamptz", true
+		return "COALESCE(ls.last_login, u.last_login)", "timestamptz", true
 	case iam.UserSortUsername:
 		return "u.username", "text", true
 	case iam.UserSortEmail:
@@ -277,7 +277,7 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 		if err != nil {
 			return page, fmt.Errorf("authkit: entitlement filter provider failed: %w", err)
 		}
-		where = append(where, "u.id::text = ANY("+arg(subjects)+"::text[])")
+		where = append(where, "u.id = ANY("+arg(uuidsOnly(subjects))+"::uuid[])")
 	}
 	filters, filterArgs := len(where), len(args)
 	cmp, dir := ">", "ASC"
@@ -293,7 +293,19 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 		if c.Value == nil {
 			where = append(where, "("+col+" IS NULL AND u.id "+cmp+" "+id+")")
 		} else {
-			v := arg(*c.Value) + "::" + cast
+			var v string
+			if cast == "timestamptz" {
+				ts, ok := parseCursorTimestamp(*c.Value)
+				if !ok {
+					return page, cursor.Invalid()
+				}
+				v = arg(ts) + "::timestamptz"
+			} else {
+				if !utf8.ValidString(*c.Value) || strings.ContainsRune(*c.Value, 0) {
+					return page, cursor.Invalid()
+				}
+				v = arg(*c.Value) + "::" + cast
+			}
 			where = append(where, "("+col+" "+cmp+" "+v+" OR ("+col+" = "+v+" AND u.id "+cmp+" "+id+") OR "+col+" IS NULL)")
 		}
 	}
@@ -307,8 +319,16 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 	}
 	limit := q.Page.PageLimit()
 	// The filters, sort column and keyset are built at runtime, so this query
-	// only pages ids; the rows come from UsersByIDs, the one user projection.
-	sql := `SELECT u.id::text, ` + col + `::text FROM users u WHERE ` + strings.Join(append([]string{"TRUE"}, where...), " AND ") +
+	// only pages ids; the rows come from TenantUsersByIDs, the one user projection.
+	from := "users u"
+	if q.Sort == iam.UserSortLastLogin {
+		from = "users u LEFT JOIN user_login_state ls ON ls.user_id = u.id"
+	}
+	selectVal := col + "::text"
+	if cast == "timestamptz" {
+		selectVal = col
+	}
+	sql := `SELECT u.id::text, ` + selectVal + ` FROM ` + from + ` WHERE ` + strings.Join(append([]string{"TRUE"}, where...), " AND ") +
 		` ORDER BY ` + col + ` ` + dir + ` NULLS LAST, u.id ` + dir + ` LIMIT ` + arg(limit+1)
 	rows, err := s.pg.Query(ctx, sql, args...)
 	if err != nil {
@@ -317,7 +337,17 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 	var keys []userCursor
 	for rows.Next() {
 		c := userCursor{Sort: q.Sort, Desc: q.Desc}
-		if err := rows.Scan(&c.ID, &c.Value); err != nil {
+		if cast == "timestamptz" {
+			var ts *time.Time
+			if err := rows.Scan(&c.ID, &ts); err != nil {
+				rows.Close()
+				return page, err
+			}
+			if ts != nil {
+				v := ts.UTC().Format(time.RFC3339Nano)
+				c.Value = &v
+			}
+		} else if err := rows.Scan(&c.ID, &c.Value); err != nil {
 			rows.Close()
 			return page, err
 		}
@@ -383,6 +413,22 @@ func userSearch(search, tenant string, arg func(any) string) string {
 
 // likeEscaper makes a search literal in a LIKE pattern.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// parseCursorTimestamp parses a ListUsers timestamp cursor value: RFC3339Nano
+// (emitted now) or PostgreSQL's timestamptz::text formats (legacy cursors).
+func parseCursorTimestamp(v string) (time.Time, bool) {
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05.999999999-07",
+		"2006-01-02 15:04:05.999999999-07:00:00",
+	} {
+		if ts, err := time.Parse(layout, v); err == nil {
+			return ts, true
+		}
+	}
+	return time.Time{}, false
+}
 
 // UserEntry is one account, deleted ones included, as the user directory
 // lists it, entitlements included.

@@ -6,12 +6,14 @@ ON CONFLICT DO NOTHING;
 
 -- name: UserActivityPruneBatch :execrows
 -- One bounded retention batch of the days before cutoff.
-DELETE FROM user_activity_days a
-USING (
+WITH old AS (
     SELECT tenant_id, day, user_id FROM user_activity_days
     WHERE day < sqlc.arg(cutoff)::date
     LIMIT sqlc.arg(batch_size)::bigint
-) old
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM user_activity_days a
+USING old
 WHERE a.tenant_id = old.tenant_id AND a.day = old.day AND a.user_id = old.user_id;
 
 -- name: UserMetricsActive :many

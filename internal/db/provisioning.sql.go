@@ -95,23 +95,6 @@ func (q *Queries) ProvisioningDueWindow(ctx context.Context, arg ProvisioningDue
 	return items, nil
 }
 
-const provisioningEnqueue = `-- name: ProvisioningEnqueue :exec
-INSERT INTO provisioning_changes (issuer, target, user_id, tenant_id)
-SELECT $1::text, $2::text, u,t.tenant_id FROM unnest($3::uuid[]) AS u
-CROSS JOIN provisioning_targets t WHERE t.issuer=$1 AND t.name=$2
-`
-
-type ProvisioningEnqueueParams struct {
-	Issuer string
-	Target string
-	Users  []string
-}
-
-func (q *Queries) ProvisioningEnqueue(ctx context.Context, arg ProvisioningEnqueueParams) error {
-	_, err := q.db.Exec(ctx, provisioningEnqueue, arg.Issuer, arg.Target, arg.Users)
-	return err
-}
-
 const provisioningNextDue = `-- name: ProvisioningNextDue :one
 SELECT due_at FROM provisioning_changes
 WHERE issuer = $1 AND target = $2
@@ -178,118 +161,6 @@ func (q *Queries) ProvisioningPendingThrough(ctx context.Context, arg Provisioni
 	return items, nil
 }
 
-const provisioningReconcileAdvance = `-- name: ProvisioningReconcileAdvance :exec
-UPDATE provisioning_targets SET reconcile_next_index = $1
-WHERE issuer = $2 AND name = $3
-`
-
-type ProvisioningReconcileAdvanceParams struct {
-	NextIndex *int32
-	Issuer    string
-	Name      string
-}
-
-func (q *Queries) ProvisioningReconcileAdvance(ctx context.Context, arg ProvisioningReconcileAdvanceParams) error {
-	_, err := q.db.Exec(ctx, provisioningReconcileAdvance, arg.NextIndex, arg.Issuer, arg.Name)
-	return err
-}
-
-const provisioningReconcileBegin = `-- name: ProvisioningReconcileBegin :exec
-UPDATE provisioning_targets
-SET reconcile_started_at = $1, reconcile_next_index = 1, reconcile_listed_at = NULL
-WHERE issuer = $2 AND name = $3
-`
-
-type ProvisioningReconcileBeginParams struct {
-	AsOf   *time.Time
-	Issuer string
-	Name   string
-}
-
-func (q *Queries) ProvisioningReconcileBegin(ctx context.Context, arg ProvisioningReconcileBeginParams) error {
-	_, err := q.db.Exec(ctx, provisioningReconcileBegin, arg.AsOf, arg.Issuer, arg.Name)
-	return err
-}
-
-const provisioningReconcileListed = `-- name: ProvisioningReconcileListed :exec
-UPDATE provisioning_targets SET reconcile_listed_at = statement_timestamp()
-WHERE issuer = $1 AND name = $2
-`
-
-type ProvisioningReconcileListedParams struct {
-	Issuer string
-	Name   string
-}
-
-func (q *Queries) ProvisioningReconcileListed(ctx context.Context, arg ProvisioningReconcileListedParams) error {
-	_, err := q.db.Exec(ctx, provisioningReconcileListed, arg.Issuer, arg.Name)
-	return err
-}
-
-const provisioningReconcileUnlinked = `-- name: ProvisioningReconcileUnlinked :many
-INSERT INTO provisioning_changes (issuer, target, user_id, tenant_id)
-SELECT $1::text, $2::text, u.id, u.tenant_id FROM users u
-JOIN provisioning_targets t ON t.issuer = $1 AND t.name = $2 AND t.tenant_id = u.tenant_id
-WHERE (NOT t.selected OR EXISTS (SELECT 1 FROM provisioning_selections s WHERE s.issuer = t.issuer AND s.target = t.name AND s.user_id = u.id))
-  AND ($3::uuid IS NULL OR u.id > $3::uuid)
-  AND NOT EXISTS (SELECT 1 FROM provisioning_resources r WHERE r.issuer = $1 AND r.target = $2 AND r.user_id = u.id)
-  AND NOT EXISTS (SELECT 1 FROM provisioning_changes c WHERE c.issuer = $1 AND c.target = $2 AND c.user_id = u.id)
-ORDER BY u.id
-LIMIT $4
-RETURNING user_id
-`
-
-type ProvisioningReconcileUnlinkedParams struct {
-	Issuer   string
-	Target   string
-	After    *string
-	PageSize int64
-}
-
-// One keyset-paged batch of accounts the target receives but holds no resource
-// for, and none is pending for.
-func (q *Queries) ProvisioningReconcileUnlinked(ctx context.Context, arg ProvisioningReconcileUnlinkedParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, provisioningReconcileUnlinked,
-		arg.Issuer,
-		arg.Target,
-		arg.After,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var user_id string
-		if err := rows.Scan(&user_id); err != nil {
-			return nil, err
-		}
-		items = append(items, user_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const provisioningReconciled = `-- name: ProvisioningReconciled :exec
-UPDATE provisioning_targets
-SET reconciled_at = $1, reconcile_started_at = NULL, reconcile_next_index = NULL, reconcile_listed_at = NULL
-WHERE issuer = $2 AND name = $3
-`
-
-type ProvisioningReconciledParams struct {
-	AsOf   *time.Time
-	Issuer string
-	Name   string
-}
-
-func (q *Queries) ProvisioningReconciled(ctx context.Context, arg ProvisioningReconciledParams) error {
-	_, err := q.db.Exec(ctx, provisioningReconciled, arg.AsOf, arg.Issuer, arg.Name)
-	return err
-}
-
 const provisioningResourceDelete = `-- name: ProvisioningResourceDelete :exec
 DELETE FROM provisioning_resources
 WHERE issuer = $1 AND target = $2 AND user_id = $3
@@ -334,7 +205,7 @@ func (q *Queries) ProvisioningResourceUpsert(ctx context.Context, arg Provisioni
 }
 
 const provisioningResources = `-- name: ProvisioningResources :many
-SELECT issuer, target, user_id, remote_id, state_digest, synced_at, seen_at, tenant_id FROM provisioning_resources
+SELECT issuer, target, user_id, remote_id, state_digest, synced_at, tenant_id FROM provisioning_resources
 WHERE issuer = $1 AND target = $2 AND user_id = ANY($3::uuid[])
 `
 
@@ -360,7 +231,6 @@ func (q *Queries) ProvisioningResources(ctx context.Context, arg ProvisioningRes
 			&i.RemoteID,
 			&i.StateDigest,
 			&i.SyncedAt,
-			&i.SeenAt,
 			&i.TenantID,
 		); err != nil {
 			return nil, err
@@ -371,38 +241,6 @@ func (q *Queries) ProvisioningResources(ctx context.Context, arg ProvisioningRes
 		return nil, err
 	}
 	return items, nil
-}
-
-const provisioningResourcesSeen = `-- name: ProvisioningResourcesSeen :exec
-INSERT INTO provisioning_resources (issuer, target, user_id, remote_id, state_digest, seen_at, tenant_id)
-SELECT $1::text, $2::text, s.user_id, s.remote_id, s.state_digest, $3::timestamptz,t.tenant_id
-FROM unnest($4::uuid[], $5::text[], $6::text[]) AS s(user_id, remote_id, state_digest)
-CROSS JOIN provisioning_targets t WHERE t.issuer=$1 AND t.name=$2
-ON CONFLICT (issuer, target, user_id) DO UPDATE
-SET seen_at = EXCLUDED.seen_at, remote_id = EXCLUDED.remote_id, state_digest = EXCLUDED.state_digest
-`
-
-type ProvisioningResourcesSeenParams struct {
-	Issuer    string
-	Target    string
-	AsOf      time.Time
-	Users     []string
-	RemoteIds []string
-	Digests   []string
-}
-
-// Reconciliation found these resources at the target; an empty digest makes
-// the next batch replace a drifted one.
-func (q *Queries) ProvisioningResourcesSeen(ctx context.Context, arg ProvisioningResourcesSeenParams) error {
-	_, err := q.db.Exec(ctx, provisioningResourcesSeen,
-		arg.Issuer,
-		arg.Target,
-		arg.AsOf,
-		arg.Users,
-		arg.RemoteIds,
-		arg.Digests,
-	)
-	return err
 }
 
 const provisioningRetry = `-- name: ProvisioningRetry :exec
@@ -538,7 +376,7 @@ func (q *Queries) ProvisioningSyncAdvance(ctx context.Context, arg ProvisioningS
 }
 
 const provisioningSyncDone = `-- name: ProvisioningSyncDone :exec
-UPDATE provisioning_targets SET synced_at = statement_timestamp(), reconciled_at = statement_timestamp()
+UPDATE provisioning_targets SET synced_at = statement_timestamp()
 WHERE issuer = $1 AND name = $2
 `
 
@@ -598,7 +436,7 @@ func (q *Queries) ProvisioningSyncPage(ctx context.Context, arg ProvisioningSync
 }
 
 const provisioningTarget = `-- name: ProvisioningTarget :one
-SELECT issuer, name, created_at, sync_after, synced_at, reconciled_at, reconcile_started_at, reconcile_next_index, reconcile_listed_at, last_success_at, failing_since, failures, retry_at, last_error, tenant_id, selected FROM provisioning_targets WHERE issuer = $1 AND name = $2
+SELECT issuer, name, created_at, sync_after, synced_at, last_success_at, failing_since, failures, retry_at, last_error, tenant_id, selected FROM provisioning_targets WHERE issuer = $1 AND name = $2
 `
 
 type ProvisioningTargetParams struct {
@@ -615,10 +453,6 @@ func (q *Queries) ProvisioningTarget(ctx context.Context, arg ProvisioningTarget
 		&i.CreatedAt,
 		&i.SyncAfter,
 		&i.SyncedAt,
-		&i.ReconciledAt,
-		&i.ReconcileStartedAt,
-		&i.ReconcileNextIndex,
-		&i.ReconcileListedAt,
 		&i.LastSuccessAt,
 		&i.FailingSince,
 		&i.Failures,
@@ -721,7 +555,7 @@ func (q *Queries) ProvisioningTargetRegister(ctx context.Context, arg Provisioni
 }
 
 const provisioningTargetStatuses = `-- name: ProvisioningTargetStatuses :many
-SELECT t.name, t.synced_at, t.reconciled_at, t.last_success_at, t.failing_since, t.last_error,
+SELECT t.name, t.synced_at, t.last_success_at, t.failing_since, t.last_error,
        (SELECT count(DISTINCT c.user_id) FROM provisioning_changes c WHERE c.issuer = t.issuer AND c.target = t.name)::bigint AS backlog
 FROM provisioning_targets t
 WHERE t.issuer = $1 AND t.name = ANY($2::text[])
@@ -736,7 +570,6 @@ type ProvisioningTargetStatusesParams struct {
 type ProvisioningTargetStatusesRow struct {
 	Name          string
 	SyncedAt      *time.Time
-	ReconciledAt  *time.Time
 	LastSuccessAt *time.Time
 	FailingSince  *time.Time
 	LastError     *string
@@ -755,7 +588,6 @@ func (q *Queries) ProvisioningTargetStatuses(ctx context.Context, arg Provisioni
 		if err := rows.Scan(
 			&i.Name,
 			&i.SyncedAt,
-			&i.ReconciledAt,
 			&i.LastSuccessAt,
 			&i.FailingSince,
 			&i.LastError,
@@ -796,56 +628,6 @@ func (q *Queries) ProvisioningTargetsPrune(ctx context.Context, arg Provisioning
 			return nil, err
 		}
 		items = append(items, name)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const provisioningUnseen = `-- name: ProvisioningUnseen :many
-SELECT user_id, remote_id FROM provisioning_resources
-WHERE issuer = $1 AND target = $2
-  AND ($3::uuid IS NULL OR user_id > $3::uuid)
-  AND (seen_at IS NULL OR seen_at < $4) AND synced_at < $4
-ORDER BY user_id
-LIMIT $5
-`
-
-type ProvisioningUnseenParams struct {
-	Issuer  string
-	Target  string
-	After   *string
-	AsOf    *time.Time
-	MaxRows int64
-}
-
-type ProvisioningUnseenRow struct {
-	UserID   string
-	RemoteID string
-}
-
-// Resources the reconciliation's listing did not show, older than it: each
-// is asked for by its id, keyset-paged after after.
-func (q *Queries) ProvisioningUnseen(ctx context.Context, arg ProvisioningUnseenParams) ([]ProvisioningUnseenRow, error) {
-	rows, err := q.db.Query(ctx, provisioningUnseen,
-		arg.Issuer,
-		arg.Target,
-		arg.After,
-		arg.AsOf,
-		arg.MaxRows,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ProvisioningUnseenRow
-	for rows.Next() {
-		var i ProvisioningUnseenRow
-		if err := rows.Scan(&i.UserID, &i.RemoteID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

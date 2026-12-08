@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const aPIKeysDeleteExpiredBatch = `-- name: APIKeysDeleteExpiredBatch :exec
+const aPIKeysDeleteExpiredBatch = `-- name: APIKeysDeleteExpiredBatch :execrows
 WITH batch AS (
     SELECT id FROM api_keys WHERE LEAST(revoked_at, expires_at) < $1::timestamptz
     ORDER BY LEAST(revoked_at, expires_at), id
@@ -23,12 +23,15 @@ type APIKeysDeleteExpiredBatchParams struct {
 	BatchSize int64
 }
 
-func (q *Queries) APIKeysDeleteExpiredBatch(ctx context.Context, arg APIKeysDeleteExpiredBatchParams) error {
-	_, err := q.db.Exec(ctx, aPIKeysDeleteExpiredBatch, arg.Cutoff, arg.BatchSize)
-	return err
+func (q *Queries) APIKeysDeleteExpiredBatch(ctx context.Context, arg APIKeysDeleteExpiredBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, aPIKeysDeleteExpiredBatch, arg.Cutoff, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const accountInvitesDeleteExpiredBatch = `-- name: AccountInvitesDeleteExpiredBatch :exec
+const accountInvitesDeleteExpiredBatch = `-- name: AccountInvitesDeleteExpiredBatch :execrows
 WITH batch AS (
     SELECT id FROM account_registration_invites WHERE LEAST(consumed_at, revoked_at, expires_at) < $1::timestamptz
     ORDER BY LEAST(consumed_at, revoked_at, expires_at), id
@@ -41,12 +44,15 @@ type AccountInvitesDeleteExpiredBatchParams struct {
 	BatchSize int64
 }
 
-func (q *Queries) AccountInvitesDeleteExpiredBatch(ctx context.Context, arg AccountInvitesDeleteExpiredBatchParams) error {
-	_, err := q.db.Exec(ctx, accountInvitesDeleteExpiredBatch, arg.Cutoff, arg.BatchSize)
-	return err
+func (q *Queries) AccountInvitesDeleteExpiredBatch(ctx context.Context, arg AccountInvitesDeleteExpiredBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, accountInvitesDeleteExpiredBatch, arg.Cutoff, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const inviteLinksDeleteExpiredBatch = `-- name: InviteLinksDeleteExpiredBatch :exec
+const inviteLinksDeleteExpiredBatch = `-- name: InviteLinksDeleteExpiredBatch :execrows
 
 WITH batch AS (
     SELECT id FROM group_invite_links WHERE LEAST(redeemed_at, revoked_at, expires_at) < $1::timestamptz
@@ -63,7 +69,10 @@ type InviteLinksDeleteExpiredBatchParams struct {
 // Maintenance sweep of terminal credentials, retained for inspection until
 // cutoff. Each call deletes one bounded batch, locking only that batch (SKIP
 // LOCKED) so concurrent sweeps make progress.
-func (q *Queries) InviteLinksDeleteExpiredBatch(ctx context.Context, arg InviteLinksDeleteExpiredBatchParams) error {
-	_, err := q.db.Exec(ctx, inviteLinksDeleteExpiredBatch, arg.Cutoff, arg.BatchSize)
-	return err
+func (q *Queries) InviteLinksDeleteExpiredBatch(ctx context.Context, arg InviteLinksDeleteExpiredBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, inviteLinksDeleteExpiredBatch, arg.Cutoff, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

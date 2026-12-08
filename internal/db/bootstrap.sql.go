@@ -136,3 +136,38 @@ func (q *Queries) BootstrapApplyState(ctx context.Context, name string) (Bootstr
 	err := row.Scan(&i.NameClaimed, &i.AnyClaimed, &i.GraphEmpty)
 	return i, err
 }
+
+const bootstrapLockAccounts = `-- name: BootstrapLockAccounts :exec
+SELECT id FROM users
+WHERE tenant_id = NULLIF($1::text, '')::uuid
+  AND (
+    (cardinality($2::text[]) > 0 AND email = ANY($2::text[]::public.citext[]))
+    OR (cardinality($3::text[]) > 0 AND phone_number = ANY($3::text[]))
+    OR (cardinality($4::text[]) > 0 AND id IN (
+      SELECT owner_id FROM name_claims
+      WHERE tenant_id = NULLIF($1::text, '')::uuid
+        AND key = ANY($4::text[]) AND canonical
+    ))
+  )
+ORDER BY id
+FOR UPDATE
+`
+
+type BootstrapLockAccountsParams struct {
+	TenantID string
+	Emails   []string
+	Phones   []string
+	NameKeys []string
+}
+
+// Pre-locks existing target accounts in id order before any name claim lock
+// is taken (0007_name_claim_locks lock order: authority -> users -> name claims).
+func (q *Queries) BootstrapLockAccounts(ctx context.Context, arg BootstrapLockAccountsParams) error {
+	_, err := q.db.Exec(ctx, bootstrapLockAccounts,
+		arg.TenantID,
+		arg.Emails,
+		arg.Phones,
+		arg.NameKeys,
+	)
+	return err
+}
