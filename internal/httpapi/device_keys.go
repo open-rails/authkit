@@ -9,6 +9,7 @@ import (
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/ratelimit"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -54,7 +55,7 @@ func (s *Service) handleDeviceKeyEnrollFinishPOST(w http.ResponseWriter, r *http
 		s.fail(w, errmodel.CodeInvalidRequest)
 		return
 	}
-	if s.rateLimitedByIdentifier(w, r, RLDeviceKeyEnrollFinish, req.EnrollmentID) {
+	if s.rateLimitedByIdentifier(w, r, ratelimit.RLDeviceKeyEnrollFinish, req.EnrollmentID) {
 		return
 	}
 	result, err := s.svc.FinishDeviceKeyEnrollment(r.Context(), req.EnrollmentID, req.Code, req.Signature, req.SecondFactor)
@@ -91,7 +92,7 @@ func (s *Service) handleDeviceKeyLoginBeginPOST(w http.ResponseWriter, r *http.R
 		s.fail(w, errmodel.CodeInvalidRequest)
 		return
 	}
-	if s.rateLimitedByIdentifier(w, r, RLDeviceKeyLoginBegin, req.DeviceKeyID) {
+	if s.rateLimitedByIdentifier(w, r, ratelimit.RLDeviceKeyLoginBegin, req.DeviceKeyID) {
 		return
 	}
 	result, err := s.svc.BeginDeviceKeyLogin(r.Context(), req.DeviceKeyID)
@@ -116,7 +117,7 @@ func (s *Service) handleDeviceKeyLoginFinishPOST(w http.ResponseWriter, r *http.
 		s.fail(w, errmodel.CodeInvalidRequest)
 		return
 	}
-	if s.rateLimitedByIdentifier(w, r, RLDeviceKeyLoginFinish, req.ChallengeID) {
+	if s.rateLimitedByIdentifier(w, r, ratelimit.RLDeviceKeyLoginFinish, req.ChallengeID) {
 		return
 	}
 	result, err := s.svc.FinishDeviceKeyLogin(r.Context(), req.ChallengeID, req.Signature)

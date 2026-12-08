@@ -1,10 +1,12 @@
-package httpapi
+package ratelimit
 
 import (
 	"maps"
+	"math"
+	"strings"
 	"time"
 
-	"github.com/open-rails/authkit/internal/ratelimit"
+	"github.com/open-rails/authkit/internal/errmodel"
 )
 
 // Bucket names key the rate limits and name the action a rate_limited
@@ -130,7 +132,7 @@ const (
 )
 
 // buckets are the default per-client budgets, grouped by what their routes do.
-var buckets = map[string]ratelimit.Limit{
+var buckets = map[string]Limit{
 	// They check a secret.
 	RLPasswordLogin:         {Limit: 20, Window: time.Hour},
 	RLStepUpPassword:        {Limit: 20, Window: time.Hour},
@@ -232,11 +234,63 @@ var buckets = map[string]ratelimit.Limit{
 	RLOAuthEndSession: {Limit: 60, Window: 10 * time.Minute},
 }
 
-// DefaultRateLimits returns AuthKit's built-in per-endpoint rate limits, per
+// DefaultLimits returns AuthKit's built-in per-endpoint rate limits, per
 // client IP: every route has a bucket, and "default" applies to any bucket
 // not listed.
-func DefaultRateLimits() map[string]ratelimit.Limit {
-	out := map[string]ratelimit.Limit{"default": {Limit: 120, Window: time.Minute}}
+func DefaultLimits() map[string]Limit {
+	out := map[string]Limit{"default": {Limit: 120, Window: time.Minute}}
 	maps.Copy(out, buckets)
 	return out
+}
+
+// Availability renders a rate-limit decision as ActionAvailability metadata.
+func Availability(bucket string, result Result, now time.Time) errmodel.ActionAvailability {
+	out := errmodel.ActionAvailability{
+		Action:  actionForBucket(bucket),
+		Allowed: result.Allowed,
+		Reason:  strings.TrimSpace(result.Reason),
+	}
+	if result.RetryAfter > 0 {
+		seconds := int64(math.Ceil(result.RetryAfter.Seconds()))
+		if seconds < 1 {
+			seconds = 1
+		}
+		next := now.Add(time.Duration(seconds) * time.Second).UTC()
+		out.RetryAfterSeconds = seconds
+		out.NextAllowedAt = &next
+	}
+	if result.Limit > 0 {
+		limit := result.Limit
+		out.Limit = &limit
+	}
+	if result.Limit > 0 || result.Remaining > 0 {
+		remaining := result.Remaining
+		out.Remaining = &remaining
+	}
+	if result.Window > 0 {
+		seconds := int64(math.Ceil(result.Window.Seconds()))
+		out.WindowSeconds = &seconds
+	}
+	if result.Cooldown > 0 {
+		seconds := int64(math.Ceil(result.Cooldown.Seconds()))
+		out.CooldownSeconds = &seconds
+	}
+	return out
+}
+
+func actionForBucket(bucket string) string {
+	switch bucket {
+	case RLPasswordResetRequest:
+		return "request_password_reset"
+	case RLVerifyRequest, RLMeContactChange:
+		return "request_verification"
+	default:
+		return bucket
+	}
+}
+
+// RateLimitError is rate_limited for a refusal of bucket, for a limit the
+// engine applies (SMSConfig's sends).
+func RateLimitError(bucket string, result Result) error {
+	return errmodel.E(errmodel.CodeRateLimited, errmodel.WithDetails(Availability(bucket, result, time.Now())))
 }

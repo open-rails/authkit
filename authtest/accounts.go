@@ -25,7 +25,6 @@ import (
 	"github.com/open-rails/authkit/devicekey"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/httpapi"
-	"github.com/open-rails/authkit/internal/testoutbox"
 )
 
 // Password is the password NewUser gives every account.
@@ -397,7 +396,7 @@ func deviceCode(t testing.TB, auth *authkit.Client, userID, email string) string
 	t.Helper()
 	_, deps := builtWith(t, auth)
 	for _, sender := range []any{deps.SMS, deps.Email} {
-		o := testoutbox.Of(sender)
+		o := outboxOf(sender)
 		if o == nil {
 			continue
 		}

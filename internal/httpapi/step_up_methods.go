@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/ratelimit"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -30,7 +31,7 @@ func (s *Service) handleStepUpCodeSendPOST(w http.ResponseWriter, r *http.Reques
 		s.fail(w, errmodel.CodeInvalidRequest, errmodel.WithParam("channel"))
 		return
 	}
-	if s.rateLimitedByIdentifier(w, r, RLStepUpCodeSend, claims.UserID) {
+	if s.rateLimitedByIdentifier(w, r, ratelimit.RLStepUpCodeSend, claims.UserID) {
 		return
 	}
 	if err := s.svc.SendStepUpCode(r.Context(), claims.UserID, claims.SessionID, channel); err != nil {
@@ -44,7 +45,7 @@ func (s *Service) handleStepUpCodeSendPOST(w http.ResponseWriter, r *http.Reques
 // /me/step-up/code/send sent it.
 func (s *Service) handleStepUpCodePOST(w http.ResponseWriter, r *http.Request) {
 	claims, ok := s.stepUpCaller(w, r)
-	if !ok || s.rateLimitedByIdentifier(w, r, RLStepUpCode, claims.UserID) {
+	if !ok || s.rateLimitedByIdentifier(w, r, ratelimit.RLStepUpCode, claims.UserID) {
 		return
 	}
 	var body CodeRequest

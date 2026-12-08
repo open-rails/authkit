@@ -14,7 +14,6 @@ import (
 	"github.com/open-rails/authkit/internal/engine"
 	"github.com/open-rails/authkit/internal/httpapi"
 	"github.com/open-rails/authkit/internal/logx"
-	"github.com/open-rails/authkit/internal/ops"
 	"github.com/open-rails/authkit/internal/testclock"
 	"github.com/open-rails/authkit/verify"
 	riverhelpers "github.com/open-rails/helpers/river"
@@ -34,7 +33,6 @@ import (
 // would not have them. Every other method is an operation a remote
 // deployment could serve.
 type Client struct {
-	ops    ops.Operations
 	engine *engine.Engine
 	http   *httpapi.Service
 	mount  *httpapi.Mount
@@ -78,7 +76,7 @@ func New(ctx context.Context, cfg Config, deps Deps) (_ *Client, err error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Client{ops: e, engine: e, cfg: cfg, deps: deps}
+	a := &Client{engine: e, cfg: cfg, deps: deps}
 	defer func() {
 		if err != nil {
 			_ = a.Close(context.WithoutCancel(ctx))

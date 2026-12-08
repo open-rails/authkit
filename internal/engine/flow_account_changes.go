@@ -11,8 +11,8 @@ import (
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
-	"github.com/open-rails/authkit/internal/httpapi"
 	"github.com/open-rails/authkit/internal/ident"
+	"github.com/open-rails/authkit/internal/ratelimit"
 )
 
 // Account contact changes (email + phone): a request sends a code to the new
@@ -48,7 +48,7 @@ func (s *Engine) RequestPhoneChange(ctx context.Context, userID, newPhone string
 			return "", err
 		}
 	}
-	if !s.admitCode(ctx, httpapi.RLVerifyRequestIdentifier, trimmed) {
+	if !s.admitCode(ctx, ratelimit.RLVerifyRequestIdentifier, trimmed) {
 		return newChallengeHandle(), nil
 	}
 	if same {
@@ -97,7 +97,7 @@ func (s *Engine) RequestEmailChange(ctx context.Context, userID, newEmail string
 			return "", err
 		}
 	}
-	if !s.admitCode(ctx, httpapi.RLVerifyRequestIdentifier, trimmed) {
+	if !s.admitCode(ctx, ratelimit.RLVerifyRequestIdentifier, trimmed) {
 		return newChallengeHandle(), nil
 	}
 	if same {

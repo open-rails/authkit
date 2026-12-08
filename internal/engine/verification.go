@@ -9,7 +9,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/db"
-	"github.com/open-rails/authkit/internal/httpapi"
+	"github.com/open-rails/authkit/internal/ratelimit"
 )
 
 // getUserByPhone returns a user by phone number (if any)
@@ -33,7 +33,7 @@ func (s *Engine) RequestEmailVerification(ctx context.Context, email string) (st
 	if err := contact.ValidateEmail(email); err != nil {
 		return "", err
 	}
-	if !s.admitCode(ctx, httpapi.RLVerifyRequestIdentifier, email) {
+	if !s.admitCode(ctx, ratelimit.RLVerifyRequestIdentifier, email) {
 		return newChallengeHandle(), nil
 	}
 	return s.requestEmailVerification(ctx, email)
@@ -86,7 +86,7 @@ func (s *Engine) RequestPhoneVerification(ctx context.Context, phone string) (st
 	if err := contact.ValidatePhone(phone); err != nil {
 		return "", err
 	}
-	if !s.admitCode(ctx, httpapi.RLVerifyRequestIdentifier, phone) {
+	if !s.admitCode(ctx, ratelimit.RLVerifyRequestIdentifier, phone) {
 		return newChallengeHandle(), nil
 	}
 	if s.pg != nil {

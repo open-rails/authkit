@@ -9,6 +9,7 @@ import (
 
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/ratelimit"
 	"github.com/open-rails/authkit/verify"
 
 	"github.com/open-rails/authkit/internal/oidcstate"
@@ -59,7 +60,7 @@ func (s *Service) handleTwoFactorStepUpSendPOST(w http.ResponseWriter, r *http.R
 		s.fail(w, errmodel.CodeInvalidRequest)
 		return
 	}
-	if !s.requireSecondFactor(w, r, claims.UserID) || s.rateLimitedByIdentifier(w, r, RLStepUp2FASend, claims.UserID) {
+	if !s.requireSecondFactor(w, r, claims.UserID) || s.rateLimitedByIdentifier(w, r, ratelimit.RLStepUp2FASend, claims.UserID) {
 		return
 	}
 	if err := s.svc.Send2FAStepUpCode(r.Context(), claims.UserID, claims.SessionID, body.FactorID); err != nil {
@@ -77,7 +78,7 @@ func (s *Service) handleTwoFactorStepUpPOST(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if s.rateLimitedByIdentifier(w, r, RL2FAVerify, claims.UserID) {
+	if s.rateLimitedByIdentifier(w, r, ratelimit.RL2FAVerify, claims.UserID) {
 		return
 	}
 	var body TwoFactorStepUpRequest

@@ -8,6 +8,7 @@ import (
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/ratelimit"
 )
 
 // A new device past the new-device limit (ten a day) finishes signing in
@@ -31,7 +32,7 @@ func (s *Service) handleDeviceVerificationSendPOST(w http.ResponseWriter, r *htt
 	}
 	// Keyed by the proof, like the confirm route; the engine also caps the
 	// codes one account is sent an hour.
-	if s.rateLimitedByIdentifier(w, r, RLStepUpCodeSend, loginProofKey(userID, challenge)) {
+	if s.rateLimitedByIdentifier(w, r, ratelimit.RLStepUpCodeSend, loginProofKey(userID, challenge)) {
 		return
 	}
 	ch, err := s.svc.SendDeviceVerification(r.Context(), userID, challenge, channel)
@@ -55,7 +56,7 @@ func (s *Service) handleDeviceVerificationConfirmPOST(w http.ResponseWriter, r *
 	}
 	// Keyed by the proof, like /2fa/verify: a stranger who knows only the
 	// user id cannot spend the holder's budget.
-	if s.rateLimitedByIdentifier(w, r, RLStepUpCode, loginProofKey(userID, challenge)) {
+	if s.rateLimitedByIdentifier(w, r, ratelimit.RLStepUpCode, loginProofKey(userID, challenge)) {
 		return
 	}
 	out, err := s.svc.ConfirmDeviceVerification(r.Context(), authflow.DeviceVerificationInput{UserID: userID, Challenge: challenge, Code: code, UserAgent: r.UserAgent(), IP: s.requestIP(r)})

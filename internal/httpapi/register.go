@@ -9,6 +9,7 @@ import (
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/lang"
+	"github.com/open-rails/authkit/internal/ratelimit"
 )
 
 func preferredLanguageFromRequest(r *http.Request) string { return lang.Request(r.Context()) }
@@ -73,7 +74,7 @@ func (s *Service) handlePendingRegistrationAbandonPOST(w http.ResponseWriter, r 
 		s.fail(w, errmodel.CodeInvalidRequest)
 		return
 	}
-	if s.rateLimitedByIdentifier(w, r, RLRegisterAbandon, identifier) {
+	if s.rateLimitedByIdentifier(w, r, ratelimit.RLRegisterAbandon, identifier) {
 		return
 	}
 

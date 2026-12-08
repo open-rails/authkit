@@ -8,6 +8,7 @@ import (
 
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/ratelimit"
 )
 
 func (s *Service) handleUser2FAVerifyPOST(w http.ResponseWriter, r *http.Request) {
@@ -28,7 +29,7 @@ func (s *Service) handleUser2FAVerifyPOST(w http.ResponseWriter, r *http.Request
 	// The engine bounds guesses per first-factor proof and per account. This
 	// bucket is keyed by the proof too: a stranger who knows only user_id cannot
 	// spend the real holder's budget (ak#392).
-	if s.rateLimitedByIdentifier(w, r, RL2FAVerify, loginProofKey(userID, challenge)) {
+	if s.rateLimitedByIdentifier(w, r, ratelimit.RL2FAVerify, loginProofKey(userID, challenge)) {
 		return
 	}
 
@@ -54,7 +55,7 @@ func (s *Service) handleUser2FAChallengePOST(w http.ResponseWriter, r *http.Requ
 		s.fail(w, errmodel.CodeMissingFields)
 		return
 	}
-	if s.rateLimitedByIdentifier(w, r, RL2FAVerify, loginProofKey(userID, challenge)) {
+	if s.rateLimitedByIdentifier(w, r, ratelimit.RL2FAVerify, loginProofKey(userID, challenge)) {
 		return
 	}
 	// The sign-in stays where it was, its code now at the chosen factor.

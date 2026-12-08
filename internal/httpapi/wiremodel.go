@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"regexp"
 	"strings"
 	"time"
 )
 
 // The wire model: how a Go type the handlers marshal appears in JSON. The
-// contract generator renders it as OpenAPI and TypeScript, and Conform checks
-// real responses against it.
+// contract generator renders it as OpenAPI and TypeScript.
 
 const module = "github.com/open-rails/authkit"
 
@@ -38,7 +36,6 @@ const (
 var (
 	timeType          = reflect.TypeFor[time.Time]()
 	rawMessageType    = reflect.TypeFor[json.RawMessage]()
-	jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
 	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 )
 
@@ -126,108 +123,4 @@ func Fields(t reflect.Type) []WireField {
 		out = append(out, WireField{Name: name, Type: f.Type, Tag: tag, Optional: strings.Contains(","+opts+",", ",omitempty,")})
 	}
 	return out
-}
-
-var utcTime = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`)
-
-// Conform checks decoded JSON v against t's wire form and lists every
-// difference: a missing or unknown member, a null where none is allowed, a
-// wrong JSON type, a time not in UTC.
-func Conform(t reflect.Type, v any) []string {
-	var out []string
-	conform(t, v, "$", &out)
-	return out
-}
-
-func conform(t reflect.Type, v any, path string, out *[]string) {
-	bad := func(format string, args ...any) { *out = append(*out, path+": "+fmt.Sprintf(format, args...)) }
-	kind := KindOf(t)
-	if v == nil {
-		if kind != WireNullable && kind != WireAny {
-			bad("null, want %s", t)
-		}
-		return
-	}
-	switch kind {
-	case WireNullable:
-		conform(t.Elem(), v, path, out)
-	case WireAny:
-	case WireString, WireBytes:
-		if _, ok := v.(string); !ok {
-			bad("%T, want a string", v)
-		}
-	case WireTime:
-		if s, ok := v.(string); !ok || !utcTime.MatchString(s) {
-			bad("%v, want an RFC 3339 time in UTC", v)
-		}
-	case WireInteger:
-		if f, ok := v.(float64); !ok || f != float64(int64(f)) {
-			bad("%v, want an integer", v)
-		}
-	case WireNumber:
-		if _, ok := v.(float64); !ok {
-			bad("%T, want a number", v)
-		}
-	case WireBoolean:
-		if _, ok := v.(bool); !ok {
-			bad("%T, want a boolean", v)
-		}
-	case WireArray:
-		items, ok := v.([]any)
-		if !ok {
-			bad("%T, want an array", v)
-			return
-		}
-		for i, item := range items {
-			conform(t.Elem(), item, fmt.Sprintf("%s[%d]", path, i), out)
-		}
-	case WireMap:
-		m, ok := v.(map[string]any)
-		if !ok {
-			bad("%T, want an object", v)
-			return
-		}
-		for k, item := range m {
-			conform(t.Elem(), item, path+"."+k, out)
-		}
-	case WireOpaque:
-		if _, ok := v.(map[string]any); !ok {
-			bad("%T, want an object", v)
-		}
-	case WirePage:
-		members(map[string]reflect.Type{
-			"data": reflect.SliceOf(PageItem(t)), "next_cursor": reflect.TypeFor[*string](), "total": reflect.TypeFor[*int](),
-		}, nil, v, path, out)
-	case WireObject:
-		fields := Fields(t)
-		types := make(map[string]reflect.Type, len(fields))
-		optional := map[string]bool{}
-		for _, f := range fields {
-			types[f.Name], optional[f.Name] = f.Type, f.Optional
-		}
-		members(types, optional, v, path, out)
-	}
-}
-
-func members(types map[string]reflect.Type, optional map[string]bool, v any, path string, out *[]string) {
-	m, ok := v.(map[string]any)
-	if !ok {
-		*out = append(*out, fmt.Sprintf("%s: %T, want an object", path, v))
-		return
-	}
-	for name, t := range types {
-		value, present := m[name]
-		if !present {
-			if !optional[name] {
-				*out = append(*out, path+"."+name+": missing")
-			}
-			continue
-		}
-		conform(t, value, path+"."+name, out)
-	}
-	for name := range m {
-		if _, known := types[name]; !known {
-			*out = append(*out, path+"."+name+": not in the contract")
-		}
-	}
 }

@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -16,13 +15,6 @@ import (
 	"github.com/open-rails/authkit/internal/jose"
 	"github.com/open-rails/authkit/internal/scim"
 )
-
-// scimBackend is the read-only SCIM service provider (#441).
-type scimBackend interface {
-	AuthorizeSCIM(ctx context.Context, accessToken, jkt string) error
-	SCIMUser(ctx context.Context, id string) (scim.User, error)
-	SCIMUsers(ctx context.Context, filter string, startIndex, count int) (scim.ListResponse[scim.User], error)
-}
 
 // SCIMUsersQuery is GET /scim/v2/Users' query (RFC 7644 §3.4.2).
 type SCIMUsersQuery struct {

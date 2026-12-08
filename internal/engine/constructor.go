@@ -250,10 +250,6 @@ func (s *Engine) registrationVerificationRequired() bool {
 	return true
 }
 
-func (s *Engine) RegistrationVerificationEnabled() bool {
-	return true
-}
-
 // PublicNativeUserRegistrationEnabled reports whether public native-user
 // self-registration / auto-registration is allowed.
 func (s *Engine) PublicNativeUserRegistrationEnabled() bool {
