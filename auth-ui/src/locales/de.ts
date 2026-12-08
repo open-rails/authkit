@@ -470,6 +470,10 @@ export const de: AuthUiMessageBundle = {
       "Legen Sie Ihr Konto an, um die Einladung anzunehmen, oder melden Sie sich an, wenn Sie bereits eines haben.",
     signInDescription:
       "Melden Sie sich an oder legen Sie ein Konto an und nehmen Sie dann die Einladung an.",
+    contactDescription:
+      "Geben Sie Ihre E-Mail-Adresse oder Telefonnummer ein, um sich anzumelden oder Ihr Konto anzulegen. Wir senden Ihnen einen Code.",
+    useCode: "Mit E-Mail- oder SMS-Code fortfahren",
+    usePassword: "Stattdessen mit Passwort fortfahren",
     acceptDescription:
       "Nehmen Sie an, um mit der Rolle beizutreten, zu der Sie eingeladen wurden.",
     accept: "Einladung annehmen",

@@ -453,6 +453,10 @@ export const en = {
       "Create your account to accept the invitation, or sign in if you already have one.",
     signInDescription:
       "Sign in, or create an account, then accept the invitation.",
+    contactDescription:
+      "Enter your email or phone number to sign in, or to create your account. We'll send you a code.",
+    useCode: "Continue with an email or phone code",
+    usePassword: "Use a password instead",
     acceptDescription: "Accept to join with the role you were invited to.",
     accept: "Accept invitation",
     accepted: "Invitation accepted",

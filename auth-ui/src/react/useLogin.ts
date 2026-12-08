@@ -56,6 +56,7 @@ export type LoginState =
       identifier: string
       challenge: string
       returnTo?: string
+      inviteCode?: string
       refused?: AuthKitError
     }
   // The code proved a new contact: the sign-up accepts these first.
@@ -219,6 +220,7 @@ export function useLogin(options: LoginOptions = {}) {
           identifier,
           challenge,
           returnTo: opts.returnTo,
+          inviteCode: opts.inviteCode,
           refused,
         })
       }),
@@ -234,6 +236,7 @@ export function useLogin(options: LoginOptions = {}) {
           identifier: state.identifier,
           mode: "code",
           returnTo: state.returnTo,
+          inviteCode: state.inviteCode,
         })
         lastCode.current = { identifier: state.identifier, challenge }
         setState({
@@ -241,6 +244,7 @@ export function useLogin(options: LoginOptions = {}) {
           identifier: state.identifier,
           challenge,
           returnTo: state.returnTo,
+          inviteCode: state.inviteCode,
         })
         return true
       }),

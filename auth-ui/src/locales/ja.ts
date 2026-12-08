@@ -451,6 +451,10 @@ export const ja: AuthUiMessageBundle = {
       "アカウントを作成して招待を受け入れるか、すでにお持ちの場合はログインしてください。",
     signInDescription:
       "ログインするかアカウントを作成してから、招待を受け入れてください。",
+    contactDescription:
+      "ログインまたはアカウント作成のため、メールアドレスまたは電話番号を入力してください。コードをお送りします。",
+    useCode: "メールまたは電話番号のコードで続行",
+    usePassword: "代わりにパスワードを使う",
     acceptDescription: "受け入れると、招待されたロールで参加します。",
     accept: "招待を受け入れる",
     accepted: "招待を受け入れました",

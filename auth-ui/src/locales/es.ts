@@ -465,6 +465,10 @@ export const es: AuthUiMessageBundle = {
       "Crea tu cuenta para aceptar la invitación, o inicia sesión si ya tienes una.",
     signInDescription:
       "Inicia sesión o crea una cuenta y luego acepta la invitación.",
+    contactDescription:
+      "Escribe tu correo o número de teléfono para iniciar sesión o crear tu cuenta. Te enviaremos un código.",
+    useCode: "Continuar con un código por correo o teléfono",
+    usePassword: "Usar una contraseña",
     acceptDescription: "Acepta para unirte con el rol al que te invitaron.",
     accept: "Aceptar invitación",
     accepted: "Invitación aceptada",
