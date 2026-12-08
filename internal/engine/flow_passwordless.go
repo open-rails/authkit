@@ -14,7 +14,7 @@ import (
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
-	"github.com/open-rails/authkit/internal/httpapi"
+	"github.com/open-rails/authkit/internal/ratelimit"
 	"github.com/open-rails/authkit/internal/secret"
 )
 
@@ -151,7 +151,7 @@ func (s *Engine) StartPasswordless(ctx context.Context, req authflow.Passwordles
 		}
 	}
 
-	if !s.admitCode(ctx, httpapi.RLPasswordlessStartIdentifier, identifier) {
+	if !s.admitCode(ctx, ratelimit.RLPasswordlessStartIdentifier, identifier) {
 		return result, nil
 	}
 	code := ""

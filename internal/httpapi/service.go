@@ -12,6 +12,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/dpop"
+	"github.com/open-rails/authkit/internal/engine"
 	"github.com/open-rails/authkit/internal/ratelimit"
 	"github.com/open-rails/authkit/internal/secret"
 
@@ -21,7 +22,7 @@ import (
 // Service wraps the internal AuthKit engine with net/http mounting helpers.
 type Service struct {
 	log                 *slog.Logger // Deps.Logger, which authkit.New resolved
-	svc                 Backend
+	svc                 *engine.Engine
 	cfg                 config.Config     // normalized
 	http                config.HTTPConfig // *cfg.HTTP
 	surface             config.Surface    // from Issuer
@@ -90,7 +91,7 @@ func (s *Service) limited(w http.ResponseWriter, r *http.Request, bucket, key st
 	if result.Allowed {
 		return false
 	}
-	s.tooMany(w, availabilityFromRateLimit(bucket, result, time.Now()))
+	s.tooMany(w, ratelimit.Availability(bucket, result, time.Now()))
 	return true
 }
 
@@ -141,9 +142,6 @@ func (s *Service) undeclaredProxyTripwire(r *http.Request, ip string) {
 
 // Limiter is the rate limiter the service's buckets are spent in.
 func (s *Service) Limiter() ratelimit.Limiter { return s.rl }
-
-// Backend returns the engine the service drives.
-func (s *Service) Backend() Backend { return s.svc }
 
 // publicRegistrationDisabled reports whether public user self-registration /
 // auto-registration is turned off for this service.

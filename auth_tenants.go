@@ -59,7 +59,7 @@ func (a *Client) ForTenant(ctx context.Context, id iam.TenantID) (*Client, error
 	if err := a.engine.SelectTenant(ctx, id); err != nil {
 		return nil, err
 	}
-	return &Client{ops: a.ops, engine: a.engine, http: a.http, mount: a.mount,
+	return &Client{engine: a.engine, http: a.http, mount: a.mount,
 		cfg: a.cfg, deps: a.deps, tenantID: id, borrowed: true}, nil
 }
 

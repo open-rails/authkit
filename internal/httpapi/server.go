@@ -9,6 +9,7 @@ import (
 
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/dpop"
+	"github.com/open-rails/authkit/internal/engine"
 	"github.com/open-rails/authkit/internal/ratelimit"
 
 	memorylimiter "github.com/open-rails/authkit/internal/ratelimit/memory"
@@ -28,10 +29,15 @@ func (s *Service) Close() {
 	s.closers = nil
 }
 
+// DefaultRateLimits returns AuthKit's built-in per-endpoint rate limits, per
+// client IP: every route has a bucket, and "default" applies to any bucket
+// not listed.
+func DefaultRateLimits() map[string]ratelimit.Limit { return ratelimit.DefaultLimits() }
+
 // New assembles the HTTP layer over the engine, which also authenticates its
 // requests, from the normalized configuration. authkit.New is the only
 // production caller.
-func New(client Backend, cfg config.Config, deps config.Deps) (*Service, error) {
+func New(client *engine.Engine, cfg config.Config, deps config.Deps) (*Service, error) {
 	if client == nil || cfg.HTTP == nil {
 		return nil, errors.New("authkit: httpapi.New requires an engine backend and Config.HTTP")
 	}

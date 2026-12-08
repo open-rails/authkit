@@ -1,5 +1,4 @@
-// Package testdb supplies the environment contract used by public authtest.
-package testdb
+package authtest
 
 import (
 	"os"
@@ -7,9 +6,9 @@ import (
 	"testing"
 )
 
-// URL returns the shared, already-migrated integration database named by
+// testDBURL returns the shared, already-migrated integration database named by
 // AUTHKIT_TEST_DATABASE_URL, or skips the test when it is unset.
-func URL(t testing.TB) string {
+func testDBURL(t testing.TB) string {
 	t.Helper()
 	return requireEnv(t, "AUTHKIT_TEST_DATABASE_URL")
 }

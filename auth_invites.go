@@ -20,18 +20,18 @@ import (
 // users:invite permission. Only a
 // user or the system issues credentials. A code is returned once.
 func (a *Client) CreateInvitation(ctx context.Context, who auth.Identity, ref iam.GroupRef, n iam.NewInvitation, opts ...Option) (iam.InvitationCreated, error) {
-	return a.ops.CreateInvitation(a.groupContext(ctx), who, ref, n, opts...)
+	return a.engine.CreateInvitation(a.groupContext(ctx), who, ref, n, opts...)
 }
 
 // ListInvitations lists the group's invitations, newest first, active or not
 // (never their codes). Root's include the plain email invitations.
 func (a *Client) ListInvitations(ctx context.Context, ref iam.GroupRef, p iam.PageRequest) (iam.ListPage[iam.Invitation], error) {
-	return a.ops.ListInvitations(a.groupContext(ctx), ref, p)
+	return a.engine.ListInvitations(a.groupContext(ctx), ref, p)
 }
 
 // RevokeInvitation revokes the group's invitation id; it needs the authority
 // to issue it. Revoking a revoked or redeemed invitation is a no-op; an id
 // unknown in the group is iam.ErrInvitationNotFound.
 func (a *Client) RevokeInvitation(ctx context.Context, who auth.Identity, ref iam.GroupRef, id string, opts ...Option) error {
-	return a.ops.RevokeInvitation(a.groupContext(ctx), who, ref, id, opts...)
+	return a.engine.RevokeInvitation(a.groupContext(ctx), who, ref, id, opts...)
 }

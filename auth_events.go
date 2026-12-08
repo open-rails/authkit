@@ -13,7 +13,7 @@ import (
 // explicit Authority query reads only authority-wide events, not every tenant.
 // Reads register nothing and change no publisher state.
 func (a *Client) ListEvents(ctx context.Context, q iam.EventQuery) (iam.EventPage, error) {
-	return a.ops.ListEvents(a.operationContext(ctx), q)
+	return a.engine.ListEvents(a.operationContext(ctx), q)
 }
 
 // EventReader adapts the selected client's event facade to the shared reader.

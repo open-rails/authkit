@@ -15,8 +15,8 @@ import (
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/errmodel"
-	"github.com/open-rails/authkit/internal/httpapi"
 	"github.com/open-rails/authkit/internal/password"
+	"github.com/open-rails/authkit/internal/ratelimit"
 	"github.com/open-rails/authkit/internal/secret"
 )
 
@@ -167,7 +167,7 @@ func (s *Engine) Register(ctx context.Context, in authflow.RegisterInput) (authf
 // challenge; taken says an account holds the address. Past the address's send
 // quota nothing is stored or sent, and the challenge names nothing.
 func (s *Engine) registerPending(ctx context.Context, kind pendingChangeKind, target, username, passwordHash, preferredLanguage string, taken bool) (string, error) {
-	if !s.admitCode(ctx, httpapi.RLRegisterCreateIdentifier, target) {
+	if !s.admitCode(ctx, ratelimit.RLRegisterCreateIdentifier, target) {
 		return newChallengeHandle(), nil
 	}
 	if !taken {

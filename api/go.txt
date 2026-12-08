@@ -593,8 +593,8 @@ pkg authkit/authtest, method (*GrantAuthorizer) Requests() []iam.OAuthGrantReque
 pkg authkit/authtest, method (*IdP) Provider(string, ...provider.Option) provider.Provider
 pkg authkit/authtest, method (*IdP) SignIn(testing.TB, string, provider.Identity) url.Values
 pkg authkit/authtest, method (*Outbox) Email() message.Sender
-pkg authkit/authtest, method (*Outbox) Last(testing.TB, iam.MessageKind, string) testoutbox.Message
-pkg authkit/authtest, method (*Outbox) Messages(iam.MessageKind, string) []testoutbox.Message
+pkg authkit/authtest, method (*Outbox) Last(testing.TB, iam.MessageKind, string) Message
+pkg authkit/authtest, method (*Outbox) Messages(iam.MessageKind, string) []Message
 pkg authkit/authtest, method (*Outbox) SMS() message.Sender
 pkg authkit/authtest, method (*Outbox) SetEmailHealth(error)
 pkg authkit/authtest, method (*Outbox) SetSMSHealth(error)
@@ -647,7 +647,6 @@ pkg authkit/authtest, type JWTBearerRequest struct, ClientSecret string
 pkg authkit/authtest, type JWTBearerRequest struct, Key *DPoPKey
 pkg authkit/authtest, type JWTBearerRequest struct, Resource string
 pkg authkit/authtest, type JWTBearerRequest struct, Scopes []string
-pkg authkit/authtest, type Message = testoutbox.Message
 pkg authkit/authtest, type Message struct
 pkg authkit/authtest, type Message struct, At time.Time `json:"at"`
 pkg authkit/authtest, type Message struct, Channel string `json:"channel"`
@@ -671,7 +670,6 @@ pkg authkit/authtest, type OAuthTokens struct, RefreshToken string `json:"refres
 pkg authkit/authtest, type OAuthTokens struct, Scope string `json:"scope"`
 pkg authkit/authtest, type OAuthTokens struct, TokenType string `json:"token_type"`
 pkg authkit/authtest, type Option func(*setup)
-pkg authkit/authtest, type Outbox = testoutbox.Outbox
 pkg authkit/authtest, type Outbox struct
 pkg authkit/authtest, type TOTP struct
 pkg authkit/authtest, type TOTP struct, Secret string

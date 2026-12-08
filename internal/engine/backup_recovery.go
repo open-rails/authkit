@@ -39,8 +39,8 @@ func (s *Engine) preparePasskeyRecovery(ctx context.Context, q *db.Queries, user
 	return s.pruneRecoveryCodes(ctx, q, userID)
 }
 
-// The HTTP path requires a live, recent strong proof while holding the same
-// lock as code replacement. Trusted host callers use RegenerateBackupCodes.
+// RegenerateBackupCodesForSession replaces the user's recovery codes while
+// holding the same lock as a live, recent strong-proof check.
 func (s *Engine) RegenerateBackupCodesForSession(ctx context.Context, userID, sessionID string) ([]string, error) {
 	if strings.TrimSpace(sessionID) == "" {
 		return nil, errmodel.E(errmodel.CodeUnauthenticated)

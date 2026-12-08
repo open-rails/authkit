@@ -42,7 +42,6 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/builtwith"
 	"github.com/open-rails/authkit/internal/config"
-	"github.com/open-rails/authkit/internal/testdb"
 	"github.com/open-rails/authkit/internal/testkeys"
 	"github.com/open-rails/authkit/keys"
 )
@@ -112,7 +111,7 @@ func New(t testing.TB, opts ...Option) (*authkit.Client, *Outbox) {
 	}
 	ctx := context.Background()
 	if deps.Postgres == nil {
-		pool, err := pgxpool.New(ctx, testdb.URL(t))
+		pool, err := pgxpool.New(ctx, testDBURL(t))
 		if err != nil {
 			t.Fatalf("authtest: connect: %v", err)
 		}

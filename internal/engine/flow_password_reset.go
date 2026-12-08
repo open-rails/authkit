@@ -12,8 +12,8 @@ import (
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
-	"github.com/open-rails/authkit/internal/httpapi"
 	"github.com/open-rails/authkit/internal/password"
+	"github.com/open-rails/authkit/internal/ratelimit"
 	"github.com/open-rails/authkit/internal/secret"
 )
 
@@ -28,7 +28,7 @@ func (s *Engine) RequestPasswordReset(ctx context.Context, email string, ttl tim
 		return errEmailNotConfigured
 	}
 	// Past the address's quota nothing is sent, answered alike.
-	if !s.admitCode(ctx, httpapi.RLPasswordResetRequestIdentifier, email) {
+	if !s.admitCode(ctx, ratelimit.RLPasswordResetRequestIdentifier, email) {
 		return nil
 	}
 	u, err := s.getUserByEmail(ctx, email)
@@ -166,7 +166,7 @@ func (s *Engine) RequestPhonePasswordReset(ctx context.Context, phone string, tt
 	if s.sms == nil {
 		return errSMSNotConfigured
 	}
-	if !s.admitCode(ctx, httpapi.RLPasswordResetRequestIdentifier, phone) {
+	if !s.admitCode(ctx, ratelimit.RLPasswordResetRequestIdentifier, phone) {
 		return nil
 	}
 	u, err := s.getUserByPhone(ctx, phone)

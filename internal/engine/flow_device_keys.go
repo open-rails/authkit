@@ -19,7 +19,7 @@ import (
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
-	"github.com/open-rails/authkit/internal/httpapi"
+	"github.com/open-rails/authkit/internal/ratelimit"
 	"github.com/open-rails/authkit/internal/secret"
 )
 
@@ -120,7 +120,7 @@ func (s *Engine) BeginDeviceKeyEnrollment(ctx context.Context, email, publicKey,
 
 	now := time.Now().UTC()
 	result := authflow.DeviceKeyChallenge{ID: secret.Token(32), Challenge: secret.Token(32), ExpiresAt: now.Add(deviceKeyChallengeTTL)}
-	if !s.admitCode(ctx, httpapi.RLDeviceKeyEnrollBeginIdentifier, email) || !s.admitCode(ctx, httpapi.RLDeviceKeyEnrollBeginIdentifier, publicKey) {
+	if !s.admitCode(ctx, ratelimit.RLDeviceKeyEnrollBeginIdentifier, email) || !s.admitCode(ctx, ratelimit.RLDeviceKeyEnrollBeginIdentifier, publicKey) {
 		return result, nil
 	}
 	code := secret.Digits(6)
