@@ -9,7 +9,7 @@ import (
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/dpop"
 	"github.com/open-rails/authkit/internal/errmodel"
-	"github.com/open-rails/authkit/internal/jose"
+	"github.com/open-rails/authkit/verify"
 )
 
 // guardJSONAPI runs before credentials, authorization or rate-limit budgets are
@@ -29,27 +29,16 @@ func (s *Service) guardJSONAPI(next http.Handler) http.Handler {
 			s.fail(w, errmodel.CodeOriginNotAllowed)
 			return
 		}
-		r, ok := s.signInKey(w, r)
-		if !ok {
-			return
-		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// signInKey verifies the DPoP proof of a request that presents no
-// DPoP-bound token (a sign-in, a refresh), and records its key for the
-// session the request issues or rotates (RFC 9449 §5). A proof for a bound
-// token is the route's to verify; a session such a request issues (an
-// enrollment finishing a sign-in) is bound to the token's key, useless to
-// anyone without it. A proof that fails is refused.
+// signInKey verifies the DPoP proof of an unauthenticated sign-in or refresh
+// request (RFC 9449 §5), and records its key for the session the request issues
+// or rotates. It never trusts an unverified Authorization header: an
+// authenticated route's key comes only from withVerifiedDPoPKey after
+// VerifyRequest has verified both the token and its DPoP proof.
 func (s *Service) signInKey(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
-	if token, bound := jose.RequestToken(r); bound {
-		if _, jkt, err := jose.Confirmation(token); err == nil && jkt != "" {
-			return r.WithContext(authflow.WithDPoPKey(r.Context(), jkt)), true
-		}
-		return r, true
-	}
 	if len(r.Header.Values("DPoP")) == 0 {
 		return r, true
 	}
@@ -99,12 +88,21 @@ func (s *Service) PublicURL(path string) string {
 	return strings.TrimRight(s.surface.PublicURL, "/") + strings.TrimPrefix(path, strings.TrimRight(s.surface.Base, "/"))
 }
 
-// requireSignInKey refuses, before any work, a sign-in step that names no
-// DPoP key: every session is bound, so a flow's first step (a password, a
-// sign-up, a code) proves the key its session will be bound to, and no
-// code, challenge or token is spent or minted for a key that never comes.
+// requireSignInKey verifies the request's DPoP proof (when the route's own
+// authenticator has not already verified a request credential) and refuses,
+// before any work, a sign-in step that names no DPoP key: every session is
+// bound, so a flow's first step (a password, a sign-up, a code) proves the
+// key its session will be bound to, and no code, challenge or token is spent
+// or minted for a key that never comes.
 func requireSignInKey(s *Service, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, authed := verify.ClaimsFromContext(r.Context()); !authed {
+			var ok bool
+			r, ok = s.signInKey(w, r)
+			if !ok {
+				return
+			}
+		}
 		if authflow.DPoPKey(r.Context()) == "" {
 			w.Header().Set("WWW-Authenticate", `DPoP algs="ES256"`)
 			s.fail(w, errmodel.CodeSenderProofRequired)

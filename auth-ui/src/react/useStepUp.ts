@@ -10,7 +10,7 @@ import {
   isSolanaWalletError,
   type SolanaSigner,
 } from "../solana/core.ts"
-import { useAuthClient } from "./context.ts"
+import { sessionIdentity, useAuthClient, useSession } from "./context.ts"
 import {
   useTask,
   type Guard,
@@ -113,9 +113,10 @@ function createWaitingRoom(open: (challenge: StepUpChallenge) => void) {
         open(challenge)
       })
     },
-    take() {
+    take(dropParked = false) {
       const pending = waiters
       waiters = []
+      if (dropParked) parked = null
       return pending
     },
     // The first waiting action a step-up that leaves the page keeps.
@@ -132,6 +133,7 @@ function createWaitingRoom(open: (challenge: StepUpChallenge) => void) {
 
 export function useStepUp(options: StepUpOptions = {}) {
   const client = useAuthClient()
+  const identity = sessionIdentity(useSession())
   const { busy, error, run, clearError } = useTask()
   const solana = useMemo(() => createSolanaAuth(client), [client])
   const [state, setState] = useState<StepUpState>({ step: "idle" })
@@ -147,7 +149,7 @@ export function useStepUp(options: StepUpOptions = {}) {
 
   const settle = useCallback(
     (ok: boolean) => {
-      const pending = room.take()
+      const pending = room.take(!ok)
       setState({ step: "idle" })
       for (const w of pending) {
         if (ok) w.action().then(w.resolve, w.reject)
@@ -156,6 +158,16 @@ export function useStepUp(options: StepUpOptions = {}) {
     },
     [room]
   )
+
+  const lastIdentity = useRef(identity)
+  useEffect(() => {
+    const prev = lastIdentity.current
+    if (prev === identity) return
+    lastIdentity.current = identity
+    if (prev === "loading") return
+    clearError()
+    settle(false)
+  }, [identity, clearError, settle])
 
   useEffect(() => () => settle(false), [settle])
 

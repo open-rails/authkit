@@ -138,8 +138,8 @@ func (k *ephemeralKV) Incr(ctx context.Context, key string, ttl time.Duration) (
 	return k.q.EphemeralIncr(ctx, db.EphemeralIncrParams{Key: key, TtlUs: us})
 }
 
-// Swap writes value with a fresh ttl only while key still holds expected (nil:
-// while it is absent), reporting whether it did.
+// Swap writes value with a fresh ttl only while key still holds expected (nil
+// or empty: while it is absent or expired), reporting whether it did.
 func (k *ephemeralKV) Swap(ctx context.Context, key string, expected, value []byte, ttl time.Duration) (bool, error) {
 	key, err := k.scopedKey(ctx, key)
 	if err != nil {
@@ -149,8 +149,12 @@ func (k *ephemeralKV) Swap(ctx context.Context, key string, expected, value []by
 	if err != nil {
 		return false, err
 	}
-	if expected == nil {
-		expected = []byte{}
+	if value == nil {
+		value = []byte{}
+	}
+	if len(expected) == 0 {
+		n, err := k.q.EphemeralCreateIfAbsent(ctx, db.EphemeralCreateIfAbsentParams{Key: key, Value: value, TtlUs: us})
+		return n == 1, err
 	}
 	n, err := k.q.EphemeralSwap(ctx, db.EphemeralSwapParams{Key: key, Value: value, TtlUs: us, Expected: expected})
 	return n == 1, err

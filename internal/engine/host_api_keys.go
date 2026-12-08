@@ -119,7 +119,7 @@ func (s *Engine) ListAPIKeys(ctx context.Context, ref iam.GroupRef, p iam.PageRe
 		return iam.ListPage[iam.APIKey]{}, err
 	}
 	st := s.groupStore()
-	g, err := s.resolveGroup(ctx, st, ref)
+	g, err := s.viewGroup(ctx, st, ref)
 	if err != nil {
 		return iam.ListPage[iam.APIKey]{}, err
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/ident"
+	"github.com/open-rails/authkit/internal/tenancy"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -45,6 +46,10 @@ func (s *Service) GroupHandler(op GroupOp) http.HandlerFunc {
 			s.writeError(w, remap(err, groupScopeCodes))
 			return
 		}
+		if selected, ok := tenancy.From(r.Context()); ok && !selected.IsZero() && g.Persona != iam.RootPersona() && g.TenantID != selected {
+			s.fail(w, errmodel.CodeForbidden)
+			return
+		}
 		persona, ok := s.svc.PermissionGroupSchema().Persona(g.Persona)
 		if !ok || !op.Available(persona) {
 			s.fail(w, errmodel.CodeForbidden)
@@ -74,7 +79,7 @@ func (s *Service) GroupHandler(op GroupOp) http.HandlerFunc {
 			s.fail(w, errmodel.CodeForbidden)
 			return
 		}
-		if op.Mutates() && (g.Persona == iam.RootPersona() || op.SignInFresh() || globalAccountInvite) && !s.recentUserSignIn(w, r, who) {
+		if op.Mutates() && (g.Persona == iam.RootPersona() || g.Persona == iam.TenantPersona() || op.SignInFresh() || globalAccountInvite) && !s.recentUserSignIn(w, r, who) {
 			return
 		}
 

@@ -1,8 +1,10 @@
 package netguard
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -115,4 +117,110 @@ func TestClientRedirects(t *testing.T) {
 	if err := get(plain.URL + "/hop/" + strconv.Itoa(MaxRedirects+1)); err == nil || !strings.Contains(err.Error(), "redirects") {
 		t.Fatalf("%d redirects followed: %v", MaxRedirects+1, err)
 	}
+}
+
+func TestIsInternalHostname(t *testing.T) {
+	for _, tc := range []struct {
+		host     string
+		internal bool
+	}{
+		{"localhost", true},
+		{"localhost.", true},
+		{"LOCALHOST.", true},
+		{"sub.localhost", true},
+		{"sub.localhost.", true},
+		{"metadata", true},
+		{"metadata.", true},
+		{"metadata.google.internal", true},
+		{"metadata.google.internal.", true},
+		{"host.docker.internal", true},
+		{"host.docker.internal.", true},
+		{"foo.docker.internal.", true},
+		{"host.containers.internal.", true},
+		{"foo.containers.internal.", true},
+		{"host-gateway.", true},
+		{"example.com", false},
+		{"example.com.", false},
+		{"notlocalhost.example", false},
+	} {
+		if got := IsInternalHostname(tc.host); got != tc.internal {
+			t.Errorf("IsInternalHostname(%q) = %v, want %v", tc.host, got, tc.internal)
+		}
+	}
+}
+
+type stubResolver struct {
+	ips []net.IPAddr
+	err error
+}
+
+func (r stubResolver) LookupIPAddr(_ context.Context, _ string) ([]net.IPAddr, error) {
+	return r.ips, r.err
+}
+
+func TestDialerFallbackAndPrivateGuard(t *testing.T) {
+	t.Run("falls back to next validated IP when first fails", func(t *testing.T) {
+		r := stubResolver{ips: []net.IPAddr{
+			{IP: net.ParseIP("2606:4700:4700::1111")},
+			{IP: net.ParseIP("1.1.1.1")},
+		}}
+		var tried []string
+		c1, c2 := net.Pipe()
+		defer c1.Close()
+		defer c2.Close()
+		dial := dialerWith(r, false, func(_ context.Context, _, addr string) (net.Conn, error) {
+			tried = append(tried, addr)
+			if strings.HasPrefix(addr, "[2606:4700:4700::1111]") {
+				return nil, errors.New("network is unreachable")
+			}
+			return c1, nil
+		})
+		conn, err := dial(t.Context(), "tcp", "dualstack.example:443")
+		if err != nil {
+			t.Fatalf("fallback dial failed: %v", err)
+		}
+		if conn != c1 {
+			t.Fatalf("unexpected conn returned")
+		}
+		if len(tried) != 2 || tried[0] != "[2606:4700:4700::1111]:443" || tried[1] != "1.1.1.1:443" {
+			t.Fatalf("dialed addresses = %v, want IPv6 then IPv4", tried)
+		}
+	})
+
+	t.Run("returns last error when all IPs fail", func(t *testing.T) {
+		r := stubResolver{ips: []net.IPAddr{
+			{IP: net.ParseIP("2606:4700:4700::1111")},
+			{IP: net.ParseIP("1.1.1.1")},
+		}}
+		errFirst := errors.New("ipv6 unreachable")
+		errSecond := errors.New("ipv4 refused")
+		dial := dialerWith(r, false, func(_ context.Context, _, addr string) (net.Conn, error) {
+			if strings.HasPrefix(addr, "[2606:") {
+				return nil, errFirst
+			}
+			return nil, errSecond
+		})
+		_, err := dial(t.Context(), "tcp", "dualstack.example:443")
+		if !errors.Is(err, errSecond) {
+			t.Fatalf("err = %v, want %v", err, errSecond)
+		}
+	})
+
+	t.Run("refuses entire resolution if any resolved IP is private", func(t *testing.T) {
+		r := stubResolver{ips: []net.IPAddr{
+			{IP: net.ParseIP("1.1.1.1")},
+			{IP: net.ParseIP("127.0.0.1")},
+		}}
+		dialed := 0
+		dial := dialerWith(r, false, func(_ context.Context, _, _ string) (net.Conn, error) {
+			dialed++
+			return nil, errors.New("should not dial")
+		})
+		if _, err := dial(t.Context(), "tcp", "mixed.example:443"); err == nil || !strings.Contains(err.Error(), "private/reserved") {
+			t.Fatalf("expected private IP refusal, got %v", err)
+		}
+		if dialed != 0 {
+			t.Fatalf("dialed %d times despite private IP in DNS answer", dialed)
+		}
+	})
 }

@@ -72,7 +72,11 @@ func (s *Engine) OAuthJWTBearer(ctx context.Context, in authflow.OAuthJWTBearer)
 	}
 	// Counted before the decision, so concurrent redemptions never both read
 	// as the first.
-	redeemed, err := s.ephemIncr(ctx, keyOAuthCapability+jtiKey(c.DeviceKeyID, c.ID), jtiTTL(c.ExpiresAt, now))
+	capTTL := jtiTTL(c.ExpiresAt, now)
+	if capTTL <= 0 {
+		return authflow.OAuthTokens{}, authflow.JWTBearerRefusal(authflow.ReasonCapabilityExpired, "the capability has expired")
+	}
+	redeemed, err := s.ephemIncr(ctx, keyOAuthCapability+jtiKey(c.DeviceKeyID, c.ID), capTTL)
 	if err != nil {
 		return authflow.OAuthTokens{}, err
 	}
@@ -148,25 +152,15 @@ func (s *Engine) verifyCapability(ctx context.Context, raw string, now time.Time
 	return c, nil
 }
 
-// spendJTI claims signer's jti in Postgres until exp can no longer be
-// accepted, for a grant record whose spent state survives restarts (a
-// capability); a second claim answers spent.
-func (s *Engine) spendJTI(ctx context.Context, prefix, signer, jti string, exp, now time.Time, spent *authflow.OAuthError) error {
-	n, err := s.ephemIncr(ctx, prefix+jtiKey(signer, jti), jtiTTL(exp, now))
-	switch {
-	case err != nil:
-		return err
-	case n != 1:
-		return spent
-	}
-	return nil
-}
-
 // spendAssertion claims signer's assertion jti (RFC 7523 §3) in the replay
 // store DPoP proofs are spent in, until exp can no longer be accepted; a
 // second claim answers spent.
 func (s *Engine) spendAssertion(ctx context.Context, signer, jti string, exp, now time.Time, spent *authflow.OAuthError) error {
-	claimed, err := s.replays.Claim(ctx, keyOAuthAssertion+jtiKey(signer, jti), jtiTTL(exp, now))
+	ttl := jtiTTL(exp, now)
+	if ttl <= 0 {
+		return spent
+	}
+	claimed, err := s.replays.Claim(ctx, keyOAuthAssertion+jtiKey(signer, jti), ttl)
 	switch {
 	case err != nil:
 		return &authflow.OAuthError{Code: authflow.OAuthTemporarilyUnavailable, Description: "the assertion cannot be checked now; retry later", Status: 503}
@@ -181,9 +175,15 @@ func jtiKey(signer, jti string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// jtiTTL is how long a jti expiring at exp can still be accepted.
+// jtiTTL is how long a jti expiring at exp must remain spent: strictly at
+// least until exp + authflow.AssertionSkew + 1s so no replay entry expires
+// while the assertion can still be accepted. Returns 0 when already past its
+// skew window.
 func jtiTTL(exp, now time.Time) time.Duration {
-	return exp.Add(authflow.AssertionSkew).Sub(now).Truncate(time.Second) + time.Second
+	if !now.Before(exp.Add(authflow.AssertionSkew)) {
+		return 0
+	}
+	return exp.Add(authflow.AssertionSkew).Sub(now) + time.Second
 }
 
 // oauthTokenEndpoint is the token endpoint's URL, an assertion's aud.

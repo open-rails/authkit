@@ -11,6 +11,7 @@ import type {
   ScopeDescription,
 } from "#authui/client/types"
 import { statedWait } from "#authui/client/errors"
+import { safeHttpUrl } from "#authui/client/returnTo"
 import { useMessages } from "#authui/i18n/context"
 import { Button } from "#authui/ui/button"
 import { Checkbox } from "#authui/ui/checkbox"
@@ -154,13 +155,20 @@ export function AgreementsForm({
       />
       {!!error && <FormAlert>{describe(error)}</FormAlert>}
       <ul className="flex flex-col gap-1.5 text-sm">
-        {agreements.map((a) => (
-          <li key={a.key}>
-            <a href={a.url} target="_blank" rel="noopener noreferrer">
-              {documentName(a.key)}
-            </a>
-          </li>
-        ))}
+        {agreements.map((a) => {
+          const href = safeHttpUrl(a.url)
+          return (
+            <li key={a.key}>
+              {href ? (
+                <a href={href} target="_blank" rel="noopener noreferrer">
+                  {documentName(a.key)}
+                </a>
+              ) : (
+                <span>{documentName(a.key)}</span>
+              )}
+            </li>
+          )
+        })}
       </ul>
       <label htmlFor={id} className="flex items-start gap-2.5 text-sm">
         <Checkbox
@@ -287,19 +295,26 @@ export function AgreementCheck({
         />
         <span>
           {t("agreements.agreeTo")}{" "}
-          {agreements.map((a, i) => (
-            <span key={a.key}>
-              {i > 0 && ", "}
-              <a
-                href={a.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline underline-offset-3"
-              >
-                {documentName(a.key)}
-              </a>
-            </span>
-          ))}
+          {agreements.map((a, i) => {
+            const href = safeHttpUrl(a.url)
+            return (
+              <span key={a.key}>
+                {i > 0 && ", "}
+                {href ? (
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline underline-offset-3"
+                  >
+                    {documentName(a.key)}
+                  </a>
+                ) : (
+                  documentName(a.key)
+                )}
+              </span>
+            )
+          })}
         </span>
       </label>
       {invalid && (
@@ -336,6 +351,9 @@ export function ConsentForm({
 }) {
   const { t, error: describe } = useMessages()
   const name = thirdParty?.group_name ?? clientName
+  const logoUri = safeHttpUrl(thirdParty?.logo_uri)
+  const policyUri = safeHttpUrl(thirdParty?.policy_uri)
+  const tosUri = safeHttpUrl(thirdParty?.tos_uri)
   const describeScope = (s: ScopeDescription) =>
     s.description ||
     ((STANDARD_SCOPES as readonly string[]).includes(s.name)
@@ -343,9 +361,9 @@ export function ConsentForm({
       : s.name)
   return (
     <div className="flex flex-col gap-5">
-      {thirdParty?.logo_uri && (
+      {logoUri && (
         <img
-          src={thirdParty.logo_uri}
+          src={logoUri}
           alt=""
           className="mx-auto size-12 rounded-lg object-contain"
         />
@@ -370,9 +388,9 @@ export function ConsentForm({
       {thirdParty && (
         <p className="text-xs text-muted-foreground">
           {t("consent.returnsTo", { host: thirdParty.redirect_host })}{" "}
-          {thirdParty.policy_uri && (
+          {policyUri && (
             <a
-              href={thirdParty.policy_uri}
+              href={policyUri}
               target="_blank"
               rel="noopener noreferrer"
               className="underline underline-offset-3"
@@ -380,10 +398,10 @@ export function ConsentForm({
               {t("consent.privacy")}
             </a>
           )}
-          {thirdParty.policy_uri && thirdParty.tos_uri && " · "}
-          {thirdParty.tos_uri && (
+          {policyUri && tosUri && " · "}
+          {tosUri && (
             <a
-              href={thirdParty.tos_uri}
+              href={tosUri}
               target="_blank"
               rel="noopener noreferrer"
               className="underline underline-offset-3"

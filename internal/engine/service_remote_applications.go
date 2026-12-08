@@ -371,6 +371,16 @@ func (s *Engine) RemoteApplication(ctx context.Context, ref iam.AppRef) (iam.Rem
 	if err != nil {
 		return iam.RemoteApplication{}, err
 	}
+	group, err := s.q.AuthorityGroupState(ctx, row.PermissionGroupID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return iam.RemoteApplication{}, iam.ErrRemoteApplicationNotFound
+	}
+	if err != nil {
+		return iam.RemoteApplication{}, err
+	}
+	if gt := groupTargetOf(group); !inView(ctx, gt.Persona, gt.TenantID) {
+		return iam.RemoteApplication{}, iam.ErrRemoteApplicationNotFound
+	}
 	apps := []iam.RemoteApplication{*remoteAppFromRow(row)}
 	if err := s.loadApplicationRoles(ctx, s.pg, row.PermissionGroupID, apps); err != nil {
 		return iam.RemoteApplication{}, err

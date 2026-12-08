@@ -137,6 +137,12 @@ func (s *Engine) StartPasswordless(ctx context.Context, req authflow.Passwordles
 			return authflow.PasswordlessStartResult{}, err
 		}
 		if !allowed {
+			if s.cfg.Registration == iam.RegistrationModeInviteOnly && rec.AccountInviteToken == "" {
+				// Owner decision (2026-12-08): under invite-only mode without an invite
+				// token, return the dummy 202 challenge instead of 403 registration_disabled
+				// to prevent email/phone enumeration.
+				return result, nil
+			}
 			return authflow.PasswordlessStartResult{}, errmodel.ErrRegistrationDisabled
 		}
 		rec.GeneratedUsername, err = s.GenerateUsername(ctx)

@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -345,8 +344,13 @@ func (s *Engine) verifyDeviceKeySecondFactor(ctx context.Context, userID, enroll
 			return "", true
 		}
 	}
-	if slices.Contains(backupHashes, secret.Hash(code)) {
-		return code, true
+	if normalized := normalizeBackupCode(code); normalized != "" {
+		hash := secret.Hash(normalized)
+		for _, stored := range backupHashes {
+			if secret.Equal(stored, hash) {
+				return code, true
+			}
+		}
 	}
 	return "", false
 }
@@ -400,6 +404,7 @@ func (s *Engine) enrollDeviceKey(ctx context.Context, record deviceKeyEnrollment
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := s.qtx(tx)
+	createdAccount := false
 	if user == nil {
 		userID, err := newUUIDV7String()
 		if err != nil {
@@ -410,16 +415,56 @@ func (s *Engine) enrollDeviceKey(ctx context.Context, record deviceKeyEnrollment
 			return iam.DeviceKey{}, "", false, err
 		}
 		if inserted == 1 {
+			createdAccount = true
 			if err := s.emitEvents(ctx, tx, iam.UserIdentity(userID), userEvent(iam.EventUserRegistered, userID)); err != nil {
 				return iam.DeviceKey{}, "", false, err
 			}
 		}
 	}
 	account, err := q.UserByEmail(ctx, db.UserByEmailParams{TenantID: s.tenantKey(ctx), Email: record.Email})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return iam.DeviceKey{}, "", false, errDeviceKeyInvalid
+	}
 	if err != nil {
 		return iam.DeviceKey{}, "", false, err
 	}
 	userID := account.ID
+	if !createdAccount {
+		// Serialize against concurrent bans, deletions, imports, and MFA
+		// enrollment changes, then re-verify account access and MFA under the
+		// lock so a TOCTOU race cannot bypass them.
+		if _, err := q.MFALockUser(ctx, userID); errors.Is(err, pgx.ErrNoRows) {
+			return iam.DeviceKey{}, "", false, errDeviceKeyInvalid
+		} else if err != nil {
+			return iam.DeviceKey{}, "", false, err
+		}
+		account, err = q.TenantUserByID(ctx, db.TenantUserByIDParams{TenantID: s.tenantKey(ctx), ID: userID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return iam.DeviceKey{}, "", false, errDeviceKeyInvalid
+		}
+		if err != nil {
+			return iam.DeviceKey{}, "", false, err
+		}
+		if account.Email == nil || *account.Email != record.Email {
+			return iam.DeviceKey{}, "", false, errDeviceKeyInvalid
+		}
+		if err := s.ensureUserAccess(ctx, &account); err != nil {
+			return iam.DeviceKey{}, "", false, err
+		}
+		if s.TwoFactorEnabled() {
+			settings, settingsErr := s.get2FASettings(ctx, q, userID)
+			status, err := s.mfaStatusWith(settings, settingsErr)
+			if err != nil {
+				return iam.DeviceKey{}, "", false, err
+			}
+			if status.Satisfied && !mfaProof {
+				return iam.DeviceKey{}, "", false, errTwoFARequired
+			}
+			if err := s.requireSessionMFAStateOn(ctx, tx, userID, deviceKeyEnrollmentMethods(mfaProof), status, nil); err != nil {
+				return iam.DeviceKey{}, "", false, err
+			}
+		}
+	}
 	// The emailed enrollment code proves the address (ak#393).
 	proven, err := s.retirePreProofCredentials(ctx, tx, iam.UserIdentity(userID), userID, proofOn(passwordlessChannelEmail), nil)
 	if err != nil {
@@ -618,7 +663,7 @@ func (s *Engine) RevokeDeviceKey(ctx context.Context, userID, currentID, targetI
 	if err := s.deviceKeysEnabled(); err != nil {
 		return err
 	}
-	if !isUUID(targetID) {
+	if !isUUID(userID) || !isUUID(targetID) {
 		return errDeviceKeyNotFound
 	}
 	tx, err := s.pg.Begin(ctx)
@@ -627,6 +672,14 @@ func (s *Engine) RevokeDeviceKey(ctx context.Context, userID, currentID, targetI
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := s.qtx(tx)
+	// Lock the user row first to establish a total lock order (users ->
+	// user_device_keys) and prevent AB/BA deadlocks with concurrent revocations
+	// and credential mutations.
+	if _, err := q.MFALockUser(ctx, userID); errors.Is(err, pgx.ErrNoRows) {
+		return errDeviceKeyNotFound
+	} else if err != nil {
+		return err
+	}
 	if currentID != "" && currentID != targetID {
 		active, err := q.DeviceKeyIsActiveForUpdate(ctx, db.DeviceKeyIsActiveForUpdateParams{ID: currentID, UserID: userID})
 		if err != nil {
@@ -678,12 +731,20 @@ func (s *Engine) revokeAllDeviceKeys(ctx context.Context, q db.DBTX, userID stri
 // RevokeOtherDeviceKeys atomically revokes every key except the live key that
 // minted the caller's email-proven token.
 func (s *Engine) RevokeOtherDeviceKeys(ctx context.Context, userID, currentID string) error {
+	if !isUUID(userID) || !isUUID(currentID) {
+		return errDeviceKeyInvalid
+	}
 	tx, err := s.pg.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := s.qtx(tx)
+	if _, err := q.MFALockUser(ctx, userID); errors.Is(err, pgx.ErrNoRows) {
+		return errDeviceKeyInvalid
+	} else if err != nil {
+		return err
+	}
 	active, err := q.DeviceKeyIsActiveForUpdate(ctx, db.DeviceKeyIsActiveForUpdateParams{ID: currentID, UserID: userID})
 	if err != nil || !active {
 		return errDeviceKeyInvalid

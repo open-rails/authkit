@@ -16,7 +16,9 @@ export type TotpSetupProps = {
 // key for typing in by hand.
 export function TotpSetup({ secret, otpauthUri }: TotpSetupProps) {
   const { t } = useMessages()
-  const account = provisioningAccount(otpauthUri)
+  const parsedOtpAuth = parseOtpAuthUri(otpauthUri)
+  const safeOtpAuthUri = parsedOtpAuth ? (otpauthUri ?? null) : null
+  const account = provisioningAccount(parsedOtpAuth)
   const mobile = useSyncExternalStore(
     noPlatformChanges,
     mobilePlatform,
@@ -26,7 +28,7 @@ export function TotpSetup({ secret, otpauthUri }: TotpSetupProps) {
   const keyId = useId()
   return (
     <div className="flex flex-col items-center gap-3">
-      {otpauthUri && (
+      {safeOtpAuthUri && (
         <>
           {account && (
             <div className="text-center">
@@ -38,7 +40,7 @@ export function TotpSetup({ secret, otpauthUri }: TotpSetupProps) {
           <div className="rounded-lg bg-white p-3 ring-1 ring-foreground/10">
             <Suspense fallback={<div className="size-38 max-w-full" />}>
               <QRCode
-                value={otpauthUri}
+                value={safeOtpAuthUri}
                 size={152}
                 viewBox="0 0 256 256"
                 style={{ width: 152, height: "auto", maxWidth: "100%" }}
@@ -55,7 +57,7 @@ export function TotpSetup({ secret, otpauthUri }: TotpSetupProps) {
                 variant="outline"
                 className="w-full"
                 nativeButton={false}
-                render={<a href={otpauthUri} />}
+                render={<a href={safeOtpAuthUri} />}
               >
                 {t("twoFactor.openInAuthenticator")}
               </Button>
@@ -113,12 +115,20 @@ function mobilePlatform() {
   )
 }
 
-// Display metadata only; the original URI goes unchanged to both QR and link.
-function provisioningAccount(uri?: string | null) {
+function parseOtpAuthUri(uri?: string | null): URL | null {
   if (!uri) return null
   try {
     const url = new URL(uri)
-    if (url.protocol !== "otpauth:" || url.hostname !== "totp") return null
+    return url.protocol === "otpauth:" ? url : null
+  } catch {
+    return null
+  }
+}
+
+// Display metadata only; the original URI goes unchanged to both QR and link.
+function provisioningAccount(url: URL | null) {
+  if (!url || url.hostname !== "totp") return null
+  try {
     const label = decodeURIComponent(url.pathname.slice(1))
     const separator = label.indexOf(":")
     const issuer = url.searchParams.get("issuer")

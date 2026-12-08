@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/cachepolicy"
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/errmodel"
@@ -113,7 +114,15 @@ func (s *Engine) newResourceServer() (*resourceServer, error) {
 	if s.resourceHosts != nil {
 		opts = append(opts, verify.WithPublicHosts(s.resourceHosts))
 	}
-	rs := &resourceServer{s: s, v: verify.NewVerifier(opts...), assertions: verify.NewVerifier(verify.WithHTTPClient(client), verify.WithLogger(s.log)), metadata: client, private: private, privateIssuers: map[string]bool{}, registered: map[string]time.Time{}}
+	rs := &resourceServer{
+		s:              s,
+		v:              verify.NewVerifier(opts...),
+		assertions:     verify.NewVerifier(verify.WithSkew(authflow.AssertionSkew), verify.WithHTTPClient(client), verify.WithLogger(s.log)),
+		metadata:       client,
+		private:        private,
+		privateIssuers: map[string]bool{},
+		registered:     map[string]time.Time{},
+	}
 	rs.jwksURIs = cachepolicy.New(cachepolicy.IssuerMetadata(), s.log, rs.discoverAll)
 	if err := rs.v.AddIssuer(s.cfg.Issuer, []string{rc.ID}, verify.IssuerOptions{KeySource: s.keys, IsLocal: true}); err != nil {
 		return nil, err
@@ -337,6 +346,26 @@ func (rs *resourceServer) jwksURI(ctx context.Context, issuer, metadata string) 
 	return m.JWKSURI, nil
 }
 
+// evictIssuerKeys drops cached verification keys and discovered metadata for
+// issuer from the resource server verifiers (access tokens and remote
+// assertions) and the private_key_jwt client assertion verifier.
+func (s *Engine) evictIssuerKeys(issuer string) {
+	issuer = strings.TrimSpace(issuer)
+	if issuer == "" {
+		return
+	}
+	if rs := s.resource; rs != nil {
+		rs.mu.Lock()
+		delete(rs.registered, issuer)
+		delete(rs.privateIssuers, issuer)
+		rs.mu.Unlock()
+		rs.v.RemoveIssuer(issuer)
+		rs.assertions.RemoveIssuer(issuer)
+		rs.jwksURIs.Invalidate(issuer)
+	}
+	s.evictClientAssertion(issuer)
+}
+
 // ownToken checks a token of this deployment's authorization server: issued
 // to a registered client, live (a disabled or deleted group client's is
 // refused), and for a user, on a sign-in that still stands; or redeemed for
@@ -350,12 +379,15 @@ func (rs *resourceServer) ownToken(ctx context.Context, cl *verify.Claims) (app 
 		return nil, "", errmodel.Internal("resource_client", err)
 	}
 	if !ok {
-		if strings.HasPrefix(cl.ClientID, config.GroupClientIDPrefix) {
+		if strings.HasPrefix(cl.ClientID, config.GroupClientIDPrefix) || cl.Kind != verify.TokenUser {
 			return nil, "", errmodel.E(errmodel.CodeInvalidToken)
 		}
-		app, err := rs.trusted(ctx, cl.ClientID)
-		if err != nil || cl.Kind != verify.TokenUser {
+		app, err := rs.s.GetRemoteApplication(ctx, cl.ClientID)
+		switch {
+		case errors.Is(err, iam.ErrRemoteApplicationNotFound), errors.Is(err, iam.ErrInvalidRemoteApplication):
 			return nil, "", errmodel.E(errmodel.CodeInvalidToken)
+		case err != nil:
+			return nil, "", errmodel.Internal("resource_issuer", err)
 		}
 		return app, "", nil
 	}

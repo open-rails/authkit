@@ -102,28 +102,33 @@ export function ContactProofDialog({
 }: ContactProofDialogProps) {
   const { t } = useMessages()
   const client = useAuthClient()
-  const [pending, setPending] = useState<Pending | null>(null)
-  useEffect(
-    () =>
-      client.onContactProofRequired(
-        (request) =>
-          new Promise<boolean>((resolve) =>
-            setPending((current) => {
-              current?.resolve(false)
-              return { request, resolve }
-            })
-          )
-      ),
-    [client]
-  )
+  const pendingRef = useRef<Pending | null>(null)
+  const [request, setRequest] = useState<ContactProofRequest | null>(null)
+  useEffect(() => {
+    const unregister = client.onContactProofRequired(
+      (req) =>
+        new Promise<boolean>((resolve) => {
+          pendingRef.current?.resolve(false)
+          pendingRef.current = { request: req, resolve }
+          setRequest(req)
+        })
+    )
+    return () => {
+      unregister()
+      pendingRef.current?.resolve(false)
+      pendingRef.current = null
+    }
+  }, [client])
   const finish = (proven: boolean) => {
-    pending?.resolve(proven)
-    setPending(null)
+    const active = pendingRef.current
+    pendingRef.current = null
+    setRequest(null)
+    active?.resolve(proven)
   }
-  const phone = pending?.request.channel === "phone"
+  const phone = request?.channel === "phone"
   return (
     <Dialog
-      open={!!pending}
+      open={!!request}
       onOpenChange={(open) => {
         if (!open) finish(false)
       }}
@@ -139,14 +144,14 @@ export function ContactProofDialog({
           <DialogDescription>
             {description ??
               t("contactProof.description", {
-                value: pending?.request.identifier ?? "",
+                value: request?.identifier ?? "",
               })}
           </DialogDescription>
         </DialogHeader>
-        {pending && (
+        {request && (
           <VerifyContactForm
-            key={pending.request.identifier}
-            identifier={pending.request.identifier}
+            key={request.identifier}
+            identifier={request.identifier}
             onVerified={() => finish(true)}
             onCancel={() => finish(false)}
           />

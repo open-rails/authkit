@@ -176,7 +176,8 @@ export function createIssuerClient(options: IssuerClientOptions) {
   // Whether the session's tokens are DPoP-bound.
   let bound = prefer
   let generation = 0
-  let refreshing: Promise<boolean> | null = null
+  let refreshing: { generation: number; promise: Promise<boolean> } | null =
+    null
   let exchanging = false
   const listeners = new Set<() => void>()
   const waiters: (() => void)[] = []
@@ -245,7 +246,10 @@ export function createIssuerClient(options: IssuerClientOptions) {
 
   // --- token endpoint -------------------------------------------------------
 
-  async function token(params: Record<string, string>): Promise<TokenAnswer> {
+  async function token(
+    params: Record<string, string>,
+    useDPoP: boolean
+  ): Promise<{ answer: TokenAnswer; bound: boolean; serverDate?: number }> {
     const m = await metadata()
     const body = new URLSearchParams({ ...params, client_id: options.clientId })
     if (options.resource && !body.has("resource"))
@@ -255,30 +259,42 @@ export function createIssuerClient(options: IssuerClientOptions) {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: body.toString(),
     }
-    const post = async () => {
-      const k = key()
-      return k
-        ? dpopFetch(doFetch, await k, nonces, m.token_endpoint, init)
+    let dpop = useDPoP
+    const post = async () =>
+      dpop
+        ? dpopFetch(
+            doFetch,
+            await loadDPoPKey(keyName),
+            nonces,
+            m.token_endpoint,
+            init
+          )
         : doFetch(m.token_endpoint, init)
-    }
     let res = await post()
     if (!res.ok) {
       const err = await readOAuthError(res)
       // The issuer requires DPoP: bind the session and ask again.
-      if (bound || err.error !== "invalid_dpop_proof") throw err
-      bound = true
+      if (dpop || err.error !== "invalid_dpop_proof") throw err
+      dpop = true
       res = await post()
       if (!res.ok) throw await readOAuthError(res)
     }
+    const dateHeader = res.headers.get("Date")
+    const parsedDate = dateHeader ? Date.parse(dateHeader) : Number.NaN
+    const serverDate = Number.isFinite(parsedDate) ? parsedDate : undefined
     const out = (await res.json()) as TokenAnswer
     if (typeof out.access_token !== "string")
       throw new OAuthError(res.status, "server_error", "no access_token")
-    bound = out.token_type?.toLowerCase() === "dpop"
-    return out
+    return {
+      answer: out,
+      bound: out.token_type?.toLowerCase() === "dpop",
+      serverDate,
+    }
   }
 
-  async function commit(t: TokenAnswer, gen: number) {
+  async function commit(t: TokenAnswer, tokenBound: boolean, gen: number) {
     if (gen !== generation) return
+    bound = tokenBound
     const receivedAt = Date.now()
     const claims = (decodeAccessClaims(t.access_token) ?? {}) as AccessClaims
     if (t.id_token) {
@@ -324,25 +340,25 @@ export function createIssuerClient(options: IssuerClientOptions) {
   // Rotates the refresh token for fresh tokens; false when there is none or
   // the issuer refused it (the session then ends as expired).
   function refresh(): Promise<boolean> {
-    if (refreshing) return refreshing
     const gen = generation
-    refreshing = locked(async () => {
+    if (refreshing?.generation === gen) return refreshing.promise
+    const promise = locked(async () => {
       const stored = await load()
       if (gen !== generation) return false
       if (!stored?.refreshToken) return false
       refreshToken = stored.refreshToken
-      bound = stored.bound ?? false
       if (stored.idToken)
         [idToken, idTokenExpiresAt] = [stored.idToken, stored.idTokenExpiresAt]
       user = stored.user ?? user
       try {
-        await commit(
-          await token({
+        const { answer, bound: tokenBound } = await token(
+          {
             grant_type: "refresh_token",
             refresh_token: stored.refreshToken,
-          }),
-          gen
+          },
+          stored.bound ?? false
         )
+        await commit(answer, tokenBound, gen)
         return gen === generation
       } catch (err) {
         if (err instanceof OAuthError && err.status < 500) {
@@ -352,8 +368,11 @@ export function createIssuerClient(options: IssuerClientOptions) {
         // A network or server failure: the refresher retries with backoff.
         return false
       }
-    }).finally(() => (refreshing = null))
-    return refreshing
+    }).finally(() => {
+      if (refreshing?.promise === promise) refreshing = null
+    })
+    refreshing = { generation: gen, promise }
+    return promise
   }
 
   // --- sign-in ----------------------------------------------------------------
@@ -399,10 +418,9 @@ export function createIssuerClient(options: IssuerClientOptions) {
     if (opts.maxAge !== undefined) q.set("max_age", String(opts.maxAge))
     if (opts.loginHint) q.set("login_hint", opts.loginHint)
     // A new sign-in starts from the app's choice; dpop_jkt binds its code to
-    // the key (RFC 9449 §10).
-    bound = prefer
-    const k = key()
-    if (k) q.set("dpop_jkt", (await k).thumbprint)
+    // the key (RFC 9449 §10). Keep the active session's bound state untouched
+    // until this sign-in actually commits.
+    if (prefer) q.set("dpop_jkt", (await loadDPoPKey(keyName)).thumbprint)
     const url = new URL(m.authorization_endpoint)
     for (const [name, value] of q) url.searchParams.set(name, value)
     return { url: url.toString(), pending }
@@ -413,7 +431,15 @@ export function createIssuerClient(options: IssuerClientOptions) {
   async function signIn(opts: IssuerSignInOptions = {}): Promise<void> {
     if (opts.popup) return signInWithPopup(opts)
     const { url, pending } = await authorizeURL(opts, false)
-    sessionStorage.setItem(txKey(pending.state), JSON.stringify(pending))
+    try {
+      sessionStorage.setItem(txKey(pending.state), JSON.stringify(pending))
+    } catch {
+      throw new OAuthError(
+        0,
+        "invalid_request",
+        "session storage is unavailable"
+      )
+    }
     location.assign(url)
   }
 
@@ -453,8 +479,13 @@ export function createIssuerClient(options: IssuerClientOptions) {
           typeof data.url !== "string"
         )
           return
-        if (new URL(data.url).searchParams.get("state") !== pending.state)
+        let parsed: URL
+        try {
+          parsed = new URL(data.url)
+        } catch {
           return
+        }
+        if (parsed.searchParams.get("state") !== pending.state) return
         done(() => resolve(data.url as string))
       }
       window.addEventListener("message", onMessage)
@@ -498,8 +529,13 @@ export function createIssuerClient(options: IssuerClientOptions) {
       window.close()
       return { kind: "popup" }
     }
-    const raw = sessionStorage.getItem(txKey(state))
-    sessionStorage.removeItem(txKey(state))
+    let raw: string | null
+    try {
+      raw = sessionStorage.getItem(txKey(state))
+      sessionStorage.removeItem(txKey(state))
+    } catch {
+      raw = null
+    }
     if (href === location.href) {
       const clean = new URL(href)
       for (const p of ["code", "state", "iss", "error", "error_description"])
@@ -514,7 +550,8 @@ export function createIssuerClient(options: IssuerClientOptions) {
       return { kind: "signed_in", returnTo: pending.returnTo }
     } catch (err) {
       // Nothing else will settle a session no restore is running for.
-      if (session.status === "loading" && !refreshing) clear("initial")
+      if (session.status === "loading" && refreshing?.generation !== generation)
+        clear("initial")
       throw err
     }
   }
@@ -546,15 +583,24 @@ export function createIssuerClient(options: IssuerClientOptions) {
     // A previous sign-in is not proof of this exchange.
     idToken = idTokenExpiresAt = undefined
     try {
-      const t = await token({
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: pending.redirectUri,
-        code_verifier: pending.verifier,
-      })
+      const {
+        answer: t,
+        bound: tokenBound,
+        serverDate,
+      } = await token(
+        {
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: pending.redirectUri,
+          code_verifier: pending.verifier,
+        },
+        prefer
+      )
       if (scope.includes("openid")) {
         const id = t.id_token ? decode(t.id_token) : null
         const aud = id?.aud
+        const exp = typeof id?.exp === "number" ? id.exp * 1000 : Number.NaN
+        const now = serverDate ?? Date.now()
         if (
           !id ||
           id.iss !== m.issuer ||
@@ -563,7 +609,8 @@ export function createIssuerClient(options: IssuerClientOptions) {
             (Array.isArray(aud) && aud.includes(options.clientId))
           ) ||
           id.nonce !== pending.nonce ||
-          (idExpiry(id, Date.now()) ?? 0) <= Date.now()
+          !Number.isFinite(exp) ||
+          exp <= now
         )
           throw new OAuthError(
             400,
@@ -572,7 +619,7 @@ export function createIssuerClient(options: IssuerClientOptions) {
           )
       }
       refreshToken = undefined
-      await commit(t, gen)
+      await commit(t, tokenBound, gen)
     } catch (err) {
       if (gen === generation && session.status === "loading") clear("initial")
       throw err

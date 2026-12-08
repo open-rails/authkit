@@ -57,14 +57,18 @@ func (s *Engine) startOAuthRefreshFamily(ctx context.Context, m oauthMint) (stri
 	if err != nil {
 		return "", err
 	}
-	ok, err := s.ephemeral.Swap(ctx, keyOAuthRefresh+secret.Hash(id), nil, raw, time.Until(f.ExpiresAt))
+	ttl := f.ExpiresAt.Sub(s.nowTime())
+	if ttl <= 0 {
+		return "", authflow.NewOAuthError(authflow.OAuthInvalidGrant, "the refresh token has expired")
+	}
+	ok, err := s.ephemeral.Swap(ctx, keyOAuthRefresh+secret.Hash(id), nil, raw, ttl)
 	switch {
 	case err != nil:
 		return "", err
 	case !ok:
 		return "", errors.New("authkit: oauth: refresh family id collision")
 	}
-	if err := s.rememberProofRoute(ctx, "oauth-refresh", secret.Hash(id), time.Until(f.ExpiresAt)); err != nil {
+	if err := s.rememberProofRoute(ctx, "oauth-refresh", secret.Hash(id), ttl); err != nil {
 		return "", err
 	}
 	return token, nil
@@ -141,35 +145,31 @@ func (s *Engine) RefreshOAuthTokens(ctx context.Context, in authflow.OAuthRefres
 		return authflow.OAuthTokens{}, invalid
 	}
 	if err := s.oauthSignInStands(ctx, f.UserID, f.SessionID, "the sign-in the refresh token was issued for has ended"); err != nil {
-		_ = s.ephemeral.Del(ctx, key)
+		var oe *authflow.OAuthError
+		if errors.As(err, &oe) {
+			_ = s.ephemeral.Del(ctx, key)
+		}
 		return authflow.OAuthTokens{}, err
 	}
 	if err := s.consentHolds(ctx, client, f.UserID, f.ConsentAt); err != nil {
-		_ = s.ephemeral.Del(ctx, key)
+		var oe *authflow.OAuthError
+		if errors.As(err, &oe) {
+			_ = s.ephemeral.Del(ctx, key)
+		}
 		return authflow.OAuthTokens{}, err
 	}
 	jkt := in.JKT
 	if f.JKT != "" {
 		jkt = f.JKT
 	}
-	// Rotate only what can be minted: a retry after a failed mint would be
-	// reuse, revoking the family.
+	// Mint before rotating: a transient DB or signing failure must not advance
+	// the generation, or a client retry would look like reuse and revoke the
+	// family.
 	if err := s.oauthCanSign(client, f.Resource, scopes); err != nil {
 		return authflow.OAuthTokens{}, err
 	}
-	next := f
-	token := next.rotate(id)
-	updated, err := json.Marshal(next)
-	if err != nil {
-		return authflow.OAuthTokens{}, err
-	}
-	swapped, err := s.ephemeral.Swap(ctx, key, raw, updated, time.Until(next.ExpiresAt))
-	switch {
-	case err != nil:
-		return authflow.OAuthTokens{}, err
-	case !swapped:
-		// Another request redeemed this token first: the same token twice.
-		return authflow.OAuthTokens{}, s.revokeReusedFamily(ctx, key, f)
+	if f.ExpiresAt.Sub(s.nowTime()) <= 0 {
+		return authflow.OAuthTokens{}, invalid
 	}
 	authTime, amr, acr, err := s.sessionAssurance(ctx, f.UserID, f.SessionID)
 	if err != nil {
@@ -181,6 +181,24 @@ func (s *Engine) RefreshOAuthTokens(ctx context.Context, in authflow.OAuthRefres
 	})
 	if err != nil {
 		return authflow.OAuthTokens{}, err
+	}
+	next := f
+	token := next.rotate(id)
+	updated, err := json.Marshal(next)
+	if err != nil {
+		return authflow.OAuthTokens{}, err
+	}
+	ttl := next.ExpiresAt.Sub(s.nowTime())
+	if ttl <= 0 {
+		return authflow.OAuthTokens{}, invalid
+	}
+	swapped, err := s.ephemeral.Swap(ctx, key, raw, updated, ttl)
+	switch {
+	case err != nil:
+		return authflow.OAuthTokens{}, err
+	case !swapped:
+		// Another request redeemed this token first: the same token twice.
+		return authflow.OAuthTokens{}, s.revokeReusedFamily(ctx, key, f)
 	}
 	tokens.RefreshToken = token
 	return tokens, nil

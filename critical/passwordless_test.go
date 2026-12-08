@@ -136,10 +136,17 @@ func TestCriticalPasswordless(t *testing.T) {
 		closed := newFixture(t, authtest.WithConfig(func(c *authkit.Config) {
 			c.Registration = iam.RegistrationModeInviteOnly
 		}))
-		closed.call(t, "POST", "/passwordless/start", "", map[string]string{"identifier": "not-invited@example.com", "mode": "code"}).want(t, http.StatusForbidden, "registration_disabled")
+		// Owner decision (2026-12-08): invite-only passwordless start returns 202
+		// dummy challenge to prevent email/phone enumeration when no invite token
+		// is provided, without delivering a signup proof or creating an account.
+		challengeOf(t, closed.call(t, "POST", "/passwordless/start", "", map[string]string{"identifier": "not-invited@example.com", "mode": "code"}))
 		if len(closed.out.Messages(iam.MessageVerification, "not-invited@example.com")) != 0 {
 			t.Fatal("invite-only refusal delivered a signup proof")
 		}
+		if _, err := closed.auth.User(t.Context(), iam.UserByEmail("not-invited@example.com")); !errors.Is(err, iam.ErrUserNotFound) {
+			t.Fatal("invite-only passwordless start created an account")
+		}
+		closed.call(t, "POST", "/passwordless/start", "", map[string]string{"identifier": "not-invited@example.com", "mode": "code", "invite_code": "bogus-invite"}).want(t, http.StatusForbidden, "registration_disabled")
 	})
 	t.Run("AK-J33-C03_parallel_and_lost_response_replay_have_one_winner", func(t *testing.T) {
 		f := newFixture(t)
