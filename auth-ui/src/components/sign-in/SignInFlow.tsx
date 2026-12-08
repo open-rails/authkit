@@ -22,6 +22,7 @@ export type SignInStep =
 
 export type SignInFlowProps = SignInHostProps & {
   initialTab?: SignInMode
+  hideProviders?: boolean
   // Under the login form, e.g. a welcome line.
   footer?: ReactNode
   // Under the register form. Default: built from termsUrl/privacyUrl.
@@ -96,6 +97,7 @@ export function SignInFlow(props: SignInFlowProps) {
     providers: props.providers,
     renderSolana: props.renderSolana,
     inviteCode: props.inviteCode,
+    hideProviders: props.hideProviders,
   }
 
   if (forgot !== null)

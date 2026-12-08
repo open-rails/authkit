@@ -157,6 +157,7 @@ export function App() {
       {params.has("accept-invitation") && (
         <AcceptInvitation
           invitation={readInvitation(location.hash)}
+          signIn={params.has("contact-sign-in") ? "contact" : undefined}
           onAccepted={(membership) =>
             events.push({ kind: "accepted", status: membership?.role })
           }

@@ -23,6 +23,8 @@ export type ContactSignInProps = SignInHostProps & {
   // Pre-fills the field, as an OAuth client's login_hint does; it proves
   // nothing.
   initialIdentifier?: string
+  title?: ReactNode
+  description?: ReactNode
   hideProviders?: boolean
   footer?: ReactNode
   className?: string
@@ -54,6 +56,8 @@ export function ContactSignIn(props: ContactSignInProps) {
 function ContactEntry({
   login,
   initialIdentifier,
+  title,
+  description,
   defaultPhoneCountry,
   returnTo,
   inviteCode,
@@ -101,8 +105,8 @@ function ContactEntry({
         }}
       >
         <StepHeader
-          title={t("contactSignIn.title")}
-          description={t("contactSignIn.description")}
+          title={title ?? t("contactSignIn.title")}
+          description={description ?? t("contactSignIn.description")}
         />
         {state.step === "credentials" && state.recovered && !error && (
           <FormAlert tone="success">{t("signIn.recovered")}</FormAlert>

@@ -425,6 +425,10 @@ export const zh: AuthUiMessageBundle = {
     title: "你收到了邀请",
     signUpDescription: "创建账户以接受邀请；如果你已有账户，请登录。",
     signInDescription: "请登录或创建账户，然后接受邀请。",
+    contactDescription:
+      "输入你的邮箱或手机号码以登录或创建账户，我们会向你发送验证码。",
+    useCode: "使用邮箱或手机验证码继续",
+    usePassword: "改用密码",
     acceptDescription: "接受后，你将以受邀的角色加入。",
     accept: "接受邀请",
     accepted: "已接受邀请",

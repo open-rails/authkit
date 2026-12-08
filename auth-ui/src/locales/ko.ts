@@ -448,6 +448,10 @@ export const ko: AuthUiMessageBundle = {
     signUpDescription:
       "계정을 만들어 초대를 수락하거나, 이미 계정이 있다면 로그인하세요.",
     signInDescription: "로그인하거나 계정을 만든 다음 초대를 수락하세요.",
+    contactDescription:
+      "로그인하거나 계정을 만들려면 이메일 또는 전화번호를 입력하세요. 코드를 보내 드립니다.",
+    useCode: "이메일 또는 전화번호 코드로 계속",
+    usePassword: "대신 비밀번호 사용",
     acceptDescription: "수락하면 초대받은 역할로 참여합니다.",
     accept: "초대 수락",
     accepted: "초대를 수락했습니다",
