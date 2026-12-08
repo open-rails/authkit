@@ -406,6 +406,14 @@ test("AK-UI-37: AcceptInvitation signs a signed-out invitee up or in by email co
       .locator('input[autocomplete="one-time-code"]')
       .fill(signUpCode)
 
+    // Code sign-in offers passkey enrollment before completing; skip it.
+    const skipNewcomerPasskey = newcomerPage.getByRole("button", {
+      name: "Not now",
+      exact: true,
+    })
+    await expect(skipNewcomerPasskey).toBeVisible()
+    await skipNewcomerPasskey.click()
+
     await expect(
       newcomerPage.getByText("Invitation accepted", { exact: true })
     ).toBeVisible()
