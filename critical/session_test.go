@@ -40,14 +40,14 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 	t.Run("AK-J05-C07_imported_history_lists_with_native_without_account_or_session_changes", func(t *testing.T) {
 		u := f.user(t)
 		f.signIn(t, u)
-		before, err := f.auth.User(t.Context(), iam.UserByID(u.ID))
+		before, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
-		sessions, err := f.auth.Sessions(t.Context(), u.ID)
+		sessions, err := f.auth.Sessions().List(t.Context(), u.ID)
 		noError(t, err)
-		events, err := f.auth.ListEvents(t.Context(), iam.EventQuery{})
+		events, err := f.auth.Events().List(t.Context(), iam.EventQuery{})
 		noError(t, err)
 		messages := f.out.Messages("", "")
-		native, err := f.auth.ListSessionEvents(t.Context(), u.ID, iam.SessionEventQuery{})
+		native, err := f.auth.Sessions().Events(t.Context(), u.ID, iam.SessionEventQuery{})
 		noError(t, err)
 		if len(native.Items) != 1 || native.Items[0].SessionID == nil {
 			t.Fatalf("native sign-in missing: %+v", native)
@@ -58,19 +58,19 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 		failure.Kind, failure.Method, failure.Reason, failure.IP = iam.SessionEventFailed, "", "legacy-logins:bad-password", "2001:db8::47"
 		failure.OccurredAt = success.OccurredAt.Add(-time.Minute)
 		rows := []iam.ImportSessionEvent{success, failure, success}
-		got, err := f.auth.ImportSessionEvents(t.Context(), rows)
+		got, err := f.auth.Imports().SessionEvents(t.Context(), rows)
 		noError(t, err)
 		wantRow(t, got, 0, iam.SessionEventImported, "")
 		wantRow(t, got, 1, iam.SessionEventImported, "")
 		wantRow(t, got, 2, iam.SessionEventDuplicate, "")
 		// An acknowledged retry and a retry with changed fields preserve the original.
 		rows[0].Issuer, rows[0].IP, rows[0].Kind = "hentai0.com", "192.0.2.99", iam.SessionEventFailed
-		got, err = f.auth.ImportSessionEvents(t.Context(), rows)
+		got, err = f.auth.Imports().SessionEvents(t.Context(), rows)
 		noError(t, err)
 		for i := range rows {
 			wantRow(t, got, i, iam.SessionEventDuplicate, "")
 		}
-		page, err := f.auth.ListSessionEvents(t.Context(), u.ID, iam.SessionEventQuery{Page: iam.PageRequest{Limit: 2}})
+		page, err := f.auth.Sessions().Events(t.Context(), u.ID, iam.SessionEventQuery{Page: iam.PageRequest{Limit: 2}})
 		noError(t, err)
 		if len(page.Items) != 2 || page.Next == "" || !reflect.DeepEqual(page.Items[0], native.Items[0]) {
 			t.Fatalf("history page: %+v", page)
@@ -82,7 +82,7 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 		if !reflect.DeepEqual(imported, wantSuccess) {
 			t.Fatalf("import changed: %+v, want %+v", page.Items[1], wantSuccess)
 		}
-		next, err := f.auth.ListSessionEvents(t.Context(), u.ID, iam.SessionEventQuery{Page: iam.PageRequest{Cursor: page.Next}})
+		next, err := f.auth.Sessions().Events(t.Context(), u.ID, iam.SessionEventQuery{Page: iam.PageRequest{Cursor: page.Next}})
 		noError(t, err)
 		wantFailure := iam.SessionEvent{Kind: failure.Kind, OccurredAt: failure.OccurredAt, Issuer: f.cfg.Issuer,
 			Reason: &failure.Reason, IP: &failure.IP, UserAgent: &failure.UserAgent}
@@ -94,16 +94,16 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 		if !reflect.DeepEqual(imported, wantFailure) {
 			t.Fatalf("failure page: %+v, want %+v", next, wantFailure)
 		}
-		filtered, err := f.auth.ListSessionEvents(t.Context(), u.ID, iam.SessionEventQuery{Kinds: []iam.SessionEventKind{iam.SessionEventFailed}})
+		filtered, err := f.auth.Sessions().Events(t.Context(), u.ID, iam.SessionEventQuery{Kinds: []iam.SessionEventKind{iam.SessionEventFailed}})
 		noError(t, err)
 		if !reflect.DeepEqual(filtered.Items, next.Items) {
 			t.Fatalf("kind filter = %+v", filtered)
 		}
-		after, err := f.auth.User(t.Context(), iam.UserByID(u.ID))
+		after, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
-		afterSessions, err := f.auth.Sessions(t.Context(), u.ID)
+		afterSessions, err := f.auth.Sessions().List(t.Context(), u.ID)
 		noError(t, err)
-		afterEvents, err := f.auth.ListEvents(t.Context(), iam.EventQuery{})
+		afterEvents, err := f.auth.Events().List(t.Context(), iam.EventQuery{})
 		noError(t, err)
 		if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(sessions, afterSessions) ||
 			!reflect.DeepEqual(events, afterEvents) || !reflect.DeepEqual(messages, f.out.Messages("", "")) {
@@ -112,12 +112,12 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 		// A stable key belongs to an account, not globally to the source.
 		other := f.user(t)
 		success.UserID = other.ID
-		got, err = f.auth.ImportSessionEvents(t.Context(), []iam.ImportSessionEvent{success})
+		got, err = f.auth.Imports().SessionEvents(t.Context(), []iam.ImportSessionEvent{success})
 		noError(t, err)
 		wantRow(t, got, 0, iam.SessionEventImported, "")
-		untouched, err := f.auth.User(t.Context(), iam.UserByID(other.ID))
+		untouched, err := f.auth.Users().Get(t.Context(), iam.UserByID(other.ID))
 		noError(t, err)
-		live, err := f.auth.Sessions(t.Context(), other.ID)
+		live, err := f.auth.Sessions().List(t.Context(), other.ID)
 		noError(t, err)
 		if untouched.LastLogin != nil || len(live) != 0 {
 			t.Fatal("import granted a never-signed-in account a session or last login")
@@ -125,25 +125,25 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 	})
 	t.Run("AK-J05-C08_history_refuses_invalid_unknown_deleted_and_foreign_entries_individually", func(t *testing.T) {
 		u, deleted := f.user(t), f.user(t)
-		deletedRows, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{deleted.ID})
+		deletedRows, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{deleted.ID})
 		noError(t, err)
 		if len(deletedRows) != 1 || deletedRows[0].Err != nil {
 			t.Fatalf("delete fixture: %+v", deletedRows)
 		}
 		otherTenant := iam.NewTenantID()
-		noError(t, f.auth.CreateTenant(t.Context(), iam.Tenant{ID: otherTenant, Slug: "history-other"}))
+		noError(t, f.auth.Tenants().Create(t.Context(), iam.Tenant{ID: otherTenant, Slug: "history-other"}))
 		other, err := f.auth.ForTenant(t.Context(), otherTenant)
 		noError(t, err)
-		foreign, err := other.CreateUser(t.Context(), iam.NewUser{Username: "foreignhistory"})
+		foreign, err := other.Users().Create(t.Context(), iam.NewUser{Username: "foreignhistory"})
 		noError(t, err)
 		rows := []iam.ImportSessionEvent{entry(iam.NewTenantID().String(), "absent"), entry(deleted.ID, "deleted"), entry(foreign.ID, "foreign"), entry(u.ID, "valid")}
-		got, err := f.auth.ImportSessionEvents(t.Context(), rows)
+		got, err := f.auth.Imports().SessionEvents(t.Context(), rows)
 		noError(t, err)
 		wantRow(t, got, 0, iam.SessionEventRefused, iam.SessionEventUnknownAccount)
 		wantRow(t, got, 1, iam.SessionEventRefused, iam.SessionEventDeletedAccount)
 		wantRow(t, got, 2, iam.SessionEventRefused, iam.SessionEventUnknownAccount)
 		wantRow(t, got, 3, iam.SessionEventImported, "")
-		page, err := other.ListSessionEvents(t.Context(), foreign.ID, iam.SessionEventQuery{})
+		page, err := other.Sessions().Events(t.Context(), foreign.ID, iam.SessionEventQuery{})
 		noError(t, err)
 		if len(page.Items) != 0 {
 			t.Fatal("refused foreign entry was inserted")
@@ -175,7 +175,7 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 				invalid := entry(u.ID, test.name)
 				test.edit(&invalid)
 				valid := entry(u.ID, "after-"+test.name)
-				got, err := f.auth.ImportSessionEvents(t.Context(), []iam.ImportSessionEvent{invalid, valid})
+				got, err := f.auth.Imports().SessionEvents(t.Context(), []iam.ImportSessionEvent{invalid, valid})
 				noError(t, err)
 				wantRow(t, got, 0, iam.SessionEventRefused, iam.SessionEventInvalid)
 				wantRow(t, got, 1, iam.SessionEventImported, "")
@@ -192,7 +192,7 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 		for i := range results {
 			wg.Go(func() {
 				<-start
-				results[i], errs[i] = f.auth.ImportSessionEvents(t.Context(), rows)
+				results[i], errs[i] = f.auth.Imports().SessionEvents(t.Context(), rows)
 			})
 		}
 		close(start)
@@ -208,7 +208,7 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 		if counts[iam.SessionEventImported] != 1 || counts[iam.SessionEventDuplicate] != 1 {
 			t.Fatalf("concurrent outcomes: %+v", results)
 		}
-		page, err := f.auth.ListSessionEvents(t.Context(), u.ID, iam.SessionEventQuery{})
+		page, err := f.auth.Sessions().Events(t.Context(), u.ID, iam.SessionEventQuery{})
 		noError(t, err)
 		if len(page.Items) != 1 {
 			t.Fatalf("concurrent import forked history: %+v", page)
@@ -225,7 +225,7 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 				old.OccurredAt = time.Now().Add(-366 * 24 * time.Hour)
 				middle.OccurredAt = time.Now().Add(-48 * time.Hour)
 				recent.IP, recent.UserAgent = "", ""
-				got, err := f.auth.ImportSessionEvents(t.Context(), []iam.ImportSessionEvent{old, recent, middle})
+				got, err := f.auth.Imports().SessionEvents(t.Context(), []iam.ImportSessionEvent{old, recent, middle})
 				noError(t, err)
 				wantOld := iam.SessionEventRefused
 				if retention < 0 {
@@ -240,7 +240,7 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 				} else {
 					wantRow(t, got, 2, iam.SessionEventImported, "")
 				}
-				page, err := f.auth.ListSessionEvents(t.Context(), u.ID, iam.SessionEventQuery{})
+				page, err := f.auth.Sessions().Events(t.Context(), u.ID, iam.SessionEventQuery{})
 				noError(t, err)
 				wantCount := 2
 				if retention < 0 {
@@ -260,23 +260,29 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 		for i := range rows {
 			rows[i] = entry(u.ID, "bounded")
 		}
-		got, err := f.auth.ImportSessionEvents(t.Context(), rows)
+		got, err := f.auth.Imports().SessionEvents(t.Context(), rows)
 		if e, ok := iam.AsError(err); !ok || e.Code() != "invalid_request" || len(got.Rows) != 0 {
 			t.Fatalf("oversized import: %+v, %v", got, err)
 		}
-		page, err := f.auth.ListSessionEvents(t.Context(), u.ID, iam.SessionEventQuery{})
+		page, err := f.auth.Sessions().Events(t.Context(), u.ID, iam.SessionEventQuery{})
 		noError(t, err)
 		if len(page.Items) != 0 {
 			t.Fatal("oversized batch wrote history")
 		}
+		// Owner decision (2026-12-07): Imports().SessionEvents cannot join a host tx
+		// because TxClient omits bulk imports at compile time; InTx(nil) still refuses.
 		tx, err := f.pool.Begin(t.Context())
 		noError(t, err)
-		_, err = f.auth.ImportSessionEvents(t.Context(), rows[:1], authkit.InTx(tx))
-		if err == nil {
-			t.Fatal("unsupported transaction option accepted")
+		if _, hasImport := any(f.auth.InTx(tx)).(interface {
+			ImportSessionEvents(context.Context, []iam.ImportSessionEvent) (iam.ImportSessionEventsResult, error)
+		}); hasImport {
+			t.Fatal("TxClient exposed unsupported ImportSessionEvents")
+		}
+		if _, err := f.auth.InTx(nil).CreateUser(t.Context(), iam.NewUser{Username: "niltxuser"}); err == nil {
+			t.Fatal("InTx(nil) accepted a nil transaction")
 		}
 		noError(t, tx.Rollback(t.Context()))
-		got, err = f.auth.ImportSessionEvents(t.Context(), rows[:1000])
+		got, err = f.auth.Imports().SessionEvents(t.Context(), rows[:1000])
 		noError(t, err)
 		if len(got.Rows) != 1000 {
 			t.Fatalf("boundary import returned %d rows", len(got.Rows))
@@ -285,13 +291,13 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 		for i := 1; i < len(got.Rows); i++ {
 			wantRow(t, got, i, iam.SessionEventDuplicate, "")
 		}
-		got, err = f.auth.ImportSessionEvents(t.Context(), nil)
+		got, err = f.auth.Imports().SessionEvents(t.Context(), nil)
 		noError(t, err)
 		if len(got.Rows) != 0 {
 			t.Fatalf("empty batch: %+v", got)
 		}
 		authority := authtest.Replica(t, f.auth, authtest.WithConfig(func(c *authkit.Config) { c.DefaultTenantID = iam.TenantID{} }))
-		got, err = authority.ImportSessionEvents(t.Context(), rows[:1])
+		got, err = authority.Imports().SessionEvents(t.Context(), rows[:1])
 		if !errors.Is(err, iam.ErrTenantRequired) || len(got.Rows) != 0 {
 			t.Fatalf("unbound authority imported account history: %+v, %v", got, err)
 		}
@@ -305,12 +311,12 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 		noError(t, err)
 		_, err = f.pool.Exec(t.Context(), "CREATE TRIGGER refuse_import_fixture BEFORE INSERT ON "+table+" FOR EACH ROW EXECUTE FUNCTION "+function+"()")
 		noError(t, err)
-		got, err := f.auth.ImportSessionEvents(t.Context(), rows)
+		got, err := f.auth.Imports().SessionEvents(t.Context(), rows)
 		if err == nil || len(got.Rows) != 1 {
 			t.Fatalf("database failure hid progress: %+v, %v", got, err)
 		}
 		wantRow(t, got, 0, iam.SessionEventImported, "")
-		page, err := f.auth.ListSessionEvents(t.Context(), u.ID, iam.SessionEventQuery{})
+		page, err := f.auth.Sessions().Events(t.Context(), u.ID, iam.SessionEventQuery{})
 		noError(t, err)
 		if len(page.Items) != 1 {
 			t.Fatalf("unprocessed rows became visible: %+v", page)
@@ -319,11 +325,11 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 		noError(t, err)
 		cancelled, cancel := context.WithCancel(t.Context())
 		cancel()
-		got, err = f.auth.ImportSessionEvents(cancelled, rows)
+		got, err = f.auth.Imports().SessionEvents(cancelled, rows)
 		if !errors.Is(err, context.Canceled) || len(got.Rows) != 0 {
 			t.Fatalf("cancelled import: %+v, %v", got, err)
 		}
-		got, err = f.auth.ImportSessionEvents(t.Context(), rows)
+		got, err = f.auth.Imports().SessionEvents(t.Context(), rows)
 		noError(t, err)
 		wantRow(t, got, 0, iam.SessionEventDuplicate, "")
 		wantRow(t, got, 1, iam.SessionEventImported, "")
@@ -377,11 +383,11 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 				}
 				imports, deletions := make(chan importResult, 1), make(chan deleteResult, 1)
 				importHistory := func() {
-					result, err := f.auth.ImportSessionEvents(ctx, []iam.ImportSessionEvent{entry(u.ID, "deletion-race")})
+					result, err := f.auth.Imports().SessionEvents(ctx, []iam.ImportSessionEvent{entry(u.ID, "deletion-race")})
 					imports <- importResult{result, err}
 				}
 				deleteAccount := func() {
-					rows, err := f.auth.DeleteUsers(ctx, iam.SystemIdentity(), []string{u.ID})
+					rows, err := f.auth.Users().Delete(ctx, iam.SystemIdentity(), []string{u.ID})
 					deletions <- deleteResult{rows, err}
 				}
 				if first == "import" {
@@ -422,7 +428,7 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 				} else {
 					wantRow(t, imported.result, 0, iam.SessionEventRefused, iam.SessionEventDeletedAccount)
 				}
-				page, err := f.auth.ListSessionEvents(ctx, u.ID, iam.SessionEventQuery{})
+				page, err := f.auth.Sessions().Events(ctx, u.ID, iam.SessionEventQuery{})
 				noError(t, err)
 				if len(page.Items) != wantCount {
 					t.Fatalf("history crossed deletion: %+v", page)
@@ -470,7 +476,7 @@ func TestCriticalSessions(t *testing.T) {
 		if c1.SessionID == "" || c1.SessionID != c2.SessionID {
 			t.Fatal("refresh created independent session authority")
 		}
-		live, err := f.auth.Sessions(t.Context(), u.ID)
+		live, err := f.auth.Sessions().List(t.Context(), u.ID)
 		noError(t, err)
 		if len(live) != 1 || live[0].ID != c1.SessionID {
 			t.Fatalf("refresh session state = %+v", live)
@@ -485,7 +491,7 @@ func TestCriticalSessions(t *testing.T) {
 		u := f.user(t)
 		signed := f.signIn(t, u)
 		deadline := func() time.Time {
-			live, err := f.auth.Sessions(t.Context(), u.ID)
+			live, err := f.auth.Sessions().List(t.Context(), u.ID)
 			noError(t, err)
 			if len(live) != 1 || live[0].ExpiresAt == nil {
 				t.Fatalf("session state = %+v, want one session with a deadline", live)
@@ -519,7 +525,7 @@ func TestCriticalSessions(t *testing.T) {
 		f.call(t, "PATCH", "/me", two.AccessToken, map[string]string{"username": "revokedwriter"}).want(t, http.StatusUnauthorized, "session_revoked")
 		f.call(t, "GET", "/me/sessions", one.AccessToken, nil).want(t, http.StatusOK, "")
 		who := f.identity(t, one.AccessToken)
-		_, err = f.auth.RevokeAccountSessions(t.Context(), who, u.ID)
+		_, err = f.auth.Sessions().RevokeAll(t.Context(), who, u.ID)
 		noError(t, err)
 		for _, token := range []string{one.AccessToken, two.AccessToken} {
 			claims, err := verifyToken(t, f.auth, token)
@@ -528,7 +534,7 @@ func TestCriticalSessions(t *testing.T) {
 				t.Fatal("account revoke left a session usable")
 			}
 		}
-		live, err := f.auth.Sessions(t.Context(), u.ID)
+		live, err := f.auth.Sessions().List(t.Context(), u.ID)
 		noError(t, err)
 		if len(live) != 0 {
 			t.Fatal("revoked sessions remained in live listing")
@@ -543,7 +549,7 @@ func TestCriticalSessions(t *testing.T) {
 		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}).want(t, http.StatusUnauthorized, "invalid_credentials")
 		u.Password = changed
 		newTokens := f.signIn(t, u)
-		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))
+		noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))
 		claims, err := verifyToken(t, f.auth, newTokens.AccessToken)
 		noError(t, err)
 		if !errors.Is(f.auth.CheckSession(t.Context(), claims), iam.ErrSessionRevoked) {
@@ -560,7 +566,7 @@ func TestCriticalSessions(t *testing.T) {
 			t.Fatal("sign-in token did not bind the expected user and session")
 		}
 		who := f.identity(t, tokens.AccessToken)
-		noError(t, f.auth.RevokeSession(t.Context(), who, u.ID, claims.SessionID))
+		noError(t, f.auth.Sessions().Revoke(t.Context(), who, u.ID, claims.SessionID))
 		// An old JWT remains cryptographically valid; privileged requests must
 		// nevertheless consult the now-revoked sign-in.
 		_, err = verifyToken(t, f.auth, tokens.AccessToken)
@@ -575,7 +581,7 @@ func TestCriticalSessions(t *testing.T) {
 		if _, err = f.auth.Authenticator().Authenticate(r); !errors.Is(err, auth.ErrUnauthenticated) || !errors.Is(err, auth.ErrRevoked) {
 			t.Fatalf("live authenticator must classify revoked authority: %v", err)
 		}
-		current, err := f.auth.User(t.Context(), iam.UserByID(u.ID))
+		current, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if current.Username != u.Username {
 			t.Fatal("refused mutation changed the public account state")
@@ -679,7 +685,7 @@ func TestCriticalSessions(t *testing.T) {
 			id, token, verified := signedIn(t)
 			claims, err := verifyToken(t, f.auth, token)
 			noError(t, err)
-			noError(t, f.auth.RevokeSession(t.Context(), iam.SystemIdentity(), id, claims.SessionID))
+			noError(t, f.auth.Sessions().Revoke(t.Context(), iam.SystemIdentity(), id, claims.SessionID))
 			revoked(t, token, verified)
 		})
 		t.Run("session_expired", func(t *testing.T) {
@@ -691,12 +697,12 @@ func TestCriticalSessions(t *testing.T) {
 		})
 		t.Run("banned", func(t *testing.T) {
 			id, token, verified := signedIn(t)
-			noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), id, iam.Ban{}))
+			noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), id, iam.Ban{}))
 			revoked(t, token, verified)
 		})
 		t.Run("deleted", func(t *testing.T) {
 			id, token, verified := signedIn(t)
-			results, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{id})
+			results, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{id})
 			noError(t, err)
 			if len(results) != 1 || results[0].Err != nil {
 				t.Fatalf("delete results %+v", results)
@@ -747,7 +753,7 @@ func TestCriticalSessions(t *testing.T) {
 			if err := f.auth.CheckSession(t.Context(), claims); !errors.Is(err, iam.ErrSessionRevoked) {
 				t.Fatalf("another account's sign-in kept a live session: %v", err)
 			}
-			minted, err := f.auth.MintAccessToken(t.Context(), intruder, iam.AccessTokenOptions{SessionID: owner.SessionID})
+			minted, err := f.auth.Sessions().MintAccessToken(t.Context(), intruder, iam.AccessTokenOptions{SessionID: owner.SessionID})
 			noError(t, err)
 			if actor, err := member(t.Context(), minted.Value); !errors.Is(err, auth.ErrRevoked) || actor != (iam.TenantActor{}) {
 				t.Fatalf("tenant member gate admitted another account's sign-in: %+v, %v", actor, err)
@@ -788,7 +794,7 @@ func TestCriticalSessions(t *testing.T) {
 			}
 		})
 		other := iam.NewTenantID()
-		noError(t, f.auth.CreateTenant(t.Context(), iam.Tenant{ID: other, Slug: "member-other"}))
+		noError(t, f.auth.Tenants().Create(t.Context(), iam.Tenant{ID: other, Slug: "member-other"}))
 		// Accounts never change tenant, so only claims naming another tenant
 		// reach this refusal.
 		t.Run("claims_naming_another_tenant", func(t *testing.T) {
@@ -808,8 +814,10 @@ func TestCriticalSessions(t *testing.T) {
 			noError(t, err)
 			server := httptest.NewServer(view.Handler())
 			t.Cleanup(server.Close)
-			outsider := &fixture{auth: view, server: server, t: t, dpop: f.dpop, cfg: f.cfg}
-			u := outsider.user(t)
+			outsider := &fixture{auth: f.auth, server: server, t: t, dpop: f.dpop, cfg: f.cfg}
+			created, err := view.Users().Create(t.Context(), iam.NewUser{Email: "outsider-member@example.com", Username: "outsidermember", Password: authtest.Password, EmailVerified: true})
+			noError(t, err)
+			u := authtest.User{User: created, Email: *created.Email, Password: authtest.Password}
 			token := outsider.signIn(t, u).AccessToken
 			actor, err := member(t.Context(), token)
 			noError(t, err)
@@ -842,7 +850,7 @@ func TestCriticalSessions(t *testing.T) {
 		// The reuse ended the session: its current tokens are dead too.
 		refresh(*second.RefreshToken).want(t, http.StatusUnauthorized, "invalid_token")
 		g.call(t, "PATCH", "/me", second.AccessToken, map[string]string{"preferred_language": "en"}).want(t, http.StatusUnauthorized, "session_revoked")
-		live, err := g.auth.Sessions(t.Context(), u.ID)
+		live, err := g.auth.Sessions().List(t.Context(), u.ID)
 		noError(t, err)
 		if len(live) != 0 {
 			t.Fatalf("a reused refresh token left %d sessions live", len(live))

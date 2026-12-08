@@ -455,7 +455,7 @@ export function useLogin(options: LoginOptions = {}) {
   const sendTwoFactorCode = useCallback(
     (factorId?: string) =>
       run(async () => {
-        if (state.step !== "two_factor") return
+        if (state.step !== "two_factor") return false
         const { challenge, returnTo } = state
         const next = await client.sendTwoFactorChallenge({
           userId: challenge.user_id,
@@ -467,6 +467,7 @@ export function useLogin(options: LoginOptions = {}) {
           challenge: next.second_factor,
           returnTo,
         })
+        return true
       }),
     [client, run, state]
   )
@@ -490,7 +491,7 @@ export function useLogin(options: LoginOptions = {}) {
   const sendNewDeviceCode = useCallback(
     (channel?: "email" | "sms") =>
       run(async () => {
-        if (state.step !== "new_device") return
+        if (state.step !== "new_device") return false
         const { verification, returnTo } = state
         const next = await client.sendDeviceVerification({
           userId: verification.user_id,
@@ -502,6 +503,7 @@ export function useLogin(options: LoginOptions = {}) {
           verification: next.device_verification,
           returnTo,
         })
+        return true
       }),
     [client, run, state]
   )
@@ -581,7 +583,7 @@ export function useLogin(options: LoginOptions = {}) {
   const resendVerification = useCallback(
     () =>
       run(async () => {
-        if (state.step !== "verification") return
+        if (state.step !== "verification") return false
         const { challenge } = await client.requestVerification({
           identifier: state.verification.identifier,
         })
@@ -589,6 +591,7 @@ export function useLogin(options: LoginOptions = {}) {
           ...state,
           verification: { ...state.verification, challenge },
         })
+        return true
       }),
     [client, run, state]
   )

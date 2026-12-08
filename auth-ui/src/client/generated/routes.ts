@@ -94,6 +94,7 @@ export const AUTHKIT_ROUTES: readonly AuthKitRoute[] = [
   { method: "PUT", path: "/auth/v1/me/solana-wallet", group: "account", auth: "session", permission: null, stepUp: true, mountedWhen: "solana" },
   { method: "GET", path: "/auth/v1/me/groups", group: "account", auth: "required", permission: null, stepUp: false, mountedWhen: null },
   { method: "GET", path: "/auth/v1/me/permissions", group: "account", auth: "required", permission: null, stepUp: false, mountedWhen: null },
+  { method: "GET", path: "/auth/v1/me/permissions/batch", group: "account", auth: "required", permission: null, stepUp: false, mountedWhen: null },
   { method: "GET", path: "/auth/v1/users", group: "account", auth: "public", permission: null, stepUp: false, mountedWhen: null },
   { method: "GET", path: "/auth/v1/admin/users", group: "admin", auth: "permission", permission: "root:users:read", stepUp: false, mountedWhen: null },
   { method: "GET", path: "/auth/v1/admin/metrics/users", group: "admin", auth: "permission", permission: "root:users:read", stepUp: false, mountedWhen: null },

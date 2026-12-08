@@ -4,7 +4,7 @@
 // requires it; a DPoP-bound session's tokens are bound to its key, the only
 // one the issuer exchanges it with. Tokens live in memory only.
 
-import { AuthKitError } from "./errors.ts"
+import { AuthKitError, AuthSessionChangedError } from "./errors.ts"
 import {
   dpopFetch,
   loadDPoPKey,
@@ -83,6 +83,7 @@ export function createResourceTokens(
   const nonces: DPoPNonces = deps.nonces ?? new Map()
   const cache = new Map<string, Entry>()
   const pending = new Map<string, Promise<Entry>>()
+  let generation = 0
   const key = (): Promise<DPoPKey> => loadDPoPKey(keyName)
   // Whether exchanges are DPoP-bound: the app's choice, or the issuer's.
   let bind = options.dpop ?? false
@@ -157,7 +158,9 @@ export function createResourceTokens(
     r: ResourceRequest,
     opts: { fresh?: boolean } = {}
   ): Promise<Entry> {
+    const gen = generation
     const s = await deps.session()
+    if (gen !== generation) throw new AuthSessionChangedError()
     if (!s)
       throw new AuthKitError(401, {
         type: "authentication_error",
@@ -174,12 +177,16 @@ export function createResourceTokens(
     if (!opts.fresh && hit && hit.expiresAt - LEAD_MS > Date.now()) return hit
     let p = pending.get(id)
     if (!p) {
-      p = exchange(r, s)
+      const created = exchange(r, s)
         .then((t) => {
+          if (gen !== generation) throw new AuthSessionChangedError()
           cache.set(id, t)
           return t
         })
-        .finally(() => pending.delete(id))
+        .finally(() => {
+          if (pending.get(id) === created) pending.delete(id)
+        })
+      p = created
       pending.set(id, p)
     }
     return p
@@ -236,6 +243,10 @@ export function createResourceTokens(
     getResourceToken,
     resourceFetch,
     // Drops every token (sign-out); the DPoP key stays for the next user.
-    clear: () => cache.clear(),
+    clear: () => {
+      generation++
+      cache.clear()
+      pending.clear()
+    },
   }
 }

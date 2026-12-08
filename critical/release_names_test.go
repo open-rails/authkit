@@ -34,7 +34,7 @@ func TestCriticalReleaseNames(t *testing.T) {
 		_, _ = rand.Read(b)
 		r := reserved{f: f, s: hex.EncodeToString(b)}
 		create := func(name string) iam.User {
-			u, err := f.auth.CreateUser(t.Context(), iam.NewUser{Email: strings.ToLower(name) + "@example.com", Username: name})
+			u, err := f.auth.Users().Create(t.Context(), iam.NewUser{Email: strings.ToLower(name) + "@example.com", Username: name})
 			noError(t, err)
 			return u
 		}
@@ -42,14 +42,14 @@ func TestCriticalReleaseNames(t *testing.T) {
 		r.formerName = "Former_" + r.s
 		r.former = create(r.formerName)
 		later := "Later_" + r.s
-		_, err := f.auth.UpdateUser(t.Context(), iam.SystemIdentity(), r.former.ID, iam.UserUpdate{Username: &later})
+		_, err := f.auth.Users().Update(t.Context(), iam.SystemIdentity(), r.former.ID, iam.UserUpdate{Username: &later})
 		noError(t, err)
 		r.deleted = create("Gone_" + r.s)
-		rs, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{r.deleted.ID})
+		rs, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{r.deleted.ID})
 		goodBatch(t, rs, err)
 		r.purgedName = "Purged_" + r.s
 		r.purged = create(r.purgedName)
-		rs, err = f.auth.PurgeUsers(t.Context(), []string{r.purged.ID})
+		rs, err = f.auth.Users().Purge(t.Context(), []string{r.purged.ID})
 		goodBatch(t, rs, err)
 		f.purged(t, r.purged.ID)
 		r.pendName = "Pending_" + r.s
@@ -61,7 +61,7 @@ func TestCriticalReleaseNames(t *testing.T) {
 		var out []iam.NameReservation
 		for page, err := range iam.All(func(p iam.PageRequest) (iam.ListPage[iam.NameReservation], error) {
 			q.Page = iam.PageRequest{Cursor: p.Cursor, Limit: 1}
-			return f.auth.NameReservations(t.Context(), q)
+			return f.auth.Users().NameReservations(t.Context(), q)
 		}) {
 			noError(t, err)
 			out = append(out, page)
@@ -77,7 +77,7 @@ func TestCriticalReleaseNames(t *testing.T) {
 	}
 	taken := func(t *testing.T, f *fixture, name string, want bool) {
 		t.Helper()
-		err := f.auth.CheckUsername(t.Context(), name)
+		err := f.auth.Users().CheckUsername(t.Context(), name)
 		if errors.Is(err, iam.ErrUsernameInUse) != want || !want && err != nil {
 			t.Fatalf("CheckUsername(%q) = %v, want taken %v", name, err, want)
 		}
@@ -85,7 +85,7 @@ func TestCriticalReleaseNames(t *testing.T) {
 	operator := func(t *testing.T, f *fixture, role iam.Role) (iam.User, string) {
 		t.Helper()
 		u := f.user(t)
-		_, err := f.auth.SetGroupRole(t.Context(), iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(u.ID), role)
+		_, err := f.auth.Groups().SetRole(t.Context(), iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(u.ID), role)
 		noError(t, err)
 		return u.User, f.signIn(t, u).AccessToken
 	}
@@ -134,7 +134,7 @@ func TestCriticalReleaseNames(t *testing.T) {
 		if got := list(t, f, iam.NameReservationQuery{Name: "Live_" + r.s}); len(got) != 0 {
 			t.Fatalf("an account's current name listed %+v", got)
 		}
-		if _, err := f.auth.NameReservations(t.Context(), iam.NameReservationQuery{Holds: []iam.NameHold{iam.NameHoldCurrent}}); err == nil {
+		if _, err := f.auth.Users().NameReservations(t.Context(), iam.NameReservationQuery{Holds: []iam.NameHold{iam.NameHoldCurrent}}); err == nil {
 			t.Fatal("current names were listed")
 		} else if e, ok := iam.AsError(err); !ok || e.Code() != "invalid_request" || e.Param() != "holds" {
 			t.Fatalf("listing current names answered %v", err)
@@ -180,12 +180,12 @@ func TestCriticalReleaseNames(t *testing.T) {
 			t.Fatalf("the release answered %+v", done)
 		}
 		taken(t, f, r.purgedName, false)
-		claimer, err := f.auth.CreateUser(t.Context(), iam.NewUser{Email: "claimer-" + r.s + "@example.com", Username: r.purgedName})
+		claimer, err := f.auth.Users().Create(t.Context(), iam.NewUser{Email: "claimer-" + r.s + "@example.com", Username: r.purgedName})
 		noError(t, err)
 		if claimer.Username != r.purgedName {
 			t.Fatalf("the released name went to %q", claimer.Username)
 		}
-		page, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Types: []string{string(iam.EventUsernameReleased)}, Limit: 100})
+		page, err := f.auth.Events().List(t.Context(), iam.EventQuery{Types: []string{string(iam.EventUsernameReleased)}, Limit: 100})
 		noError(t, err)
 		if len(page.Events) != 1 {
 			t.Fatalf("recorded %d releases, want one: %+v", len(page.Events), page.Events)
@@ -195,17 +195,17 @@ func TestCriticalReleaseNames(t *testing.T) {
 		}
 		// In bulk through Go: the former name stops forwarding, the pending
 		// sign-up's name is free; a rerun has nothing left to release.
-		got, err := f.auth.ReleaseNames(t.Context(), iam.SystemIdentity(), iam.NameRelease{Holds: []iam.NameHold{iam.NameHoldFormer, iam.NameHoldPending}, Reason: "cleanup"})
+		got, err := f.auth.Users().ReleaseNames(t.Context(), iam.SystemIdentity(), iam.NameRelease{Holds: []iam.NameHold{iam.NameHoldFormer, iam.NameHoldPending}, Reason: "cleanup"})
 		noError(t, err)
 		if holds := holdsOf(got.Released); len(holds) != 2 || holds[r.formerName] != iam.NameHoldFormer || holds[r.pendName] != iam.NameHoldPending {
 			t.Fatalf("the bulk release answered %+v", got)
 		}
 		taken(t, f, r.formerName, false)
 		taken(t, f, r.pendName, false)
-		if _, err := f.auth.ResolveUsername(t.Context(), r.formerName); !errors.Is(err, iam.ErrUserNotFound) {
+		if _, err := f.auth.Users().ResolveUsername(t.Context(), r.formerName); !errors.Is(err, iam.ErrUserNotFound) {
 			t.Fatalf("a released former name still resolves: %v", err)
 		}
-		again, err := f.auth.ReleaseNames(t.Context(), iam.SystemIdentity(), iam.NameRelease{Holds: []iam.NameHold{iam.NameHoldFormer, iam.NameHoldPending, iam.NameHoldPurged}, Reason: "cleanup"})
+		again, err := f.auth.Users().ReleaseNames(t.Context(), iam.SystemIdentity(), iam.NameRelease{Holds: []iam.NameHold{iam.NameHoldFormer, iam.NameHoldPending, iam.NameHoldPurged}, Reason: "cleanup"})
 		noError(t, err)
 		if len(again.Released) != 0 {
 			t.Fatalf("a rerun released %+v", again)
@@ -221,7 +221,7 @@ func TestCriticalReleaseNames(t *testing.T) {
 		_, token := operator(t, f, iam.RootPersona().OwnerRole())
 		for _, name := range []string{"Live_" + r.s, "LIVE_" + r.s, "Gone_" + r.s} {
 			f.call(t, "POST", "/admin/usernames/reservations/release", token, map[string]any{"name": name, "reason": "takeover"}).want(t, http.StatusConflict, "name_held_by_account")
-			if _, err := f.auth.ReleaseNames(t.Context(), iam.SystemIdentity(), iam.NameRelease{Name: name, Reason: "takeover"}); !errors.Is(err, iam.ErrNameHeldByAccount) {
+			if _, err := f.auth.Users().ReleaseNames(t.Context(), iam.SystemIdentity(), iam.NameRelease{Name: name, Reason: "takeover"}); !errors.Is(err, iam.ErrNameHeldByAccount) {
 				t.Fatalf("releasing %q answered %v", name, err)
 			}
 		}
@@ -233,12 +233,12 @@ func TestCriticalReleaseNames(t *testing.T) {
 		taken(t, f, "Live_"+r.s, true)
 		taken(t, f, "Gone_"+r.s, true)
 		taken(t, f, r.purgedName, true)
-		u, err := f.auth.User(t.Context(), iam.UserByID(r.live.ID))
+		u, err := f.auth.Users().Get(t.Context(), iam.UserByID(r.live.ID))
 		noError(t, err)
 		if u.Username != "Live_"+r.s {
 			t.Fatalf("the live account is named %q", u.Username)
 		}
-		page, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Types: []string{string(iam.EventUsernameReleased)}, Limit: 100})
+		page, err := f.auth.Events().List(t.Context(), iam.EventQuery{Types: []string{string(iam.EventUsernameReleased)}, Limit: 100})
 		noError(t, err)
 		if len(page.Events) != 0 {
 			t.Fatalf("a refused release was recorded: %+v", page.Events)

@@ -20,7 +20,7 @@ func TestCriticalMessages(t *testing.T) {
 		f := newFixture(t)
 		u := f.user(t)
 		const phone = "+12025550179"
-		p, err := f.auth.CreateUser(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "sensitivereset", Password: authtest.Password})
+		p, err := f.auth.Users().Create(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "sensitivereset", Password: authtest.Password})
 		noError(t, err)
 		before := len(f.out.Messages("", ""))
 		f.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": strings.ToUpper(u.Email)}).want(t, http.StatusAccepted, "")

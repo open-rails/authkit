@@ -33,7 +33,7 @@ export function SignInKeysPanel({ className }: SignInKeysPanelProps) {
 }
 
 function SignInKeysCard() {
-  const { t } = useMessages()
+  const { t, language } = useMessages()
   const { capabilities } = useCapabilities()
   const keys = useSignInKeys({ guard: useStepUpGuard() })
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -92,10 +92,12 @@ function SignInKeysCard() {
                 ? t("account.signInKeys.passkey")
                 : t("account.signInKeys.deviceKey")
               : null,
-            t("account.signInKeys.added", { time: relativeTime(k.created_at) }),
+            t("account.signInKeys.added", {
+              time: relativeTime(k.created_at, undefined, language),
+            }),
             k.last_used_at
               ? t("account.signInKeys.lastUsed", {
-                  time: relativeTime(k.last_used_at),
+                  time: relativeTime(k.last_used_at, undefined, language),
                 })
               : null,
           ]
@@ -131,8 +133,7 @@ function SignInKeysCard() {
               busy={keys.busy}
               onCancel={() => setRenaming(null)}
               onSubmit={async (label) => {
-                await keys.rename(k.id, label)
-                setRenaming(null)
+                if (await keys.rename(k.id, label)) setRenaming(null)
               }}
             />
           )}

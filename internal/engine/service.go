@@ -85,6 +85,7 @@ type Engine struct {
 	smsHealth          senderHealth
 	healthMu           sync.Mutex
 	stopHealth         context.CancelFunc
+	entitlementsMu     sync.RWMutex
 	entitlements       func(context.Context, []string) (map[string][]string, error)
 	entitlementHolders func(context.Context, string) ([]string, error)
 	pg                 *pgxpool.Pool
@@ -150,14 +151,38 @@ func (s *Engine) HasPassword(ctx context.Context, userID string) (bool, error) {
 	return s.q.UserHasPassword(ctx, userID)
 }
 
+func (s *Engine) setEntitlements(
+	fn func(context.Context, []string) (map[string][]string, error),
+	holders func(context.Context, string) ([]string, error),
+) {
+	s.entitlementsMu.Lock()
+	s.entitlements, s.entitlementHolders = fn, holders
+	s.entitlementsMu.Unlock()
+}
+
+func (s *Engine) entitlementsFn() func(context.Context, []string) (map[string][]string, error) {
+	s.entitlementsMu.RLock()
+	fn := s.entitlements
+	s.entitlementsMu.RUnlock()
+	return fn
+}
+
+func (s *Engine) entitlementHoldersFn() func(context.Context, string) ([]string, error) {
+	s.entitlementsMu.RLock()
+	fn := s.entitlementHolders
+	s.entitlementsMu.RUnlock()
+	return fn
+}
+
 // listEntitlements returns current entitlement names for a user (fresh from
 // the provider — a one-element batch, #221). A provider failure is logged and
 // returned as none — callers (admin user views) degrade rather than fail.
 func (s *Engine) listEntitlements(ctx context.Context, userID string) []string {
-	if s.entitlements == nil {
+	fn := s.entitlementsFn()
+	if fn == nil {
 		return nil
 	}
-	m, err := s.entitlements(ctx, []string{userID})
+	m, err := fn(ctx, []string{userID})
 	if err != nil {
 		s.log.ErrorContext(ctx, "authkit: entitlements provider failed; reporting no entitlements", "user_id", userID, "error", err)
 		return nil

@@ -337,7 +337,7 @@ func TestAuditDPoPTokens(t *testing.T) {
 		noError(t, err)
 
 		// 1) Revoke session: refresh must fail closed (never minting an unbound bearer token).
-		noError(t, f.auth.RevokeSession(t.Context(), iam.SystemIdentity(), u.ID, cl.SessionID))
+		noError(t, f.auth.Sessions().Revoke(t.Context(), iam.SystemIdentity(), u.ID, cl.SessionID))
 		r, err := f.requestHeaders(t.Context(), "POST", "/token", "",
 			map[string]string{"grant_type": "refresh_token", "refresh_token": *tokens.RefreshToken},
 			http.Header{"DPoP": {key.Proof(t, "POST", authtest.Issuer+f.auth.APIBase()+"/token", "", "")}})
@@ -364,7 +364,7 @@ func TestAuditDPoPTokens(t *testing.T) {
 		cl2, err := verifyToken(t, f2.auth, sess2.AccessToken)
 		noError(t, err)
 		// Control: live session mint carries cnf.jkt.
-		liveMint, err := f2.auth.MintAccessToken(t.Context(), u2.ID, iam.AccessTokenOptions{SessionID: cl2.SessionID})
+		liveMint, err := f2.auth.Sessions().MintAccessToken(t.Context(), u2.ID, iam.AccessTokenOptions{SessionID: cl2.SessionID})
 		noError(t, err)
 		_, liveClaims := jwtParts(t, liveMint.Value)
 		if _, hasCnf := liveClaims["cnf"].(map[string]any); !hasCnf {
@@ -374,7 +374,7 @@ func TestAuditDPoPTokens(t *testing.T) {
 		// while users table stays intact so getUserByID succeeds and SessionFreshness errors.
 		_, err = f2.pool.Exec(t.Context(), "DROP TABLE "+f2.schema+".refresh_sessions CASCADE")
 		noError(t, err)
-		if tok, err := f2.auth.MintAccessToken(t.Context(), u2.ID, iam.AccessTokenOptions{SessionID: cl2.SessionID}); err == nil {
+		if tok, err := f2.auth.Sessions().MintAccessToken(t.Context(), u2.ID, iam.AccessTokenOptions{SessionID: cl2.SessionID}); err == nil {
 			t.Fatalf("MintAccessToken succeeded with broken refresh_sessions (silent bearer downgrade): %s", tok.Value)
 		}
 	})
@@ -421,11 +421,11 @@ func TestAuditDPoPTokens(t *testing.T) {
 		testclock.Use(f.auth, clock.Now)
 
 		owner := iam.UserSubject(f.user(t).ID)
-		g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
+		g, err := f.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
 		noError(t, err)
 
 		// --- Part A: RFC 7523 remote assertion ---
-		app, err := f.auth.UpsertRemoteApplication(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.RemoteApplication{
+		app, err := f.auth.RemoteApps().Upsert(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.RemoteApplication{
 			Issuer:     "https://audit-remote-" + uuid.NewString() + ".example",
 			Enabled:    true,
 			Mode:       iam.RemoteApplicationModeStatic,
@@ -489,7 +489,7 @@ func TestAuditDPoPTokens(t *testing.T) {
 		// --- Part B: private_key_jwt client assertion ---
 		clock2 := testclock.Wall()
 		testclock.Use(f.auth, clock2.Now)
-		gc, err := f.auth.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.NewOAuthClient{
+		gc, err := f.auth.OAuth().CreateClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.NewOAuthClient{
 			ClientName:              "Audit Client",
 			RedirectURIs:            []string{redirect},
 			TokenEndpointAuthMethod: iam.OAuthClientPrivateKeyJWT,
@@ -581,7 +581,7 @@ func TestAuditDPoPTokens(t *testing.T) {
 			c.Resource = authkit.ResourceConfig{ID: resource, Scopes: map[string][]string{"customer:self": {}}}
 			c.RemoteApplications = []authkit.RemoteApplicationConfig{{Issuer: issuerSrv.URL}}
 		}))
-		app, err := f.auth.RemoteApplication(t.Context(), iam.AppByIssuer(issuerSrv.URL))
+		app, err := f.auth.RemoteApps().Get(t.Context(), iam.AppByIssuer(issuerSrv.URL))
 		noError(t, err)
 
 		// Redeem a remote assertion for an asserted own-issuer access token.
@@ -614,7 +614,7 @@ func TestAuditDPoPTokens(t *testing.T) {
 		issuerSrv.Close()
 		hitsBefore := metadataHits.Load()
 		app.Enabled = true
-		_, err = f.auth.UpsertRemoteApplication(t.Context(), iam.SystemIdentity(), iam.RootGroup(), app)
+		_, err = f.auth.RemoteApps().Upsert(t.Context(), iam.SystemIdentity(), iam.RootGroup(), app)
 		noError(t, err)
 
 		// Authenticating our own asserted token must succeed without touching the remote issuer!
@@ -630,7 +630,7 @@ func TestAuditDPoPTokens(t *testing.T) {
 
 		// Disabling the remote application must still immediately refuse the asserted token.
 		app.Enabled = false
-		_, err = f.auth.UpsertRemoteApplication(t.Context(), iam.SystemIdentity(), iam.RootGroup(), app)
+		_, err = f.auth.RemoteApps().Upsert(t.Context(), iam.SystemIdentity(), iam.RootGroup(), app)
 		noError(t, err)
 		if _, err := f.auth.Authenticator().Authenticate(req); err == nil {
 			t.Fatal("disabled remote application's asserted token was still accepted")

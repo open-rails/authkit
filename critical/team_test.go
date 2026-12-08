@@ -19,7 +19,7 @@ import (
 func (f *fixture) rootOwner(t *testing.T) (authtest.User, iam.TokenSet) {
 	t.Helper()
 	u := f.user(t)
-	_, err := f.auth.SetGroupRole(t.Context(), iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(u.ID), iam.RootPersona().OwnerRole())
+	_, err := f.auth.Groups().SetRole(t.Context(), iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(u.ID), iam.RootPersona().OwnerRole())
 	noError(t, err)
 	return u, f.signIn(t, u)
 }
@@ -85,7 +85,7 @@ func (f *fixture) invite(t *testing.T, token, email string, role iam.Role, statu
 // anywhere.
 func (f *fixture) joinedOnly(t *testing.T, id string, role iam.Role) {
 	t.Helper()
-	page, err := f.auth.ListMemberships(t.Context(), iam.UserSubject(id), iam.PageRequest{})
+	page, err := f.auth.Groups().Memberships(t.Context(), iam.UserSubject(id), iam.PageRequest{})
 	noError(t, err)
 	if len(page.Items) != 1 || page.Items[0].Group.Persona != iam.RootPersona() || page.Items[0].Role != role {
 		t.Fatalf("the invitee holds %+v, want only %s on root", page.Items, role)
@@ -105,7 +105,7 @@ func TestCriticalTeam(t *testing.T) {
 		}
 		code := fragmentValue(t, f.out.Last(t, iam.MessageInvite, email).Link, "invite_code")
 		session := signedUp(t, f.registerWith(t, email, "teammate", code))
-		mate, err := f.auth.User(t.Context(), iam.UserByEmail(email))
+		mate, err := f.auth.Users().Get(t.Context(), iam.UserByEmail(email))
 		noError(t, err)
 		if role := f.rootRole(t, mate.ID); role != f.rootReader {
 			t.Fatalf("the invitee holds %q on root, want %q", role, f.rootReader)
@@ -140,7 +140,7 @@ func TestCriticalTeam(t *testing.T) {
 		}
 		const phone = "+12025550142"
 		g.registerInvited(t, phone, "sharedinvitee", created.Code)
-		shared, err := g.auth.User(t.Context(), iam.UserByPhone(phone))
+		shared, err := g.auth.Users().Get(t.Context(), iam.UserByPhone(phone))
 		noError(t, err)
 		if role := g.rootRole(t, shared.ID); role != g.rootReader {
 			t.Fatalf("the shared invitation's invitee holds %q on root, want %q", role, g.rootReader)
@@ -150,7 +150,7 @@ func TestCriticalTeam(t *testing.T) {
 		f := newFixture(t)
 		owner, session := f.rootOwner(t)
 		mate := f.user(t)
-		_, err := f.auth.SetGroupRole(t.Context(), iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(mate.ID), f.rootReader)
+		_, err := f.auth.Groups().SetRole(t.Context(), iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(mate.ID), f.rootReader)
 		noError(t, err)
 		member := "/groups/root/members/users/" + mate.ID
 		promote := map[string]string{"role": iam.RootPersona().OwnerRole().String()}
@@ -215,7 +215,7 @@ func TestCriticalTeam(t *testing.T) {
 			}
 			// The code is the credential: no code is sent, and none can be.
 			session := signedUp(t, f.registerWith(t, address, kind.name+"invitee", code))
-			u, err := f.auth.User(t.Context(), iam.UserByEmail(address))
+			u, err := f.auth.Users().Get(t.Context(), iam.UserByEmail(address))
 			noError(t, err)
 			if u.EmailVerified {
 				t.Fatalf("%s: an invitation that was never emailed proved %s", kind.name, address)
@@ -242,7 +242,7 @@ func TestCriticalTeam(t *testing.T) {
 		if n := len(f.out.Messages(iam.MessageVerification, email)); n != 0 {
 			t.Fatalf("the emailed invitation's invitee was sent %d more codes", n)
 		}
-		u, err := f.auth.User(t.Context(), iam.UserByEmail(email))
+		u, err := f.auth.Users().Get(t.Context(), iam.UserByEmail(email))
 		noError(t, err)
 		if !u.EmailVerified {
 			t.Fatal("registering the invited address with its emailed code left it unproven")
@@ -250,7 +250,7 @@ func TestCriticalTeam(t *testing.T) {
 		f.joinedOnly(t, u.ID, f.rootReader)
 
 		// Its code reaches the address alone: a host's call gets none either.
-		created, err := f.auth.CreateInvitation(t.Context(), iam.SystemIdentity(), iam.RootGroup(), iam.NewInvitation{Email: "hosted@example.com", Role: f.rootReader})
+		created, err := f.auth.Invitations().Create(t.Context(), iam.SystemIdentity(), iam.RootGroup(), iam.NewInvitation{Email: "hosted@example.com", Role: f.rootReader})
 		noError(t, err)
 		if !created.Emailed || created.Code != "" || created.URL != "" {
 			t.Fatalf("an emailed invitation answered its code to its creator: %+v", created)

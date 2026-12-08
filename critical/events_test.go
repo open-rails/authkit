@@ -36,24 +36,24 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		for i := 0; stripe(overtaker) == stripe("firstcommit"); i++ {
 			overtaker = fmt.Sprintf("secondcommit%d", i)
 		}
-		initial, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Types: []string{"user.registered"}})
+		initial, err := f.auth.Events().List(t.Context(), iam.EventQuery{Types: []string{"user.registered"}})
 		noError(t, err)
 		tx, err := f.pool.Begin(t.Context())
 		noError(t, err)
 		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-		first, err := f.auth.CreateUser(t.Context(), iam.NewUser{Email: "first-commit@example.com", Username: "firstcommit", EmailVerified: true}, authkit.InTx(tx))
+		first, err := f.auth.InTx(tx).CreateUser(t.Context(), iam.NewUser{Email: "first-commit@example.com", Username: "firstcommit", EmailVerified: true})
 		noError(t, err)
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
-		second, err := f.auth.CreateUser(ctx, iam.NewUser{Email: "second-commit@example.com", Username: overtaker, EmailVerified: true})
+		second, err := f.auth.Users().Create(ctx, iam.NewUser{Email: "second-commit@example.com", Username: overtaker, EmailVerified: true})
 		noError(t, err)
-		visible, err := f.auth.ListEvents(t.Context(), iam.EventQuery{After: initial.NextCursor, Types: []string{"user.registered"}})
+		visible, err := f.auth.Events().List(t.Context(), iam.EventQuery{After: initial.NextCursor, Types: []string{"user.registered"}})
 		noError(t, err)
 		if len(visible.Events) != 1 || visible.Events[0].UserID != second.ID {
 			t.Fatal("reader exposed an uncommitted change or lost the committed overtaker")
 		}
 		noError(t, tx.Commit(t.Context()))
-		after, err := f.auth.ListEvents(t.Context(), iam.EventQuery{After: visible.NextCursor, Types: []string{"user.registered"}})
+		after, err := f.auth.Events().List(t.Context(), iam.EventQuery{After: visible.NextCursor, Types: []string{"user.registered"}})
 		noError(t, err)
 		if len(after.Events) != 1 || after.Events[0].UserID != first.ID {
 			t.Fatal("later commit was skipped after the reader advanced")
@@ -61,10 +61,10 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		rollback, err := f.pool.Begin(t.Context())
 		noError(t, err)
 		t.Cleanup(func() { _ = rollback.Rollback(context.Background()) })
-		lost, err := f.auth.CreateUser(t.Context(), iam.NewUser{Username: "rollbackevent", Email: "rollback-event@example.com"}, authkit.InTx(rollback))
+		lost, err := f.auth.InTx(rollback).CreateUser(t.Context(), iam.NewUser{Username: "rollbackevent", Email: "rollback-event@example.com"})
 		noError(t, err)
 		noError(t, rollback.Rollback(t.Context()))
-		empty, err := f.auth.ListEvents(t.Context(), iam.EventQuery{After: after.NextCursor, Types: []string{"user.registered"}})
+		empty, err := f.auth.Events().List(t.Context(), iam.EventQuery{After: after.NextCursor, Types: []string{"user.registered"}})
 		noError(t, err)
 		for _, event := range empty.Events {
 			if event.UserID == lost.ID {
@@ -82,7 +82,7 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		var got []string
 		seen := map[string]bool{}
 		for range 4 {
-			page, err := f.auth.ListEvents(t.Context(), q)
+			page, err := f.auth.Events().List(t.Context(), q)
 			noError(t, err)
 			if page.NextCursor == "" {
 				t.Fatal("page omitted its reader-owned cursor")
@@ -102,7 +102,7 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		if !reflect.DeepEqual(got, expected) {
 			t.Fatalf("filtered order=%v want%v", got, expected)
 		}
-		last, err := f.auth.ListEvents(t.Context(), q)
+		last, err := f.auth.Events().List(t.Context(), q)
 		noError(t, err)
 		if len(last.Events) != 0 || last.HasMore || last.NextCursor == "" {
 			t.Fatal("exhausted reader lost its reusable cursor")
@@ -117,7 +117,7 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		remote, err := authkit.NewRemoteEventReader(authkit.RemoteEventConfig{BaseURL: f.server.URL + f.auth.APIBase(), HTTPClient: &http.Client{Transport: credentialTransport{t, session.AccessToken, f.server.Client().Transport}}})
 		noError(t, err)
 		query := eventlog.Query{Types: []string{"user.registered"}, Limit: 50}
-		local, err := f.auth.EventReader().ListEvents(t.Context(), query)
+		local, err := f.auth.Events().Reader().ListEvents(t.Context(), query)
 		noError(t, err)
 		wire, err := remote.ListEvents(t.Context(), query)
 		noError(t, err)
@@ -138,41 +138,41 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		f.call(t, "GET", "/events", session.AccessToken, nil).want(t, http.StatusOK, "")
 		f.call(t, "GET", "/events?authority=true", session.AccessToken, nil).want(t, http.StatusForbidden, "forbidden")
 		otherID := iam.NewTenantID()
-		noError(t, f.auth.CreateTenant(t.Context(), iam.Tenant{ID: otherID, Slug: "events-other"}))
+		noError(t, f.auth.Tenants().Create(t.Context(), iam.Tenant{ID: otherID, Slug: "events-other"}))
 		other, err := f.auth.ForTenant(t.Context(), otherID)
 		noError(t, err)
 		server := httptest.NewServer(other.Handler())
 		t.Cleanup(server.Close)
-		g := &fixture{auth: other, server: server, t: t, dpop: f.dpop, cfg: f.cfg}
+		g := &fixture{auth: f.auth, server: server, t: t, dpop: f.dpop, cfg: f.cfg}
 		g.call(t, "GET", "/events", session.AccessToken, nil).want(t, http.StatusForbidden, "forbidden")
-		page, err := f.auth.ListEvents(t.Context(), iam.EventQuery{})
+		page, err := f.auth.Events().List(t.Context(), iam.EventQuery{})
 		noError(t, err)
-		_, err = other.ListEvents(t.Context(), iam.EventQuery{After: page.NextCursor})
+		_, err = other.Events().List(t.Context(), iam.EventQuery{After: page.NextCursor})
 		if err == nil {
 			t.Fatal("a foreign cursor selected another directory")
 		}
-		noError(t, f.auth.RemoveGroupMember(t.Context(), iam.SystemIdentity(), iam.GroupByID(f.tenant.String()), iam.UserSubject(reader.ID)))
+		noError(t, f.auth.Groups().RemoveMember(t.Context(), iam.SystemIdentity(), iam.GroupByID(f.tenant.String()), iam.UserSubject(reader.ID)))
 		f.call(t, "GET", "/events", session.AccessToken, nil).want(t, http.StatusForbidden, "forbidden")
 	})
 	t.Run("AK-J26-C05_empty_malformed_and_expired_cursors_are_explicit", func(t *testing.T) {
 		f := newFixture(t, authtest.WithConfig(func(c *authkit.Config) { config.Tune(c, func(tn *config.Tuning) { tn.EventRetention = time.Hour }) }))
 		clock := testclock.Wall()
 		testclock.Use(f.auth, clock.Now)
-		empty, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Types: []string{"future.unknown.type"}})
+		empty, err := f.auth.Events().List(t.Context(), iam.EventQuery{Types: []string{"future.unknown.type"}})
 		noError(t, err)
 		if len(empty.Events) != 0 || empty.NextCursor == "" {
 			t.Fatal("empty filtered stream has no progress cursor")
 		}
-		_, err = f.auth.ListEvents(t.Context(), iam.EventQuery{After: "not-a-cursor"})
+		_, err = f.auth.Events().List(t.Context(), iam.EventQuery{After: "not-a-cursor"})
 		if err == nil {
 			t.Fatal("malformed cursor was accepted")
 		}
 		f.user(t)
-		first, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Types: []string{"user.registered"}})
+		first, err := f.auth.Events().List(t.Context(), iam.EventQuery{Types: []string{"user.registered"}})
 		noError(t, err)
 		f.user(t)
 		clock.Advance(2 * time.Hour)
-		_, err = f.auth.ListEvents(t.Context(), iam.EventQuery{After: first.NextCursor, Types: []string{"user.registered"}})
+		_, err = f.auth.Events().List(t.Context(), iam.EventQuery{After: first.NextCursor, Types: []string{"user.registered"}})
 		if !errors.Is(err, iam.ErrEventCursorExpired) {
 			t.Fatalf("missing expired history did not require resync: %v", err)
 		}
@@ -180,9 +180,9 @@ func TestCriticalRetainedEvents(t *testing.T) {
 	t.Run("AK-J26-C06_readers_do_not_ack_source_and_restore_invalidates_cursor", func(t *testing.T) {
 		f := newFixture(t)
 		f.user(t)
-		one, err := f.auth.ListEvents(t.Context(), iam.EventQuery{})
+		one, err := f.auth.Events().List(t.Context(), iam.EventQuery{})
 		noError(t, err)
-		two, err := f.auth.ListEvents(t.Context(), iam.EventQuery{})
+		two, err := f.auth.Events().List(t.Context(), iam.EventQuery{})
 		noError(t, err)
 		if !reflect.DeepEqual(one, two) {
 			t.Fatal("a reader changed or consumed retained source facts")
@@ -192,7 +192,7 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		_, err = f.pool.Exec(t.Context(), "UPDATE "+pgx.Identifier{f.schema, "event_log_instance"}.Sanitize()+" SET epoch=gen_random_uuid() WHERE singleton")
 		noError(t, err)
 		restored := authtest.Replica(t, f.auth)
-		_, err = restored.ListEvents(t.Context(), iam.EventQuery{After: one.NextCursor})
+		_, err = restored.Events().List(t.Context(), iam.EventQuery{After: one.NextCursor})
 		if !errors.Is(err, iam.ErrEventCursorExpired) {
 			t.Fatalf("restored incarnation reused an old cursor: %v", err)
 		}
@@ -248,7 +248,7 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		if stored.Type != nil || stored.Kind != string(iam.EventUserRegistered) {
 			t.Fatalf("the appended fact is not kind-only: %s", data)
 		}
-		page, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Types: []string{string(iam.EventUserRegistered)}})
+		page, err := f.auth.Events().List(t.Context(), iam.EventQuery{Types: []string{string(iam.EventUserRegistered)}})
 		noError(t, err)
 		found := false
 		for _, e := range page.Events {

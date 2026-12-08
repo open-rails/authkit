@@ -55,9 +55,10 @@ export function NewDeviceVerification({
     setCode("")
     setResent(false)
     spentCode.renew()
-    await controller.sendNewDeviceCode(channel)
-    setResent(true)
-    cooldown.start()
+    if (await controller.sendNewDeviceCode(channel)) {
+      setResent(true)
+      cooldown.start()
+    }
   }
 
   return (

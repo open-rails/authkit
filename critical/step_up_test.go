@@ -109,11 +109,11 @@ func TestCriticalFreshAuthority(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		name := "cancelledmutation"
-		_, err := f.auth.UpdateUser(ctx, who, u.ID, iam.UserUpdate{Username: &name})
+		_, err := f.auth.Users().Update(ctx, who, u.ID, iam.UserUpdate{Username: &name})
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("cancelled public mutation returned %v", err)
 		}
-		got, err := f.auth.User(t.Context(), iam.UserByID(u.ID))
+		got, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if got.Username != u.Username {
 			t.Fatal("cancelled-before-acceptance mutation committed")
@@ -130,14 +130,14 @@ func TestCriticalFreshAuthority(t *testing.T) {
 			t.Fatalf("machine acquired freshness: %v", e)
 		}
 		f.call(t, "POST", "/me/step-up/password", key.Secret, map[string]string{"password": authtest.Password}).want(t, http.StatusForbidden, "forbidden")
-		token, err := f.auth.MintAccessToken(t.Context(), who.Subject, iam.AccessTokenOptions{})
+		token, err := f.auth.Sessions().MintAccessToken(t.Context(), who.Subject, iam.AccessTokenOptions{})
 		noError(t, err)
 		cl, err := verifyToken(t, f.auth, token.Value)
 		noError(t, err)
 		if err := f.auth.CheckRecentSignIn(t.Context(), cl); err == nil {
 			t.Fatal("host-minted identity fabricated an interactive sign-in")
 		}
-		_, err = f.auth.MintAccessToken(t.Context(), who.Subject, iam.AccessTokenOptions{Claims: map[string]any{"auth_time": time.Now().Unix()}})
+		_, err = f.auth.Sessions().MintAccessToken(t.Context(), who.Subject, iam.AccessTokenOptions{Claims: map[string]any{"auth_time": time.Now().Unix()}})
 		if e, ok := iam.AsError(err); !ok || e.Code() != "invalid_request" {
 			t.Fatalf("reserved freshness claim override accepted: %v", err)
 		}

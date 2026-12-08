@@ -192,7 +192,7 @@ func TestCriticalSenderHealth(t *testing.T) {
 		sms, held := holdSMS()
 		f := newFixture(t, held, heldTiming)
 		const phone = "+12025550181"
-		_, err := f.auth.CreateUser(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "heldsmsuser"})
+		_, err := f.auth.Users().Create(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "heldsmsuser"})
 		noError(t, err)
 		start := func() response {
 			return f.call(t, "POST", "/passwordless/start", "", map[string]string{"identifier": phone, "mode": "login"})

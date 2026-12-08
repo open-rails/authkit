@@ -1,4 +1,4 @@
-import { useContext, useMemo, type ReactNode } from "react"
+import { createContext, useContext, useMemo, type ReactNode } from "react"
 import { cn } from "cn"
 
 import type { AuthUiAppearance } from "../appearance.ts"
@@ -46,7 +46,51 @@ export interface GroupAdminProps extends AdminProps {
   group: string
 }
 
-export function AdminRoot({
+// Carries the enclosing AdminRoot's navigation so AuthAdmin can mount child
+// section panels without double-nesting AdminClient, i18n, or .authui roots.
+const EnclosingNavContext = createContext<AdminNavigation | null>(null)
+const NestedAdminContext = createContext<AdminNavigation | null>(null)
+
+export function AdminNestedProvider({ children }: { children: ReactNode }) {
+  const nav = useContext(EnclosingNavContext)
+  return (
+    <NestedAdminContext.Provider value={nav}>
+      {children}
+    </NestedAdminContext.Provider>
+  )
+}
+
+function NestedAdminRoot({
+  basePath,
+  navigation,
+  children,
+}: {
+  basePath: string
+  navigation: AdminNavigation
+  children: ReactNode
+}) {
+  const router = useMemo(
+    () => createAdminRouter(basePath, navigation),
+    [basePath, navigation]
+  )
+  return <RouterProvider value={router}>{children}</RouterProvider>
+}
+
+export function AdminRoot(
+  props: AdminProps & { tenantId?: string; children: ReactNode }
+) {
+  const nestedNav = useContext(NestedAdminContext)
+  if (nestedNav) {
+    return (
+      <NestedAdminRoot basePath={props.basePath} navigation={nestedNav}>
+        {props.children}
+      </NestedAdminRoot>
+    )
+  }
+  return <StandaloneAdminRoot {...props} />
+}
+
+function StandaloneAdminRoot({
   auth,
   baseUrl,
   basePath,
@@ -59,16 +103,23 @@ export function AdminRoot({
   tenantId,
   children,
 }: AdminProps & { tenantId?: string; children: ReactNode }) {
-  const history = useHistoryNavigation()
+  const history = useHistoryNavigation(!navigation)
   const nav = navigation ?? history
   const router = useMemo(
     () => createAdminRouter(basePath, nav),
     [basePath, nav]
   )
   const { translator, pending } = useAdminTranslator(language, messages)
+  const effectiveLanguage = translator.language
   const client: AdminClient = useMemo(
-    () => createAdminClient({ auth, baseUrl, language, tenantId }),
-    [auth, baseUrl, language, tenantId]
+    () =>
+      createAdminClient({
+        auth,
+        baseUrl,
+        language: effectiveLanguage,
+        tenantId,
+      }),
+    [auth, baseUrl, effectiveLanguage, tenantId]
   )
   const host = useContext(AppearanceContext)
   const look = useMemo(
@@ -77,25 +128,33 @@ export function AdminRoot({
   )
   const scopeKey = JSON.stringify([baseUrl ?? "/auth/v1", tenantId ?? null])
   const context = useMemo(
-    () => ({ client, guard, tenantId, language, scopeKey }),
-    [client, guard, tenantId, language, scopeKey]
+    () => ({
+      client,
+      guard,
+      tenantId,
+      language: effectiveLanguage,
+      scopeKey,
+    }),
+    [client, guard, tenantId, effectiveLanguage, scopeKey]
   )
   return (
     <AppearanceContext.Provider value={look}>
       <MessagesContext.Provider value={translator}>
-        <RouterProvider value={router}>
-          <AdminContext.Provider value={context}>
-            {/* Hidden, not unmounted, while its words load: its reads start meanwhile. */}
-            <AuthUiRoot
-              key={scopeKey}
-              className={cn("grid gap-6", className)}
-              aria-busy={pending || undefined}
-              style={pending ? { visibility: "hidden" } : undefined}
-            >
-              {children}
-            </AuthUiRoot>
-          </AdminContext.Provider>
-        </RouterProvider>
+        <EnclosingNavContext.Provider value={nav}>
+          <RouterProvider value={router}>
+            <AdminContext.Provider value={context}>
+              {/* Hidden, not unmounted, while its words load: its reads start meanwhile. */}
+              <AuthUiRoot
+                key={scopeKey}
+                className={cn("grid gap-6", className)}
+                aria-busy={pending || undefined}
+                style={pending ? { visibility: "hidden" } : undefined}
+              >
+                {children}
+              </AuthUiRoot>
+            </AdminContext.Provider>
+          </RouterProvider>
+        </EnclosingNavContext.Provider>
       </MessagesContext.Provider>
     </AppearanceContext.Provider>
   )

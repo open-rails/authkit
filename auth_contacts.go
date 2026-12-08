@@ -18,20 +18,23 @@ import (
 // (RemoteUserInfo: pushed over SCIM or recorded from its tokens' claims),
 // keyed by subject, each with the email the issuer asserts and its name;
 // a tenant that is no live group holds none.
-func (a *Client) Contacts() message.Contacts { return contacts{a} }
+func (a *Client) Contacts() message.Contacts { return contacts{&a.scope} }
 
-type contacts struct{ client *Client }
+// Contacts is Client.Contacts scoped to this TenantClient.
+func (t *TenantClient) Contacts() message.Contacts { return contacts{&t.scope} }
+
+type contacts struct{ scope *clientScope }
 
 func (c contacts) Recipients(ctx context.Context, scope message.Scope, ids []string) (map[string]message.Recipient, error) {
 	if scope.Issuer == "" {
-		return c.client.engine.Recipients(c.client.operationContext(ctx), ids)
+		return c.scope.engine.Recipients(c.scope.operationContext(ctx), ids)
 	}
 	out := map[string]message.Recipient{}
 	group, err := uuid.Parse(scope.Tenant)
 	if err != nil || group == uuid.Nil || len(ids) == 0 {
 		return out, nil
 	}
-	users, err := c.client.RemoteUserInfo(iam.GroupByID(group.String()), scope.Issuer).Get(ctx, ids)
+	users, err := remoteUserLookup{c.scope, iam.GroupByID(group.String()), scope.Issuer}.Get(ctx, ids)
 	if err != nil {
 		return nil, err
 	}

@@ -135,7 +135,7 @@ export function ErrorText({
     >
       {code === "step_up_required" && !guard
         ? t("common.signInAgain")
-        : code && code in en.errors
+        : code && Object.hasOwn(en.errors, code)
           ? t(`errors.${code}` as AdminMessageKey)
           : message(error)}
     </Notice>
@@ -276,6 +276,11 @@ export function TypedConfirm({
   const { t } = useAdminMessages()
   const id = useId()
   const [typed, setTyped] = useState("")
+  const [wasOpen, setWasOpen] = useState(open)
+  if (wasOpen !== open) {
+    setWasOpen(open)
+    if (!open && typed !== "") setTyped("")
+  }
   return (
     <ConfirmDialog
       open={open}

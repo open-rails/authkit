@@ -75,7 +75,7 @@ func TestAuditSQLHardening(t *testing.T) {
 			"by_email":    iam.UserByEmail(u1.Email),
 			"by_username": iam.UserByUsername(u1.Username),
 		} {
-			got, err := f.auth.User(ctx, ref)
+			got, err := f.auth.Users().Get(ctx, ref)
 			noError(t, err)
 			if got.LastLogin == nil || !got.LastLogin.Equal(stateLastLogin) {
 				t.Fatalf("User(%s).LastLogin = %v, want %v", name, got.LastLogin, stateLastLogin)
@@ -84,7 +84,7 @@ func TestAuditSQLHardening(t *testing.T) {
 
 		// ListUsers(SortLastLogin, Desc=true) orders signed-in u1 before never-signed-in u2
 		// and pages cleanly across NULLS LAST with keyset cursors.
-		p1, err := f.auth.ListUsers(ctx, iam.UserQuery{
+		p1, err := f.auth.Users().List(ctx, iam.UserQuery{
 			Sort: iam.UserSortLastLogin,
 			Desc: true,
 			Page: iam.PageRequest{Limit: 1},
@@ -99,7 +99,7 @@ func TestAuditSQLHardening(t *testing.T) {
 		if p1.Next == "" {
 			t.Fatal("expected Next cursor on page 1")
 		}
-		p2, err := f.auth.ListUsers(ctx, iam.UserQuery{
+		p2, err := f.auth.Users().List(ctx, iam.UserQuery{
 			Sort: iam.UserSortLastLogin,
 			Desc: true,
 			Page: iam.PageRequest{Limit: 1, Cursor: p1.Next},
@@ -115,7 +115,7 @@ func TestAuditSQLHardening(t *testing.T) {
 		// Sign in u2 strictly after u1: u2 now sorts first in UserSortLastLogin Desc.
 		time.Sleep(5 * time.Millisecond)
 		_ = f.signIn(t, u2)
-		all, err := f.auth.ListUsers(ctx, iam.UserQuery{
+		all, err := f.auth.Users().List(ctx, iam.UserQuery{
 			Sort: iam.UserSortLastLogin,
 			Desc: true,
 		})
@@ -156,7 +156,7 @@ func TestAuditSQLHardening(t *testing.T) {
 		}
 		for _, tc := range badCases {
 			cur := encodeCursor(tc.sort, true, tc.val)
-			_, err := f.auth.ListUsers(ctx, iam.UserQuery{
+			_, err := f.auth.Users().List(ctx, iam.UserQuery{
 				Sort: tc.sort,
 				Desc: true,
 				Page: iam.PageRequest{Cursor: cur},
@@ -174,7 +174,7 @@ func TestAuditSQLHardening(t *testing.T) {
 
 		// Legacy PostgreSQL timestamptz::text cursor format must remain accepted.
 		legacy := encodeCursor(iam.UserSortCreatedAt, true, "2026-01-01 00:00:00.123456+00")
-		_, err := f.auth.ListUsers(ctx, iam.UserQuery{
+		_, err := f.auth.Users().List(ctx, iam.UserQuery{
 			Sort: iam.UserSortCreatedAt,
 			Desc: true,
 			Page: iam.PageRequest{Cursor: legacy},
@@ -195,14 +195,14 @@ func TestAuditSQLHardening(t *testing.T) {
 		ctx := t.Context()
 
 		tenantA, tenantB := iam.NewTenantID(), iam.NewTenantID()
-		noError(t, f.auth.CreateTenant(ctx, iam.Tenant{ID: tenantA, Slug: "sql-iso-a"}))
-		noError(t, f.auth.CreateTenant(ctx, iam.Tenant{ID: tenantB, Slug: "sql-iso-b"}))
+		noError(t, f.auth.Tenants().Create(ctx, iam.Tenant{ID: tenantA, Slug: "sql-iso-a"}))
+		noError(t, f.auth.Tenants().Create(ctx, iam.Tenant{ID: tenantB, Slug: "sql-iso-b"}))
 		viewA, err := f.auth.ForTenant(ctx, tenantA)
 		noError(t, err)
 		viewB, err := f.auth.ForTenant(ctx, tenantB)
 		noError(t, err)
 
-		resA, err := viewA.ImportUsers(ctx, []iam.ImportUser{{
+		resA, err := viewA.Imports().Users(ctx, []iam.ImportUser{{
 			Email:    "alice-a@example.com",
 			Username: "aliceisoa",
 			Providers: []iam.ProviderLink{{
@@ -218,7 +218,7 @@ func TestAuditSQLHardening(t *testing.T) {
 		}
 		userAID := resA.Rows[0].UserID
 
-		resB, err := viewB.ImportUsers(ctx, []iam.ImportUser{{
+		resB, err := viewB.Imports().Users(ctx, []iam.ImportUser{{
 			Email:    "bob-b@example.com",
 			Username: "bobisob",
 			Providers: []iam.ProviderLink{{
@@ -236,12 +236,12 @@ func TestAuditSQLHardening(t *testing.T) {
 
 		// Cross-tenant search by provider subject or email must never match tenantB from tenantA.
 		for _, q := range []string{"secret-tenantb-sub", "provider-b@example.com"} {
-			pageA, err := viewA.ListUsers(ctx, iam.UserQuery{Search: q})
+			pageA, err := viewA.Users().List(ctx, iam.UserQuery{Search: q})
 			noError(t, err)
 			if len(pageA.Items) != 0 {
 				t.Fatalf("tenantA search %q returned %+v, want empty", q, pageA.Items)
 			}
-			pageB, err := viewB.ListUsers(ctx, iam.UserQuery{Search: q})
+			pageB, err := viewB.Users().List(ctx, iam.UserQuery{Search: q})
 			noError(t, err)
 			if len(pageB.Items) != 1 || pageB.Items[0].User.ID != userBID {
 				t.Fatalf("tenantB search %q returned %+v, want [%s]", q, pageB.Items, userBID)
@@ -251,7 +251,7 @@ func TestAuditSQLHardening(t *testing.T) {
 		// Entitlement filter with mixed valid UUIDs, cross-tenant UUID, and non-UUID garbage
 		// must succeed via ::uuid[] filtering and return only tenantA's matching holder.
 		holders = []string{userAID, "not-a-uuid", userBID, ""}
-		entPage, err := viewA.ListUsers(ctx, iam.UserQuery{Entitlement: "pro"})
+		entPage, err := viewA.Users().List(ctx, iam.UserQuery{Entitlement: "pro"})
 		noError(t, err)
 		if len(entPage.Items) != 1 || entPage.Items[0].User.ID != userAID {
 			t.Fatalf("tenantA entitlement filter returned %+v, want [%s]", entPage.Items, userAID)

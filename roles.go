@@ -1,8 +1,8 @@
 package authkit
 
-import "github.com/open-rails/authkit/internal/config"
+import "github.com/open-rails/authkit/config"
 
-// The permission model's builder, defined in internal/config.
+// The permission model's builder, defined in package config.
 type (
 	// Roles is the app's permission model: its personas, their permissions
 	// and their roles. Declare it once and pass it as Config.Roles.
@@ -35,6 +35,7 @@ const (
 	OAuthClients = config.OAuthClients
 )
 
-// NewRoles starts a permission model holding only root; opts switch on root's
-// capabilities.
+// NewRoles starts a permission model holding the built-in root and tenant
+// personas; opts switch on capabilities (APIKeys, RemoteApplications,
+// CustomRoles, OAuthClients) for both Root and Tenant.
 func NewRoles(opts ...PersonaOption) *Roles { return config.NewRoles(opts...) }

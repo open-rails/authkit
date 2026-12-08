@@ -41,15 +41,22 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["minute", 60],
 ]
 
-// The page's language, or the browser's.
-export function pageLocale(): string | undefined {
+// The active provider language, else the page's language, or the browser's.
+export function pageLocale(language?: string): string | undefined {
+  if (language) return language
   return typeof document !== "undefined"
     ? document.documentElement.lang || undefined
     : undefined
 }
 
-export function relativeTime(iso: string, now = Date.now()): string {
-  const fmt = new Intl.RelativeTimeFormat(pageLocale(), { numeric: "auto" })
+export function relativeTime(
+  iso: string,
+  now = Date.now(),
+  locale?: string
+): string {
+  const fmt = new Intl.RelativeTimeFormat(pageLocale(locale), {
+    numeric: "auto",
+  })
   const diff = (new Date(iso).getTime() - now) / 1000
   for (const [unit, secs] of UNITS) {
     if (Math.abs(diff) >= secs) return fmt.format(Math.round(diff / secs), unit)

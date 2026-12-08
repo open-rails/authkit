@@ -270,10 +270,11 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 		where = append(where, userSearch(search, tenant.String(), arg))
 	}
 	if ent := strings.TrimSpace(q.Entitlement); ent != "" {
-		if s.entitlementHolders == nil {
+		holders := s.entitlementHoldersFn()
+		if holders == nil {
 			return page, errmodel.ErrEntitlementFilterUnavailable
 		}
-		subjects, err := s.entitlementHolders(ctx, ent)
+		subjects, err := holders(ctx, ent)
 		if err != nil {
 			return page, fmt.Errorf("authkit: entitlement filter provider failed: %w", err)
 		}
@@ -489,10 +490,11 @@ func (s *Engine) countUsers(ctx context.Context, where []string, args []any) (in
 
 // entitlementsOf asks the entitlements provider for ids' entitlements.
 func (s *Engine) entitlementsOf(ctx context.Context, ids []string) (map[string][]string, error) {
-	if s.entitlements == nil {
+	fn := s.entitlementsFn()
+	if fn == nil {
 		return nil, nil
 	}
-	ents, err := s.entitlements(ctx, ids)
+	ents, err := fn(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("authkit: entitlements provider: %w", err)
 	}

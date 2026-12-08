@@ -253,7 +253,7 @@ func TestCriticalMFA(t *testing.T) {
 		enroll := enrollmentToken(t, f.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}))
 		_, created := f.totp(t, enroll)
 		token := factorSession(t, created, u.ID)
-		noError(t, f.auth.ResetAccountMFA(t.Context(), u.ID))
+		noError(t, f.auth.Users().ResetMFA(t.Context(), u.ID))
 		f.call(t, "PATCH", "/me", token.AccessToken, map[string]string{"username": "resetbypass"}).want(t, http.StatusUnauthorized, "session_revoked")
 		enrollmentToken(t, f.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}))
 	})

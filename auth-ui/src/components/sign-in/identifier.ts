@@ -19,7 +19,6 @@ const CALLING_CODES: Record<string, string> = {
 // NANP numbers keep their leading digits; elsewhere a national trunk 0 drops.
 const KEEPS_TRUNK_ZERO = new Set(["IT"])
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const PHONE_CHARS = /^\+?[\d\s().-]+$/
 
 export type IdentifierKind = "email" | "phone" | "other"
@@ -30,8 +29,6 @@ export function identifierKind(value: string): IdentifierKind {
   if (PHONE_CHARS.test(v) && v.replace(/\D/g, "").length >= 6) return "phone"
   return "other"
 }
-
-export const isEmail = (value: string) => EMAIL.test(value.trim())
 
 // E.164 for phone-looking input, trimmed input otherwise.
 export function normalizeIdentifier(
@@ -54,5 +51,3 @@ export function normalizeIdentifier(
       : digits
   return `+${code}${national}`
 }
-
-export const isE164 = (value: string) => /^\+[1-9]\d{6,14}$/.test(value)

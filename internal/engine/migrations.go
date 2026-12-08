@@ -7,7 +7,6 @@ import (
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/logx"
 	internalmigrations "github.com/open-rails/authkit/internal/migrations/postgres"
@@ -16,20 +15,7 @@ import (
 )
 
 // MigrationOptions configure Migrate.
-type MigrationOptions struct {
-	// Tenancy is the deployment's Config.Tenancy. Single-tenant, Migrate
-	// creates the one tenant a database without one needs (under TenantID,
-	// else a new ID), adopts the one a database holds, and refuses a database
-	// with more, or with another than TenantID.
-	Tenancy config.Tenancy
-	// TenantID is the tenant a database holding none is created with: one
-	// whose ID must match another system's, such as a ContentKit business.
-	// Multi-tenant it is the deployment's default tenant (New passes
-	// DefaultTenantID); a database already holding a tenant is unchanged.
-	TenantID iam.TenantID
-	// Logger receives the migrators' logs. Nil is slog.Default().
-	Logger *slog.Logger
-}
+type MigrationOptions = config.MigrationOptions
 
 // Migrate creates or upgrades AuthKit's tables in db.Schema and River's in
 // db.RiverSchema through pool, whose role then owns them. New runs it before

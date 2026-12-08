@@ -38,22 +38,22 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 	}
 	create := func(t *testing.T, f *fixture, name string) iam.User {
 		t.Helper()
-		u, err := f.auth.CreateUser(t.Context(), iam.NewUser{Email: strings.ToLower(name) + "@example.com", Username: name, Password: authtest.Password, EmailVerified: true})
+		u, err := f.auth.Users().Create(t.Context(), iam.NewUser{Email: strings.ToLower(name) + "@example.com", Username: name, Password: authtest.Password, EmailVerified: true})
 		noError(t, err)
 		return u
 	}
 	taken := func(t *testing.T, f *fixture, name string) {
 		t.Helper()
-		if err := f.auth.CheckUsername(t.Context(), name); !errors.Is(err, iam.ErrUsernameInUse) {
+		if err := f.auth.Users().CheckUsername(t.Context(), name); !errors.Is(err, iam.ErrUsernameInUse) {
 			t.Fatalf("CheckUsername(%q) = %v, want ErrUsernameInUse", name, err)
 		}
-		if _, err := f.auth.CreateUser(t.Context(), iam.NewUser{Username: name}); !errors.Is(err, iam.ErrUsernameInUse) {
+		if _, err := f.auth.Users().Create(t.Context(), iam.NewUser{Username: name}); !errors.Is(err, iam.ErrUsernameInUse) {
 			t.Fatalf("a new account took %q: %v", name, err)
 		}
 	}
 	resolves := func(t *testing.T, f *fixture, name, id, spelled string, alias bool) {
 		t.Helper()
-		got, err := f.auth.ResolveUsername(t.Context(), name)
+		got, err := f.auth.Users().ResolveUsername(t.Context(), name)
 		noError(t, err)
 		if got.ID != id || got.CanonicalName != spelled || got.IsAlias != alias {
 			t.Fatalf("ResolveUsername(%q) = %+v, want %s %q alias=%v", name, got, id, spelled, alias)
@@ -81,13 +81,13 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 			}
 		}
 		shows("CreateUser", u.Username)
-		byName, err := f.auth.User(t.Context(), iam.UserByUsername(strings.ToLower(name)))
+		byName, err := f.auth.Users().Get(t.Context(), iam.UserByUsername(strings.ToLower(name)))
 		noError(t, err)
 		if byName.ID != u.ID {
 			t.Fatalf("User by the lowercase name found %s, want %s", byName.ID, u.ID)
 		}
 		shows("User", byName.Username)
-		public, err := f.auth.PublicUsers(t.Context(), []string{u.ID})
+		public, err := f.auth.Users().Public(t.Context(), []string{u.ID})
 		noError(t, err)
 		shows("PublicUsers", public[u.ID].Username)
 		shows("DisplayName", public[u.ID].DisplayName())
@@ -130,7 +130,7 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 				t.Fatalf("%q is available beside %q: %s", other, name, r.body)
 			}
 		}
-		kept, err := f.auth.User(t.Context(), iam.UserByID(holder.ID))
+		kept, err := f.auth.Users().Get(t.Context(), iam.UserByID(holder.ID))
 		noError(t, err)
 		if kept.Username != name {
 			t.Fatalf("the holder shows %q, want %q", kept.Username, name)
@@ -149,20 +149,20 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 			resolves(t, f, other, holder.ID, name, false)
 		}
 		// The user directory's search compares keys too.
-		page, err := f.auth.ListUsers(t.Context(), iam.UserQuery{Search: "M00NL1GHT"})
+		page, err := f.auth.Users().List(t.Context(), iam.UserQuery{Search: "M00NL1GHT"})
 		noError(t, err)
 		if !slices.ContainsFunc(page.Items, func(e iam.UserEntry) bool { return e.User.ID == holder.ID }) {
 			t.Fatalf("ListUsers search for a lookalike missed %q", name)
 		}
 		// A former name's reservation holds its lookalikes.
 		renamed := "Sunrise_" + s
-		_, err = f.auth.UpdateUser(t.Context(), iam.SystemIdentity(), holder.ID, iam.UserUpdate{Username: &renamed})
+		_, err = f.auth.Users().Update(t.Context(), iam.SystemIdentity(), holder.ID, iam.UserUpdate{Username: &renamed})
 		noError(t, err)
 		taken(t, f, "MOONL1GHT_"+s)
 		resolves(t, f, "rnoonlight_"+s, holder.ID, renamed, true)
 		// So does a purged account's.
 		gone := create(t, f, "Starlight_"+s)
-		rows, err := f.auth.PurgeUsers(t.Context(), []string{gone.ID})
+		rows, err := f.auth.Users().Purge(t.Context(), []string{gone.ID})
 		goodBatch(t, rows, err)
 		f.purged(t, gone.ID)
 		taken(t, f, "StarIight_"+s)
@@ -230,19 +230,19 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		f := newFixture(t)
 		s := suffix(t)
 		name := "Legacy_DarkAngel_" + s
-		res, err := f.auth.ImportUsers(t.Context(), []iam.ImportUser{{Username: name}, {Username: "legacy_darkangeI_" + s}}, iam.ImportOptions{})
+		res, err := f.auth.Imports().Users(t.Context(), []iam.ImportUser{{Username: name}, {Username: "legacy_darkangeI_" + s}}, iam.ImportOptions{})
 		noError(t, err)
 		first, dup := res.Rows[0], res.Rows[1]
 		if first.Status != iam.ImportInserted || dup.Status != iam.ImportSkipped || dup.Reason != iam.ImportDuplicateInBatch || dup.MatchedBy != iam.ImportMatchUsername || dup.UserID != first.UserID {
 			t.Fatalf("a lookalike in one batch imported as %+v", res.Rows)
 		}
-		u, err := f.auth.User(t.Context(), iam.UserByID(first.UserID))
+		u, err := f.auth.Users().Get(t.Context(), iam.UserByID(first.UserID))
 		noError(t, err)
 		if u.Username != name {
 			t.Fatalf("import stored %q, want %q", u.Username, name)
 		}
 		resolves(t, f, strings.ToLower(name), first.UserID, name, false)
-		again, err := f.auth.ImportUsers(t.Context(), []iam.ImportUser{{Username: "LEGACY_DARKANGE1_" + s}}, iam.ImportOptions{})
+		again, err := f.auth.Imports().Users(t.Context(), []iam.ImportUser{{Username: "LEGACY_DARKANGE1_" + s}}, iam.ImportOptions{})
 		noError(t, err)
 		if row := again.Rows[0]; row.Status != iam.ImportSkipped || row.Reason != iam.ImportAlreadyExists || row.MatchedBy != iam.ImportMatchUsername || row.UserID != first.UserID {
 			t.Fatalf("a lookalike of an imported name imported as %+v", row)
@@ -334,7 +334,7 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		}
 		eventually(t, "the target receiving the account", func() bool { return pushed("milo_" + s) })
 		respelled := "Milo_" + strings.ToUpper(s)
-		_, err := f.auth.UpdateUser(t.Context(), iam.SystemIdentity(), u.ID, iam.UserUpdate{Username: &respelled})
+		_, err := f.auth.Users().Update(t.Context(), iam.SystemIdentity(), u.ID, iam.UserUpdate{Username: &respelled})
 		noError(t, err)
 		eventually(t, "the target receiving the respelling", func() bool { return pushed(respelled) })
 	})
@@ -345,12 +345,12 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		t.Cleanup(release)
 		s := suffix(t)
 		id := iam.NewTenantID()
-		noError(t, f.auth.CreateTenant(t.Context(), iam.Tenant{ID: id, Slug: "names-" + s}))
+		noError(t, f.auth.Tenants().Create(t.Context(), iam.Tenant{ID: id, Slug: "names-" + s}))
 		view, err := f.auth.ForTenant(t.Context(), id)
 		noError(t, err)
 		server := httptest.NewServer(view.Handler())
 		t.Cleanup(server.Close)
-		other := &fixture{auth: view, server: server, t: t, dpop: f.dpop, cfg: f.cfg}
+		other := &fixture{auth: f.auth, server: server, t: t, dpop: f.dpop, cfg: f.cfg}
 
 		// A full chunk, held once it has locked its tenant's names.
 		rows := make([]iam.ImportUser, 1000)
@@ -361,7 +361,7 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		importDone := make(chan error, 1)
 		go func() {
 			var err error
-			imported, err = f.auth.ImportUsers(t.Context(), rows, iam.ImportOptions{})
+			imported, err = f.auth.Imports().Users(t.Context(), rows, iam.ImportOptions{})
 			importDone <- err
 		}()
 		select {
@@ -389,7 +389,7 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		// A claim in the importing tenant waits for the chunk, and only for it.
 		claimed := make(chan error, 1)
 		go func() {
-			_, err := f.auth.CreateUser(t.Context(), iam.NewUser{Username: "unrelated_" + s})
+			_, err := f.auth.Users().Create(t.Context(), iam.NewUser{Username: "unrelated_" + s})
 			claimed <- err
 		}()
 		select {
@@ -422,11 +422,11 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		tx, err := f.pool.Begin(t.Context())
 		noError(t, err)
 		defer func() { _ = tx.Rollback(context.Background()) }()
-		_, err = f.auth.CreateUser(t.Context(), iam.NewUser{Username: holder}, authkit.InTx(tx))
+		_, err = f.auth.InTx(tx).CreateUser(t.Context(), iam.NewUser{Username: holder})
 		noError(t, err)
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
-		if _, err := f.auth.CreateUser(ctx, iam.NewUser{Username: mate}); err != nil {
+		if _, err := f.auth.Users().Create(ctx, iam.NewUser{Username: mate}); err != nil {
 			t.Fatalf("a claim of %q waited for one of %q: %v", mate, holder, err)
 		}
 	})

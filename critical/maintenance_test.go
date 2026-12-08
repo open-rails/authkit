@@ -50,7 +50,7 @@ func TestCriticalMaintenance(t *testing.T) {
 		key, _, _ := f.key(t)
 		_, err = f.pool.Exec(t.Context(), "UPDATE "+pgx.Identifier{f.schema, "api_keys"}.Sanitize()+" SET expires_at=statement_timestamp()-interval '1 second' WHERE id=$1", key.APIKey.ID)
 		noError(t, err)
-		_, err = f.auth.ResolveAPIKey(t.Context(), key.Secret)
+		_, err = f.auth.APIKeys().Resolve(t.Context(), key.Secret)
 		if !errors.Is(err, iam.ErrAPIKeyExpired) {
 			t.Fatalf("expired key waited for GC to lose authority: %v", err)
 		}
@@ -61,28 +61,28 @@ func TestCriticalMaintenance(t *testing.T) {
 		f.retrySweep(t, fleet, "authkit_cleanup_expired_auth_state", "")
 		old, group, who := f.key(t)
 		ref := iam.GroupByID(group.ID)
-		newer, err := f.auth.CreateAPIKey(t.Context(), who, ref, iam.NewAPIKey{Name: "recently revoked", Role: f.reader})
+		newer, err := f.auth.APIKeys().Create(t.Context(), who, ref, iam.NewAPIKey{Name: "recently revoked", Role: f.reader})
 		noError(t, err)
 		for _, id := range []string{old.APIKey.ID, newer.APIKey.ID} {
-			noError(t, f.auth.RevokeAPIKey(t.Context(), who, ref, id))
+			noError(t, f.auth.APIKeys().Revoke(t.Context(), who, ref, id))
 		}
 		f.ageTerminal(t, "api_keys", old.APIKey.ID)
-		invite, err := f.auth.CreateInvitation(t.Context(), who, ref, iam.NewInvitation{Role: f.reader})
+		invite, err := f.auth.Invitations().Create(t.Context(), who, ref, iam.NewInvitation{Role: f.reader})
 		noError(t, err)
-		noError(t, f.auth.RevokeInvitation(t.Context(), who, ref, invite.Invitation.ID))
+		noError(t, f.auth.Invitations().Revoke(t.Context(), who, ref, invite.Invitation.ID))
 		f.ageTerminal(t, "group_invite_links", invite.Invitation.ID)
-		before, err := f.auth.ListAPIKeys(t.Context(), ref, iam.PageRequest{})
+		before, err := f.auth.APIKeys().List(t.Context(), ref, iam.PageRequest{})
 		noError(t, err)
 		if len(before.Items) != 2 {
 			t.Fatal("terminal inspection rows disappeared before retention sweep")
 		}
 		f.retrySweep(t, fleet, "authkit_cleanup_expired_auth_state", "")
-		after, err := f.auth.ListAPIKeys(t.Context(), ref, iam.PageRequest{})
+		after, err := f.auth.APIKeys().List(t.Context(), ref, iam.PageRequest{})
 		noError(t, err)
 		if len(after.Items) != 1 || after.Items[0].ID != newer.APIKey.ID {
 			t.Fatal("retention removed a recent key or retained an expired terminal key")
 		}
-		invites, err := f.auth.ListInvitations(t.Context(), ref, iam.PageRequest{})
+		invites, err := f.auth.Invitations().List(t.Context(), ref, iam.PageRequest{})
 		noError(t, err)
 		if len(invites.Items) != 0 {
 			t.Fatal("expired terminal invitation was not removed")
@@ -99,18 +99,18 @@ func TestCriticalMaintenance(t *testing.T) {
 		u := f.user(t)
 		session := f.signIn(t, u)
 		recoverable := f.user(t)
-		rows, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{recoverable.ID})
+		rows, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{recoverable.ID})
 		goodBatch(t, rows, err)
 		f.retrySweep(t, fleet, "authkit_cleanup_expired_auth_state", "")
 		f.retrySweep(t, fleet, "authkit_account_delete_due", authtest.Issuer)
-		_, err = f.auth.ResolveAPIKey(t.Context(), key.Secret)
+		_, err = f.auth.APIKeys().Resolve(t.Context(), key.Secret)
 		noError(t, err)
-		_, err = f.auth.ResolvePersonalAccessToken(t.Context(), pat.Secret)
+		_, err = f.auth.PersonalTokens().Resolve(t.Context(), pat.Secret)
 		noError(t, err)
 		cl, err := verifyToken(t, f.auth, session.AccessToken)
 		noError(t, err)
 		noError(t, f.auth.CheckSession(t.Context(), cl))
-		kept, err := f.auth.User(t.Context(), iam.UserByID(recoverable.ID), authkit.IncludeDeleted())
+		kept, err := f.auth.Users().GetIncludingDeleted(t.Context(), iam.UserByID(recoverable.ID))
 		noError(t, err)
 		if kept.DeletedAt == nil || cleanup.Load() != 0 {
 			t.Fatal("cleanup crossed a live recovery window")
@@ -126,20 +126,20 @@ func TestCriticalMaintenance(t *testing.T) {
 		// A private SQL batch-size stress benchmark is not a day-one golden.
 		for cohort := range 2 {
 			for n := range 3 {
-				key, err := f.auth.CreateAPIKey(t.Context(), who, ref, iam.NewAPIKey{Name: fmt.Sprintf("terminal-%d-%d", cohort, n), Role: f.reader})
+				key, err := f.auth.APIKeys().Create(t.Context(), who, ref, iam.NewAPIKey{Name: fmt.Sprintf("terminal-%d-%d", cohort, n), Role: f.reader})
 				noError(t, err)
-				noError(t, f.auth.RevokeAPIKey(t.Context(), who, ref, key.APIKey.ID))
+				noError(t, f.auth.APIKeys().Revoke(t.Context(), who, ref, key.APIKey.ID))
 				f.ageTerminal(t, "api_keys", key.APIKey.ID)
 			}
 			f.retrySweep(t, fleet, "authkit_cleanup_expired_auth_state", "")
-			page, err := f.auth.ListAPIKeys(t.Context(), ref, iam.PageRequest{})
+			page, err := f.auth.APIKeys().List(t.Context(), ref, iam.PageRequest{})
 			noError(t, err)
 			if len(page.Items) != 1 || page.Items[0].ID != live.APIKey.ID {
 				t.Fatal("successive cleanup cohort lost live data or made no progress")
 			}
 		}
 		f.retrySweep(t, fleet, "authkit_cleanup_expired_auth_state", "")
-		_, err := f.auth.ResolveAPIKey(t.Context(), live.Secret)
+		_, err := f.auth.APIKeys().Resolve(t.Context(), live.Secret)
 		noError(t, err)
 	})
 	t.Run("AK-J32-C05_restart_catches_up_due_accounts_without_a_new_timer", func(t *testing.T) {
@@ -149,7 +149,7 @@ func TestCriticalMaintenance(t *testing.T) {
 		}))
 		created := time.Now().Add(-60 * 24 * time.Hour)
 		deleted := time.Now().Add(-31 * 24 * time.Hour)
-		imported, err := f.auth.ImportUsers(t.Context(), []iam.ImportUser{{Username: "offlinecleanup", CreatedAt: &created, DeletedAt: &deleted}}, iam.ImportOptions{})
+		imported, err := f.auth.Imports().Users(t.Context(), []iam.ImportUser{{Username: "offlinecleanup", CreatedAt: &created, DeletedAt: &deleted}}, iam.ImportOptions{})
 		noError(t, err)
 		if imported.Inserted != 1 {
 			t.Fatalf("offline fixture:%+v", imported)
@@ -158,7 +158,7 @@ func TestCriticalMaintenance(t *testing.T) {
 		restarted := authtest.Replica(t, f.auth)
 		noError(t, restarted.Start(context.Background()))
 		eventually(t, "restart catch-up", func() bool {
-			_, err := restarted.User(t.Context(), iam.UserByID(imported.Rows[0].UserID), authkit.IncludeDeleted())
+			_, err := restarted.Users().GetIncludingDeleted(t.Context(), iam.UserByID(imported.Rows[0].UserID))
 			if errors.Is(err, iam.ErrUserNotFound) {
 				return true
 			}
@@ -182,14 +182,14 @@ func TestCriticalMaintenance(t *testing.T) {
 		session := f.signIn(t, u)
 		who := f.identity(t, session.AccessToken)
 		name := "currentalias"
-		_, err := f.auth.UpdateUser(t.Context(), who, u.ID, iam.UserUpdate{Username: &name})
+		_, err := f.auth.Users().Update(t.Context(), who, u.ID, iam.UserUpdate{Username: &name})
 		noError(t, err)
-		alias, err := f.auth.ResolveUsername(t.Context(), u.Username)
+		alias, err := f.auth.Users().ResolveUsername(t.Context(), u.Username)
 		noError(t, err)
 		if alias.ID != u.ID {
 			t.Fatal("live alias resolved another identity")
 		}
-		before, err := f.auth.ListSessionEvents(t.Context(), u.ID, iam.SessionEventQuery{})
+		before, err := f.auth.Sessions().Events(t.Context(), u.ID, iam.SessionEventQuery{})
 		noError(t, err)
 		if len(before.Items) == 0 {
 			t.Fatal("history fixture had no sign-in event")
@@ -197,17 +197,17 @@ func TestCriticalMaintenance(t *testing.T) {
 		_, err = f.pool.Exec(t.Context(), "UPDATE "+pgx.Identifier{f.schema, "session_events"}.Sanitize()+" SET occurred_at=statement_timestamp()-interval '2 hours' WHERE user_id=$1", u.ID)
 		noError(t, err)
 		clock.Advance(naming.FormerNameReservation + time.Hour)
-		_, err = f.auth.ResolveUsername(t.Context(), u.Username)
+		_, err = f.auth.Users().ResolveUsername(t.Context(), u.Username)
 		if !errors.Is(err, iam.ErrUserNotFound) {
 			t.Fatal("expired alias remained authoritative before maintenance")
 		}
 		f.retrySweep(t, fleet, "authkit_cleanup_expired_auth_state", "")
-		history, err := f.auth.ListSessionEvents(t.Context(), u.ID, iam.SessionEventQuery{})
+		history, err := f.auth.Sessions().Events(t.Context(), u.ID, iam.SessionEventQuery{})
 		noError(t, err)
 		if len(history.Items) != 0 {
 			t.Fatal("retained session history survived its cleanup deadline")
 		}
-		events, err := f.auth.ListEvents(t.Context(), iam.EventQuery{})
+		events, err := f.auth.Events().List(t.Context(), iam.EventQuery{})
 		noError(t, err)
 		if len(events.Events) != 0 {
 			t.Fatal("expired retained-log history became visible")

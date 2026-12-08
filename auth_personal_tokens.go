@@ -7,20 +7,40 @@ import (
 	"github.com/open-rails/authkit/iam"
 )
 
-// Personal tokens are optional, self-managed credentials. Creation and
-// revocation require the user's current interactive sign-in and recent proof.
-func (a *Client) CreatePersonalAccessToken(ctx context.Context, who auth.Identity, in iam.NewPersonalAccessToken, opts ...Option) (iam.PersonalAccessTokenCreated, error) {
-	return a.engine.CreatePersonalAccessToken(a.operationContext(ctx), who, in, opts...)
+// PersonalTokensClient manages optional, self-managed personal access tokens.
+// Creation and revocation require the user's current interactive sign-in and
+// recent proof.
+type PersonalTokensClient struct {
+	scope *clientScope
 }
 
-func (a *Client) ListPersonalAccessTokens(ctx context.Context, who auth.Identity, page iam.PageRequest) (iam.ListPage[iam.PersonalAccessToken], error) {
-	return a.engine.ListPersonalAccessTokens(a.operationContext(ctx), who, page)
+// PersonalTokens returns the personal access tokens sub-client.
+func (a *Client) PersonalTokens() *PersonalTokensClient {
+	return &PersonalTokensClient{scope: &a.scope}
 }
 
-func (a *Client) RevokePersonalAccessToken(ctx context.Context, who auth.Identity, id string, opts ...Option) error {
-	return a.engine.RevokePersonalAccessToken(a.operationContext(ctx), who, id, opts...)
+// PersonalTokens returns the personal access tokens sub-client scoped to this
+// tenant.
+func (t *TenantClient) PersonalTokens() *PersonalTokensClient {
+	return &PersonalTokensClient{scope: &t.scope}
 }
 
-func (a *Client) ResolvePersonalAccessToken(ctx context.Context, token string) (iam.ResolvedPersonalAccessToken, error) {
-	return a.engine.ResolvePersonalAccessToken(a.operationContext(ctx), token)
+// Create issues a personal access token for who.
+func (c *PersonalTokensClient) Create(ctx context.Context, who auth.Identity, in iam.NewPersonalAccessToken) (iam.PersonalAccessTokenCreated, error) {
+	return c.scope.engine.CreatePersonalAccessToken(c.scope.operationContext(ctx), who, in)
+}
+
+// List lists who's personal access tokens.
+func (c *PersonalTokensClient) List(ctx context.Context, who auth.Identity, page iam.PageRequest) (iam.ListPage[iam.PersonalAccessToken], error) {
+	return c.scope.engine.ListPersonalAccessTokens(c.scope.operationContext(ctx), who, page)
+}
+
+// Revoke revokes one of who's personal access tokens.
+func (c *PersonalTokensClient) Revoke(ctx context.Context, who auth.Identity, id string) error {
+	return c.scope.engine.RevokePersonalAccessToken(c.scope.operationContext(ctx), who, id)
+}
+
+// Resolve authenticates a presented personal access token.
+func (c *PersonalTokensClient) Resolve(ctx context.Context, token string) (iam.ResolvedPersonalAccessToken, error) {
+	return c.scope.engine.ResolvePersonalAccessToken(c.scope.operationContext(ctx), token)
 }

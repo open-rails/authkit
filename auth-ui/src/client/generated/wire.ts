@@ -699,6 +699,10 @@ export type PasswordlessStartRequest = {
   captcha_token?: string
 }
 
+export type PermissionBatch = {
+  groups: Record<string, PermissionSet>
+}
+
 export type PermissionSet = {
   group_id: string
   persona: string

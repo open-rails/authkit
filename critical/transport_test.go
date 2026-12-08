@@ -87,7 +87,7 @@ func TestCriticalTransport(t *testing.T) {
 		call("PATCH", "/me", session.AccessToken, `{"preferred_language":"en"}`).want(t, 200, "")
 		cl, err := verifyToken(t, f.auth, session.AccessToken)
 		noError(t, err)
-		noError(t, f.auth.RevokeSession(t.Context(), iam.SystemIdentity(), u.ID, cl.SessionID))
+		noError(t, f.auth.Sessions().Revoke(t.Context(), iam.SystemIdentity(), u.ID, cl.SessionID))
 		call("PATCH", "/me", session.AccessToken, `{"preferred_language":"fr"}`).want(t, 401, "session_revoked")
 		call("GET", "/me", session.AccessToken, "").want(t, 200, "") // stateless required gate
 	})
@@ -169,7 +169,7 @@ func TestCriticalTransport(t *testing.T) {
 		}
 		f.call(t, "GET", "/me/personal-access-tokens?limit=not-an-integer", token, nil).want(t, 400, "invalid_request")
 		f.call(t, "GET", "/groups/not-a-uuid/members", token, nil).want(t, 403, "")
-		got, err := f.auth.User(t.Context(), iam.UserByID(u.ID))
+		got, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if got.PreferredLanguage != nil {
 			t.Fatal("rejected body changed the account")

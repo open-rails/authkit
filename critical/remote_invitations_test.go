@@ -28,7 +28,7 @@ func TestCriticalRemoteInvitations(t *testing.T) {
 		signer, err := keys.SignerFromKey("remote-invites", "", private)
 		noError(t, err)
 		jwk := keys.PublicJWK(signer.Public(), signer.KID(), signer.Algorithm())
-		app, err := f.auth.UpsertRemoteApplication(ctx, iam.SystemIdentity(), iam.GroupByID(group.ID), iam.RemoteApplication{
+		app, err := f.auth.RemoteApps().Upsert(ctx, iam.SystemIdentity(), iam.GroupByID(group.ID), iam.RemoteApplication{
 			Issuer: "https://remote-invites-" + uuid.NewString() + ".example", Enabled: true, Mode: iam.RemoteApplicationModeStatic,
 			PublicKeys: []iam.RemoteApplicationKey{{KID: signer.KID(), JWK: &jwk}}})
 		noError(t, err)
@@ -48,9 +48,9 @@ func TestCriticalRemoteInvitations(t *testing.T) {
 		}
 		invite := func(t *testing.T, client *authkit.Client, email string, role iam.Role) string {
 			t.Helper()
-			_, err := client.CreateInvitation(ctx, iam.SystemIdentity(), iam.GroupByID(group.ID), iam.NewInvitation{Email: email, Role: role})
+			_, err := client.Invitations().Create(ctx, iam.SystemIdentity(), iam.GroupByID(group.ID), iam.NewInvitation{Email: email, Role: role})
 			noError(t, err)
-			pending, err := f.auth.RemoteInvitations(ctx, remoteUser(t, f.auth, email))
+			pending, err := f.auth.Invitations().ListRemote(ctx, remoteUser(t, f.auth, email))
 			noError(t, err)
 			for _, inv := range pending {
 				if inv.Role == role {
@@ -62,7 +62,7 @@ func TestCriticalRemoteInvitations(t *testing.T) {
 		}
 		holds := func(t *testing.T, email string) iam.Role {
 			t.Helper()
-			roles, err := f.auth.RemoteUserRoles(ctx, iam.GroupByID(group.ID))
+			roles, err := f.auth.RemoteApps().UserRoles(ctx, iam.GroupByID(group.ID))
 			noError(t, err)
 			for _, r := range roles {
 				if r.Email == email {
@@ -82,7 +82,7 @@ func TestCriticalRemoteInvitations(t *testing.T) {
 			const email = "other-catalog@remote.example"
 			peer := authtest.Replica(t, f.auth, authtest.WithConfig(func(c *authkit.Config) { c.Issuer = "https://other-catalog.example" }))
 			id := invite(t, peer, email, f.reader)
-			if _, err := f.auth.AcceptRemoteInvitation(ctx, remoteUser(t, f.auth, email), id); code(err) != "invitation_revoked" {
+			if _, err := f.auth.Invitations().AcceptRemote(ctx, remoteUser(t, f.auth, email), id); code(err) != "invitation_revoked" {
 				t.Fatalf("an invitation of another application's catalog was redeemed: %v", err)
 			}
 			if got := holds(t, email); !got.IsZero() {
@@ -93,18 +93,18 @@ func TestCriticalRemoteInvitations(t *testing.T) {
 		t.Run("downgrade", func(t *testing.T) {
 			const email = "remote-writer@remote.example"
 			admin := invite(t, f.auth, email, f.writer)
-			role, err := f.auth.AcceptRemoteInvitation(ctx, remoteUser(t, f.auth, email), admin)
+			role, err := f.auth.Invitations().AcceptRemote(ctx, remoteUser(t, f.auth, email), admin)
 			noError(t, err)
 			if role != f.writer || holds(t, email) != f.writer {
 				t.Fatalf("accepted %s, holds %s", role, holds(t, email))
 			}
 			// Single use, and a repeat by its holder is a no-op.
-			role, err = f.auth.AcceptRemoteInvitation(ctx, remoteUser(t, f.auth, email), admin)
+			role, err = f.auth.Invitations().AcceptRemote(ctx, remoteUser(t, f.auth, email), admin)
 			if err != nil || role != f.writer {
 				t.Fatalf("repeat acceptance by its holder: %s, %v", role, err)
 			}
 			member := invite(t, f.auth, email, f.reader)
-			if _, err := f.auth.AcceptRemoteInvitation(ctx, remoteUser(t, f.auth, email), member); !errors.Is(err, iam.ErrRoleAssignmentEscalation) {
+			if _, err := f.auth.Invitations().AcceptRemote(ctx, remoteUser(t, f.auth, email), member); !errors.Is(err, iam.ErrRoleAssignmentEscalation) {
 				t.Fatalf("a lower invitation replaced a remote writer's role: %v", err)
 			}
 			if got := holds(t, email); got != f.writer {
@@ -116,14 +116,14 @@ func TestCriticalRemoteInvitations(t *testing.T) {
 			const email = "disabled@remote.example"
 			id := invite(t, f.auth, email, f.reader)
 			off := authtest.Replica(t, f.auth, authtest.WithConfig(func(c *authkit.Config) { unmountGroup(c, iam.RouteInvitations) }))
-			if _, err := off.AcceptRemoteInvitation(ctx, remoteUser(t, off, email), id); !errors.Is(err, iam.ErrInvitationsDisabled) {
+			if _, err := off.Invitations().AcceptRemote(ctx, remoteUser(t, off, email), id); !errors.Is(err, iam.ErrInvitationsDisabled) {
 				t.Fatalf("an invitation was redeemed while invitations are disabled: %v", err)
 			}
 			if got := holds(t, email); !got.IsZero() {
 				t.Fatalf("refused invitation granted %s", got)
 			}
 			// The switch refused it, not the invitation: it is still good.
-			role, err := f.auth.AcceptRemoteInvitation(ctx, remoteUser(t, f.auth, email), id)
+			role, err := f.auth.Invitations().AcceptRemote(ctx, remoteUser(t, f.auth, email), id)
 			if err != nil || role != f.reader {
 				t.Fatalf("pending invitation after the refusal: %s, %v", role, err)
 			}

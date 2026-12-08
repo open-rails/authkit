@@ -82,7 +82,7 @@ func newFixture(t *testing.T, options ...authtest.Option) *fixture {
 		c.Roles = roles
 		c.DefaultTenantID = f.tenant
 		c.TwoFactor = iam.TwoFactorDisabled
-		c.HTTP.Groups = append(iam.DefaultRouteGroups(), iam.RoutePasswordless, iam.RoutePersonalAccessTokens)
+		c.HTTP.Groups = append(iam.AllRouteGroups(), iam.RoutePasswordless, iam.RoutePersonalAccessTokens)
 	})
 	opts := append([]authtest.Option{base, authtest.WithDeps(func(d *authkit.Deps) { d.Postgres = f.pool })}, options...)
 	// Multi-tenant fixtures act in f.tenant; a single-tenant one names none.
@@ -103,7 +103,7 @@ func newFixture(t *testing.T, options ...authtest.Option) *fixture {
 // mountGroups adds route groups to a fixture's mounted set.
 func mountGroups(c *authkit.Config, groups ...iam.RouteGroup) {
 	if c.HTTP.Groups == nil {
-		c.HTTP.Groups = iam.DefaultRouteGroups()
+		c.HTTP.Groups = iam.AllRouteGroups()
 	}
 	c.HTTP.Groups = append(slices.Clone(c.HTTP.Groups), groups...)
 }

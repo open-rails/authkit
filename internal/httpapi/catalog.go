@@ -350,6 +350,10 @@ func Catalog() []RouteSpec {
 		// default), expanded.
 		{Method: GET, Path: "/me/permissions", Group: account, Auth: required, Bucket: ratelimit.RLMePermissionsRead,
 			Query: PermissionsQuery{}, Responses: replyOK(PermissionSet{}), serve: handle((*Service).handleMePermissionsGET)},
+		// The caller's role and permissions in up to 20 groups at once
+		// (?group_id=root&group_id=<uuid>), expanded.
+		{Method: GET, Path: "/me/permissions/batch", Group: account, Auth: required, Bucket: ratelimit.RLMePermissionsRead,
+			Query: PermissionsBatchQuery{}, Responses: replyOK(PermissionBatch{}), serve: handle((*Service).handleMePermissionsBatchGET)},
 
 		// Other people, as anyone may see them, public metadata included:
 		// public profile pages need no sign-in.

@@ -90,7 +90,7 @@ func TestCriticalRuntime(t *testing.T) {
 					replica, err := authkit.New(t.Context(), f.cfg, f.deps)
 					noError(t, err)
 					t.Cleanup(func() { noError(t, replica.Close(context.Background())) })
-					got, err := replica.User(t.Context(), iam.UserByID(u.ID))
+					got, err := replica.Users().Get(t.Context(), iam.UserByID(u.ID))
 					noError(t, err)
 					if got.ID != u.ID || got.TenantID != f.tenant {
 						t.Fatal("concurrent boot changed durable identity")
@@ -109,7 +109,7 @@ func TestCriticalRuntime(t *testing.T) {
 		restarted, err := authkit.New(t.Context(), cfg, f.deps)
 		noError(t, err)
 		t.Cleanup(func() { noError(t, restarted.Close(context.Background())) })
-		got, err := restarted.User(t.Context(), iam.UserByID(u.ID))
+		got, err := restarted.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if got.ID != u.ID {
 			t.Fatal("restart lost committed account")
@@ -197,11 +197,17 @@ func TestCriticalRuntime(t *testing.T) {
 		noError(t, f.auth.Ready(t.Context()))
 		view, err := f.auth.ForTenant(t.Context(), f.tenant)
 		noError(t, err)
-		noError(t, view.Close(t.Context()))
-		noError(t, f.auth.Ready(t.Context()))
-		if err := view.Start(t.Context()); err == nil {
-			t.Fatal("tenant view took ownership of runtime lifecycle")
+		// Owner decision (2026-12-07): TenantClient omits Start and Close at compile time
+		// so a tenant view cannot take ownership of or close the owning Client's runtime lifecycle.
+		if _, hasClose := any(view).(interface{ Close(context.Context) error }); hasClose {
+			t.Fatal("tenant view exposed Close on runtime lifecycle")
 		}
+		if _, hasStart := any(view).(interface {
+			Start(context.Context, ...authkit.StartOption) error
+		}); hasStart {
+			t.Fatal("tenant view exposed Start on runtime lifecycle")
+		}
+		noError(t, f.auth.Ready(t.Context()))
 		noError(t, f.auth.Close(t.Context()))
 		noError(t, f.pool.Ping(t.Context()))
 		select {
@@ -354,7 +360,7 @@ func TestCriticalRuntime(t *testing.T) {
 		for range 2 {
 			client, err := authkit.New(t.Context(), local, deps)
 			noError(t, err)
-			token, err := client.MintAccessToken(t.Context(), authtest.NewUser(t, client).ID, iam.AccessTokenOptions{})
+			token, err := client.Sessions().MintAccessToken(t.Context(), authtest.NewUser(t, client).ID, iam.AccessTokenOptions{})
 			noError(t, err)
 			_, err = verifyToken(t, client, token.Value)
 			noError(t, err)
@@ -417,7 +423,7 @@ func TestCriticalRuntime(t *testing.T) {
 		}
 		user := authtest.NewUser(t, clients[0])
 		for i, c := range clients {
-			token, err := c.MintAccessToken(t.Context(), user.ID, iam.AccessTokenOptions{})
+			token, err := c.Sessions().MintAccessToken(t.Context(), user.ID, iam.AccessTokenOptions{})
 			noError(t, err)
 			if _, err := verifyToken(t, clients[1-i], token.Value); err != nil {
 				t.Fatalf("starter %d's token does not verify at the other: %v", i, err)

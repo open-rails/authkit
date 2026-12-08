@@ -31,29 +31,29 @@ func TestCriticalDeletedNames(t *testing.T) {
 	// purge deletes u for good through the real purge worker.
 	purge := func(t *testing.T, f *fixture, u authtest.User) {
 		t.Helper()
-		rows, err := f.auth.PurgeUsers(t.Context(), []string{u.ID})
+		rows, err := f.auth.Users().Purge(t.Context(), []string{u.ID})
 		goodBatch(t, rows, err)
 		f.purged(t, u.ID)
 	}
 	taken := func(t *testing.T, f *fixture, name string) {
 		t.Helper()
-		if err := f.auth.CheckUsername(t.Context(), name); !errors.Is(err, iam.ErrUsernameInUse) {
+		if err := f.auth.Users().CheckUsername(t.Context(), name); !errors.Is(err, iam.ErrUsernameInUse) {
 			t.Fatalf("CheckUsername(%q) = %v, want ErrUsernameInUse", name, err)
 		}
-		if _, err := f.auth.CreateUser(t.Context(), iam.NewUser{Username: name}); !errors.Is(err, iam.ErrUsernameInUse) {
+		if _, err := f.auth.Users().Create(t.Context(), iam.NewUser{Username: name}); !errors.Is(err, iam.ErrUsernameInUse) {
 			t.Fatalf("a new account took reserved %q: %v", name, err)
 		}
-		if got, err := f.auth.ResolveUsername(t.Context(), name); !errors.Is(err, iam.ErrUserNotFound) {
+		if got, err := f.auth.Users().ResolveUsername(t.Context(), name); !errors.Is(err, iam.ErrUserNotFound) {
 			t.Fatalf("reserved %q resolved to %+v, %v", name, got, err)
 		}
 	}
 	// claimed: the name is free, and a new account takes it.
 	claimed := func(t *testing.T, f *fixture, name, old string) {
 		t.Helper()
-		noError(t, f.auth.CheckUsername(t.Context(), name))
-		n, err := f.auth.CreateUser(t.Context(), iam.NewUser{Username: name})
+		noError(t, f.auth.Users().CheckUsername(t.Context(), name))
+		n, err := f.auth.Users().Create(t.Context(), iam.NewUser{Username: name})
 		noError(t, err)
-		got, err := f.auth.ResolveUsername(t.Context(), name)
+		got, err := f.auth.Users().ResolveUsername(t.Context(), name)
 		noError(t, err)
 		if n.ID == old || got.ID != n.ID || got.IsAlias {
 			t.Fatalf("freed %q went to %+v, resolving to %+v", name, n, got)
@@ -149,7 +149,7 @@ func TestCriticalDeletedNames(t *testing.T) {
 		f.startFleet(t)
 		rename := func(u authtest.User, to string) {
 			t.Helper()
-			_, err := f.auth.UpdateUser(t.Context(), f.identity(t, f.signIn(t, u).AccessToken), u.ID, iam.UserUpdate{Username: &to})
+			_, err := f.auth.Users().Update(t.Context(), f.identity(t, f.signIn(t, u).AccessToken), u.ID, iam.UserUpdate{Username: &to})
 			noError(t, err)
 		}
 		u, legacy := f.user(t), f.user(t)
@@ -182,27 +182,27 @@ func TestCriticalDeletedNames(t *testing.T) {
 		f := newFixture(t)
 		fleet := f.startFleet(t)
 		u := f.user(t)
-		rows, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{u.ID})
+		rows, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{u.ID})
 		goodBatch(t, rows, err)
-		if err := f.auth.CheckUsername(t.Context(), u.Username); !errors.Is(err, iam.ErrUsernameInUse) {
+		if err := f.auth.Users().CheckUsername(t.Context(), u.Username); !errors.Is(err, iam.ErrUsernameInUse) {
 			t.Fatalf("a deleted account's name was free inside its recovery window: %v", err)
 		}
-		if _, err := f.auth.CreateUser(t.Context(), iam.NewUser{Username: u.Username}); !errors.Is(err, iam.ErrUsernameInUse) {
+		if _, err := f.auth.Users().Create(t.Context(), iam.NewUser{Username: u.Username}); !errors.Is(err, iam.ErrUsernameInUse) {
 			t.Fatalf("a new account took a deleted account's name inside its window: %v", err)
 		}
 		// The real due sweep inside the window purges nothing and frees nothing.
 		f.retrySweep(t, fleet, "authkit_account_delete_due", authtest.Issuer)
-		if err := f.auth.CheckUsername(t.Context(), u.Username); !errors.Is(err, iam.ErrUsernameInUse) {
+		if err := f.auth.Users().CheckUsername(t.Context(), u.Username); !errors.Is(err, iam.ErrUsernameInUse) {
 			t.Fatalf("a sweep inside the window freed the name: %v", err)
 		}
-		rows, err = f.auth.RestoreUsers(t.Context(), iam.SystemIdentity(), []string{u.ID})
+		rows, err = f.auth.Users().Restore(t.Context(), iam.SystemIdentity(), []string{u.ID})
 		goodBatch(t, rows, err)
-		back, err := f.auth.ResolveUsername(t.Context(), u.Username)
+		back, err := f.auth.Users().ResolveUsername(t.Context(), u.Username)
 		noError(t, err)
 		if back.ID != u.ID || back.IsAlias {
 			t.Fatalf("restored account's name resolved to %+v", back)
 		}
-		rows, err = f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{u.ID})
+		rows, err = f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{u.ID})
 		goodBatch(t, rows, err)
 		purge(t, f, u)
 		taken(t, f, u.Username)
@@ -218,7 +218,7 @@ func TestCriticalDeletedNames(t *testing.T) {
 		f.startFleet(t)
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		joined, longAgo, lastMonth := now.Add(-400*24*time.Hour), now.Add(-100*24*time.Hour), now.Add(-31*24*time.Hour)
-		imported, err := f.auth.ImportUsers(t.Context(), []iam.ImportUser{
+		imported, err := f.auth.Imports().Users(t.Context(), []iam.ImportUser{
 			{Username: "deletedlongago", CreatedAt: &joined, DeletedAt: &longAgo},
 			{Username: "deletedlastmonth", CreatedAt: &joined, DeletedAt: &lastMonth},
 		}, iam.ImportOptions{})
@@ -326,7 +326,7 @@ func TestCriticalDeletedNames(t *testing.T) {
 		if at := expires("liveformer"); at != nil {
 			t.Fatalf("the upgrade dated a live account's former name: %v", at)
 		}
-		alias, err := f.auth.ResolveUsername(t.Context(), "liveformer")
+		alias, err := f.auth.Users().ResolveUsername(t.Context(), "liveformer")
 		noError(t, err)
 		if alias.ID != live || !alias.IsAlias || alias.AliasExpiresAt != nil {
 			t.Fatalf("a live account's former name resolved to %+v", alias)

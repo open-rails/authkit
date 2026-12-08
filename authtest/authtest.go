@@ -204,7 +204,7 @@ func StaleSession(t testing.TB, auth *authkit.Client, accessToken string) string
 	if err != nil || tag.RowsAffected() != 1 {
 		t.Fatalf("authtest: stale session %s: %v", claims.SessionID, err)
 	}
-	token, err := auth.MintAccessToken(ctx, claims.UserID, iam.AccessTokenOptions{SessionID: claims.SessionID})
+	token, err := auth.Sessions().MintAccessToken(ctx, claims.UserID, iam.AccessTokenOptions{SessionID: claims.SessionID})
 	if err != nil {
 		t.Fatalf("authtest: stale session %s: %v", claims.SessionID, err)
 	}

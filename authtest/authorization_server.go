@@ -56,6 +56,7 @@ func NewAuthorizationServer(t testing.TB, opts ...Option) *AuthorizationServer {
 	issuer := server.URL
 	opts = append([]Option{WithConfig(func(c *authkit.Config) {
 		c.Issuer = issuer // loopback: its JWKS URLs may be private
+		c.HTTP.Groups = iam.AllRouteGroups()
 	})}, opts...)
 	auth, outbox := New(t, opts...)
 	h := auth.Handler()

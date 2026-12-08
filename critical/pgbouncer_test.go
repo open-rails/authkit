@@ -278,7 +278,7 @@ func TestCriticalTransactionPooler(t *testing.T) {
 		noError(t, p.auth.Start(context.Background()))
 		eventually(t, "River listening on its one direct session", func() bool { return p.direct(t, "") == 1 })
 		warm := users[3]
-		rows, err := p.auth.PurgeUsers(t.Context(), []string{warm.ID})
+		rows, err := p.auth.Users().Purge(t.Context(), []string{warm.ID})
 		goodBatch(t, rows, err)
 		p.purged(t, warm.ID)
 		// AuthKit's own River polls every 10 s: a callback within 3 s of its
@@ -287,7 +287,7 @@ func TestCriticalTransactionPooler(t *testing.T) {
 		for _, u := range users[:3] {
 			p.idle(t, jobs, "authkit_account_delete_due")
 			start := time.Now()
-			rows, err := p.auth.PurgeUsers(t.Context(), []string{u.ID})
+			rows, err := p.auth.Users().Purge(t.Context(), []string{u.ID})
 			goodBatch(t, rows, err)
 			p.purged(t, u.ID)
 			at, _ := purgedAt.Load(u.ID)
@@ -377,7 +377,7 @@ func TestCriticalTransactionPooler(t *testing.T) {
 		t.Cleanup(func() { _ = holder.Close(context.Background()) })
 		_, err = holder.Exec(t.Context(), "SELECT pg_advisory_lock(hashtext(current_database()), hashtext($1))", key)
 		noError(t, err)
-		rows, err := p.auth.PurgeUsers(t.Context(), []string{u.ID})
+		rows, err := p.auth.Users().Purge(t.Context(), []string{u.ID})
 		goodBatch(t, rows, err)
 		eventually(t, "the callback waiting for its lock on a direct session", func() bool {
 			var waiting bool

@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -152,23 +153,62 @@ func (s *Engine) listGroupMembers(ctx context.Context, st *permissionGroupStore,
 	if len(q.Roles) > 0 && len(roles) == 0 {
 		return out, nil // no role of this group's persona: nobody holds one
 	}
-	limit := q.Page.PageLimit()
-	rows, err := queries.GroupMembersPage(ctx, db.GroupMembersPageParams{
-		GroupID: g.ID, Kinds: kinds, Roles: roles, AfterKind: after[0], AfterID: after[1],
-		LiveOnly: q.LiveOnly, PageLimit: int64(limit + 1),
-	})
-	if err != nil {
-		return out, err
-	}
-	for _, r := range rows {
-		out.Items = append(out.Items, iam.GroupMember{
-			Subject: iam.Subject{Kind: iam.SubjectKind(r.Kind), ID: r.ID}, Role: ident.RoleText(r.Role),
+	if userID := strings.TrimSpace(q.UserID); userID != "" {
+		if len(kinds) > 0 && !slices.Contains(kinds, string(iam.SubjectKindUser)) {
+			return out, nil
+		}
+		u, err := uuid.Parse(userID)
+		if err != nil {
+			return out, nil
+		}
+		uid := u.String()
+		if after[0] != "" && (string(iam.SubjectKindUser) < after[0] || (string(iam.SubjectKindUser) == after[0] && uid <= after[1])) {
+			return out, nil
+		}
+		rows, err := queries.GroupRolesForSubjects(ctx, db.GroupRolesForSubjectsParams{
+			GroupID: g.ID,
+			UserIds: []string{uid},
 		})
-	}
-	if len(out.Items) > limit {
-		out.Items = out.Items[:limit]
-		last := out.Items[limit-1]
-		out.Next = pageCursor(string(last.Subject.Kind), last.Subject.ID)
+		if err != nil {
+			return out, err
+		}
+		for _, r := range rows {
+			if len(roles) > 0 && !slices.Contains(roles, r.Role) {
+				continue
+			}
+			if q.LiveOnly {
+				usable, _, err := userLive(ctx, st.q, uid, iam.SessionRef{})
+				if err != nil {
+					return out, err
+				}
+				if !usable {
+					continue
+				}
+			}
+			out.Items = append(out.Items, iam.GroupMember{
+				Subject: iam.UserSubject(r.SubjectID),
+				Role:    ident.RoleText(r.Role),
+			})
+		}
+	} else {
+		limit := q.Page.PageLimit()
+		rows, err := queries.GroupMembersPage(ctx, db.GroupMembersPageParams{
+			GroupID: g.ID, Kinds: kinds, Roles: roles, AfterKind: after[0], AfterID: after[1],
+			LiveOnly: q.LiveOnly, PageLimit: int64(limit + 1),
+		})
+		if err != nil {
+			return out, err
+		}
+		for _, r := range rows {
+			out.Items = append(out.Items, iam.GroupMember{
+				Subject: iam.Subject{Kind: iam.SubjectKind(r.Kind), ID: r.ID}, Role: ident.RoleText(r.Role),
+			})
+		}
+		if len(out.Items) > limit {
+			out.Items = out.Items[:limit]
+			last := out.Items[limit-1]
+			out.Next = pageCursor(string(last.Subject.Kind), last.Subject.ID)
+		}
 	}
 	if q.WithUsers {
 		var ids []string

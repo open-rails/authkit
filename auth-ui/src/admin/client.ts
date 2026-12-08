@@ -250,15 +250,21 @@ export function createAdminClient(options: AdminClientOptions) {
       return result
     },
 
-    // User members with their public profiles; role filters (repeatable).
+    // User members with their public profiles; role filters (repeatable) and optional userId filter.
     listMembers: (
       group: string,
-      p: Page & { role?: readonly string[] } = {},
+      p: Page & { role?: readonly string[]; userId?: string } = {},
       signal?: AbortSignal
     ) =>
       call<ListPage<GroupMember>>("listMembers", {
         params: g(group),
-        query: { ...page(p), kind: "user", expand: "user", role: p.role },
+        query: {
+          ...page(p),
+          kind: "user",
+          expand: "user",
+          role: p.role,
+          user_id: p.userId,
+        },
         signal,
       }),
     // Gives the user role, replacing the one they hold.

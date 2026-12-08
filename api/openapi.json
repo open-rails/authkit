@@ -3354,6 +3354,62 @@
         "x-authkit-rate-limit": "me_permissions_read"
       }
     },
+    "/auth/v1/me/permissions/batch": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "explode": true
+          },
+          {
+            "name": "direct",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionBatch"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-authkit-auth": "required",
+        "x-authkit-rate-limit": "me_permissions_read"
+      }
+    },
     "/auth/v1/users": {
       "get": {
         "tags": [
@@ -4622,6 +4678,13 @@
               }
             },
             "explode": true
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           },
           {
             "name": "expand",
@@ -11006,6 +11069,20 @@
           }
         }
       },
+      "PermissionBatch": {
+        "type": "object",
+        "properties": {
+          "groups": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PermissionSet"
+            }
+          }
+        },
+        "required": [
+          "groups"
+        ]
+      },
       "PermissionSet": {
         "type": "object",
         "properties": {
@@ -15010,9 +15087,21 @@
       "status": 409,
       "message": "A tenant with this ID already has another name."
     },
+    "tenant_mismatch": {
+      "status": 403,
+      "message": "That account or resource belongs to another tenant."
+    },
     "tenant_name_taken": {
       "status": 409,
       "message": "That tenant name is taken."
+    },
+    "tenant_not_found": {
+      "status": 404,
+      "message": "The tenant was not found."
+    },
+    "tenant_required": {
+      "status": 400,
+      "message": "A tenant must be selected."
     },
     "token_expired": {
       "status": 401,

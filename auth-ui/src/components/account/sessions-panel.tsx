@@ -140,7 +140,7 @@ function SessionRow({
   onCheckedChange: (checked: boolean) => void
   onRevoke: () => void
 }) {
-  const { t } = useMessages()
+  const { t, language } = useMessages()
   const device = parseUserAgent(session.user_agent ?? undefined)
   const name =
     device.browser && device.os
@@ -150,9 +150,11 @@ function SessionRow({
     session.current
       ? null
       : t("account.sessions.lastActive", {
-          time: relativeTime(session.last_used_at),
+          time: relativeTime(session.last_used_at, undefined, language),
         }),
-    t("account.sessions.signedIn", { time: relativeTime(session.created_at) }),
+    t("account.sessions.signedIn", {
+      time: relativeTime(session.created_at, undefined, language),
+    }),
     session.ip,
   ].filter(Boolean)
 

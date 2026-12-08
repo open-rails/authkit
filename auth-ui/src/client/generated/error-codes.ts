@@ -158,7 +158,10 @@ export type AuthErrorCode =
   | "sms_unavailable"
   | "step_up_required"
   | "tenant_conflict"
+  | "tenant_mismatch"
   | "tenant_name_taken"
+  | "tenant_not_found"
+  | "tenant_required"
   | "token_expired"
   | "token_not_yet_valid"
   | "too_many_accounts"
@@ -342,7 +345,10 @@ export const AUTH_ERROR_STATUS: Readonly<Record<AuthErrorCode, number>> = {
   sms_unavailable: 503,
   step_up_required: 401,
   tenant_conflict: 409,
+  tenant_mismatch: 403,
   tenant_name_taken: 409,
+  tenant_not_found: 404,
+  tenant_required: 400,
   token_expired: 401,
   token_not_yet_valid: 401,
   too_many_accounts: 429,
@@ -527,7 +533,10 @@ export const AUTH_ERROR_MESSAGES = {
   sms_unavailable: "SMS is currently unavailable. Please use email instead.",
   step_up_required: "Please confirm it's you to continue.",
   tenant_conflict: "A tenant with this ID already has another name.",
+  tenant_mismatch: "That account or resource belongs to another tenant.",
   tenant_name_taken: "That tenant name is taken.",
+  tenant_not_found: "The tenant was not found.",
+  tenant_required: "A tenant must be selected.",
   token_expired: "Your session has expired. Please sign in again.",
   token_not_yet_valid: "The token is not yet valid.",
   too_many_accounts: "Too many accounts have signed in from this device today. Try again later.",
