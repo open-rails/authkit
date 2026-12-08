@@ -124,21 +124,39 @@ const originOf = (url: string | URL) =>
 export const nonceFor = (nonces: DPoPNonces, url: string | URL) =>
   nonces.get(originOf(url))
 
+// Safe HTTP methods (RFC 9110 §9.2.1): retrying a transient
+// invalid_dpop_proof once with a fresh proof (e.g. after a transport or proxy
+// retry of a GET on a reset keep-alive connection spent the first jti) cannot
+// double-execute a mutation.
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"])
+
 // Sends a request to url with send, which signs a fresh proof carrying
 // nonceFor(nonces, url) each time. Every DPoP-Nonce an answer carries is
-// remembered for url's origin, and a use_dpop_nonce refusal is sent once
-// more with the new nonce.
+// remembered for url's origin; a use_dpop_nonce refusal is sent once more with
+// the new nonce, and on a safe method a 401 invalid_dpop_proof is sent once
+// more with a fresh proof.
 export async function withServerNonce(
   nonces: DPoPNonces,
   url: string | URL,
-  send: () => Promise<Response>
+  send: () => Promise<Response>,
+  method?: string
 ): Promise<Response> {
   const origin = originOf(url)
-  for (let attempt = 0; ; attempt++) {
+  const safe = method ? SAFE_METHODS.has(method.toUpperCase()) : false
+  let retriedNonce = false
+  let retriedProof = false
+  for (;;) {
     const res = await send()
     const nonce = res.headers.get("DPoP-Nonce")
     if (nonce) nonces.set(origin, nonce)
-    if (attempt === 0 && nonce && (await asksForNonce(res))) continue
+    if (!retriedNonce && nonce && (await asksForNonce(res))) {
+      retriedNonce = true
+      continue
+    }
+    if (!retriedProof && safe && asksForFreshProof(res)) {
+      retriedProof = true
+      continue
+    }
     return res
   }
 }
@@ -156,19 +174,28 @@ export function dpopFetch(
 ): Promise<Response> {
   const url = new URL(String(input), globalThis.location?.href)
   const method = (init.method ?? "GET").toUpperCase()
-  return withServerNonce(nonces, url, async () => {
-    const headers = new Headers(init.headers)
-    headers.set(
-      "DPoP",
-      await key.proof(method, url, {
-        accessToken,
-        nonce: nonceFor(nonces, url),
-      })
-    )
-    if (accessToken) headers.set("Authorization", `DPoP ${accessToken}`)
-    return doFetch(url, { ...init, method, headers })
-  })
+  return withServerNonce(
+    nonces,
+    url,
+    async () => {
+      const headers = new Headers(init.headers)
+      headers.set(
+        "DPoP",
+        await key.proof(method, url, {
+          accessToken,
+          nonce: nonceFor(nonces, url),
+        })
+      )
+      if (accessToken) headers.set("Authorization", `DPoP ${accessToken}`)
+      return doFetch(url, { ...init, method, headers })
+    },
+    method
+  )
 }
+
+const asksForFreshProof = (res: Response): boolean =>
+  res.status === 401 &&
+  /error="invalid_dpop_proof"/.test(res.headers.get("WWW-Authenticate") ?? "")
 
 // A resource server (and AuthKit's own API) answers 401 with
 // WWW-Authenticate; a token endpoint answers 400 {"error": "use_dpop_nonce"}.

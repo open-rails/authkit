@@ -739,7 +739,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         credentials: "same-origin",
       })
     }
-    return proves ? withServerNonce(nonces, target, go) : go()
+    return proves ? withServerNonce(nonces, target, go, method) : go()
   }
 
   // One AuthKit call. Throws AuthKitError; an empty body resolves undefined.
@@ -830,9 +830,15 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         return doFetch(req, { ...init, headers })
       }
       if (!token || !needsProof(token)) return go(source)
+      const method = (
+        init.method ?? (source instanceof Request ? source.method : "GET")
+      ).toUpperCase()
       // A Request's body is read once: each send takes a copy.
-      return withServerNonce(nonces, target, () =>
-        go(source instanceof Request ? source.clone() : source)
+      return withServerNonce(
+        nonces,
+        target,
+        () => go(source instanceof Request ? source.clone() : source),
+        method
       )
     }
     await ready(

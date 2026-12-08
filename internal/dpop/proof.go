@@ -138,10 +138,16 @@ func Verify(r *http.Request, c Check) (Proof, error) {
 	var next string
 	switch {
 	case c.Nonces != nil && (nonce != "" || c.RequireNonce):
+		if err := ctx.Err(); err != nil {
+			return zero, fmt.Errorf("%w: %w", ErrReplayUnavailable, err)
+		}
 		// The nonce's issue time, on the server's clock, is when the proof
 		// was made at the earliest.
 		issued, ok := c.Nonces.Issued(ctx, nonce)
 		if !ok {
+			if err := ctx.Err(); err != nil {
+				return zero, fmt.Errorf("%w: %w", ErrReplayUnavailable, err)
+			}
 			return zero, &NonceChallenge{Nonce: c.Nonces.Issue(ctx)}
 		}
 		if now.Sub(issued) > NonceLifetime/2 {
@@ -152,12 +158,18 @@ func Verify(r *http.Request, c Check) (Proof, error) {
 		if c.Nonces == nil {
 			return zero, ErrInvalidProof
 		}
+		if err := ctx.Err(); err != nil {
+			return zero, fmt.Errorf("%w: %w", ErrReplayUnavailable, err)
+		}
 		return zero, &NonceChallenge{Nonce: c.Nonces.Issue(ctx)}
 	default:
 		// Round up to whole seconds so millisecond-resolution stores cannot
 		// expire a replay claim just before the last accepted fractional
 		// second.
 		ttl = time.Duration(iat+iatWindow+1-now.Unix()) * time.Second
+	}
+	if err := ctx.Err(); err != nil {
+		return zero, fmt.Errorf("%w: %w", ErrReplayUnavailable, err)
 	}
 	if c.Replay == nil {
 		return zero, ErrReplayUnavailable
