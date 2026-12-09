@@ -21,8 +21,8 @@ Drafts run nothing: stay draft until the final commit, then mark ready once. Eac
 
 ## Suites
 
-- **Root:** `scripts/check.sh workflows`, `scripts/check.sh contracts`, and `Required Security`. `workflows` runs every Go package's tests with `-race` against real PostgreSQL/Redis and requires every named [critical scenario](../critical/README.md) to pass, with zero skipped tests anywhere. `contracts` runs the static checks (logging; `scripts/criticalcheck`: every scenario can fail; `go vet`), sqlc generation and validation against a migrated schema, and the released-migration check (`scripts/check-released-migrations.sh`: every migration the latest release from v1.58.0 on shipped is unchanged, and a new one is numbered after them). `Required Security` runs govulncheck and Trivy.
-- **UI:** auth-ui's generated-contract check, typecheck, lint and real Playwright suite, through the reusable auth-ui workflow.
+- **Root:** `scripts/check.sh workflows`, `scripts/check.sh contracts`, and `Required Security`. `workflows` runs every Go package's tests with `-race` against real PostgreSQL/Redis, as four shards on their own services (`scripts/check.sh workflows K/N`; `scripts/critical_shards.py` balances the journeys by `critical/durations.json`, and the last shard runs every other package too), and `Critical coverage` requires every named [critical scenario](../critical/README.md) to pass exactly once across their reports, with zero skipped tests anywhere and no test run twice. `contracts` runs the static checks (logging; `scripts/criticalcheck`: every scenario can fail; `go vet`), sqlc generation and validation against a migrated schema, and the released-migration check (`scripts/check-released-migrations.sh`: every migration the latest release from v1.58.0 on shipped is unchanged, and a new one is numbered after them). `Required Security` runs govulncheck and Trivy.
+- **UI:** auth-ui's generated-contract check, typecheck and lint beside its real Playwright suite, through the reusable auth-ui workflow.
 
 `scripts/check.sh light` is the service-free subset (static checks, every module compiles, released migrations) to run before pushing.
 

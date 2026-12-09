@@ -64,5 +64,15 @@ func RequirePermissionOn(a verify.Authority, ref iam.GroupRef, perm iam.Perm) gi
 	return Use(verify.RequirePermissionOn(a, ref, perm))
 }
 
+// RequireAnyPermission is verify.RequireAnyPermission in a gin chain.
+func RequireAnyPermission(a verify.Authority, reqs ...verify.PermissionRequirement) gin.HandlerFunc {
+	return Use(verify.RequireAnyPermission(a, reqs...))
+}
+
+// RequireTenantMember is verify.RequireTenantMember in a gin chain.
+func RequireTenantMember(a verify.TenantMemberAuthority, tenantID iam.TenantID) gin.HandlerFunc {
+	return Use(verify.RequireTenantMember(a, tenantID))
+}
+
 // Sensitive is verify.Sensitive in a gin chain.
 func Sensitive(a verify.Authority) gin.HandlerFunc { return Use(verify.Sensitive(a)) }

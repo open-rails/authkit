@@ -97,11 +97,13 @@ export type AuthErrorCode =
   | "missing_fields"
   | "missing_kid"
   | "missing_name"
+  | "missing_reason"
   | "missing_session_id"
   | "missing_sid_claim"
   | "missing_sub"
   | "missing_token_typ"
   | "name_admission_refused"
+  | "name_held_by_account"
   | "no_session"
   | "not_found"
   | "not_implemented"
@@ -156,7 +158,10 @@ export type AuthErrorCode =
   | "sms_unavailable"
   | "step_up_required"
   | "tenant_conflict"
+  | "tenant_mismatch"
   | "tenant_name_taken"
+  | "tenant_not_found"
+  | "tenant_required"
   | "token_expired"
   | "token_not_yet_valid"
   | "too_many_accounts"
@@ -279,11 +284,13 @@ export const AUTH_ERROR_STATUS: Readonly<Record<AuthErrorCode, number>> = {
   missing_fields: 400,
   missing_kid: 401,
   missing_name: 400,
+  missing_reason: 400,
   missing_session_id: 400,
   missing_sid_claim: 400,
   missing_sub: 401,
   missing_token_typ: 401,
   name_admission_refused: 403,
+  name_held_by_account: 409,
   no_session: 401,
   not_found: 404,
   not_implemented: 501,
@@ -338,7 +345,10 @@ export const AUTH_ERROR_STATUS: Readonly<Record<AuthErrorCode, number>> = {
   sms_unavailable: 503,
   step_up_required: 401,
   tenant_conflict: 409,
+  tenant_mismatch: 403,
   tenant_name_taken: 409,
+  tenant_not_found: 404,
+  tenant_required: 400,
   token_expired: 401,
   token_not_yet_valid: 401,
   too_many_accounts: 429,
@@ -462,11 +472,13 @@ export const AUTH_ERROR_MESSAGES = {
   missing_fields: "Please fill in all required fields.",
   missing_kid: "The token names no key.",
   missing_name: "A name is required.",
+  missing_reason: "A reason is required.",
   missing_session_id: "A session id is required.",
   missing_sid_claim: "The token carries no session.",
   missing_sub: "The token carries no subject.",
   missing_token_typ: "The token carries no type.",
   name_admission_refused: "That name was refused.",
+  name_held_by_account: "That name belongs to an account. Only a reserved name is released.",
   no_session: "No session is signed in.",
   not_found: "The requested resource was not found.",
   not_implemented: "Not implemented.",
@@ -521,7 +533,10 @@ export const AUTH_ERROR_MESSAGES = {
   sms_unavailable: "SMS is currently unavailable. Please use email instead.",
   step_up_required: "Please confirm it's you to continue.",
   tenant_conflict: "A tenant with this ID already has another name.",
+  tenant_mismatch: "That account or resource belongs to another tenant.",
   tenant_name_taken: "That tenant name is taken.",
+  tenant_not_found: "The tenant was not found.",
+  tenant_required: "A tenant must be selected.",
   token_expired: "Your session has expired. Please sign in again.",
   token_not_yet_valid: "The token is not yet valid.",
   too_many_accounts: "Too many accounts have signed in from this device today. Try again later.",

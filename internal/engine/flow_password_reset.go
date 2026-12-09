@@ -3,14 +3,17 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
-	"github.com/open-rails/authkit/internal/httpapi"
+	"github.com/open-rails/authkit/internal/password"
+	"github.com/open-rails/authkit/internal/ratelimit"
 	"github.com/open-rails/authkit/internal/secret"
 )
 
@@ -25,7 +28,7 @@ func (s *Engine) RequestPasswordReset(ctx context.Context, email string, ttl tim
 		return errEmailNotConfigured
 	}
 	// Past the address's quota nothing is sent, answered alike.
-	if !s.admitCode(ctx, httpapi.RLPasswordResetRequestIdentifier, email) {
+	if !s.admitCode(ctx, ratelimit.RLPasswordResetRequestIdentifier, email) {
 		return nil
 	}
 	u, err := s.getUserByEmail(ctx, email)
@@ -68,18 +71,80 @@ func (s *Engine) ConfirmPasswordReset(ctx context.Context, token, newPassword st
 	if s.pg == nil {
 		return "", authflow.ErrProofUnverifiable
 	}
+	tokenHash := secret.Hash(token)
 	var err error
-	ctx, err = s.proofContext(ctx, "password-reset", secret.Hash(token))
+	ctx, err = s.proofContext(ctx, "password-reset", tokenHash)
 	if err != nil {
 		return "", err
 	}
-	rt, err := s.consumePasswordReset(ctx, secret.Hash(token))
+	key := keyPasswordReset + tokenHash
+	var rt passwordResetData
+	raw, ok, err := s.ephemReadJSON(ctx, key, &rt)
 	if err != nil {
 		return "", err
 	}
-	if err := s.changePassword(ctx, rt.UserID, newPassword, nil, &rt, authflow.SessionRevokeReasonPasswordChange); err != nil {
+	if !ok || rt.Version <= 0 || strings.TrimSpace(rt.UserID) == "" {
+		return "", authflow.ErrProofUnverifiable
+	}
+	// Validate account access and the new password (and hash it) before
+	// claiming the reset token, so a password policy failure or temporary
+	// hashing overload does not destroy the user's reset link.
+	u, err := s.getUserByID(ctx, rt.UserID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && u == nil) {
+		return "", authflow.ErrProofMismatch
+	}
+	if err != nil {
 		return "", err
 	}
+	if err := s.ensureUserAccess(ctx, u); err != nil {
+		return "", err
+	}
+	identifiers, err := s.passwordIdentifiers(ctx, rt.UserID)
+	if err != nil {
+		return "", err
+	}
+	if err := s.ValidatePassword(newPassword, identifiers...); err != nil {
+		return "", err
+	}
+	phc, err := password.HashArgon2id(ctx, newPassword)
+	if err != nil {
+		return "", err
+	}
+	if err := s.claimProof(ctx, key, raw); err != nil {
+		return "", err
+	}
+	var proven []revokedSession
+	err = s.mutateCredentials(ctx, rt.UserID, nil, authflow.SessionRevokeReasonPasswordChange, func(tx pgx.Tx, q *db.Queries, account db.UserCredentialVersionForUpdateRow) error {
+		if account.DeletedAt != nil || banInForce(account.Banned, account.BannedUntil, time.Now()) {
+			return errmodel.ErrUserBanned
+		}
+		c := account.Email
+		if rt.Channel == "sms" {
+			c = account.PhoneNumber
+		}
+		if rt.Version <= 0 || rt.Version != account.CredentialVersion || (rt.Channel != "email" && rt.Channel != "sms") || c == nil || *c != rt.Contact {
+			return authflow.ErrProofMismatch
+		}
+		// A completed reset proves the reset channel (ak#393).
+		if proven, err = s.retirePreProofCredentials(ctx, tx, iam.UserIdentity(rt.UserID), rt.UserID, proofOn(rt.Channel), nil); err != nil {
+			return err
+		}
+		if rt.Channel == "email" {
+			err = q.UserSetEmailVerified(ctx, db.UserSetEmailVerifiedParams{ID: rt.UserID, EmailVerified: true})
+		} else {
+			err = q.UserSetPhoneVerifiedByIDAndPhone(ctx, db.UserSetPhoneVerifiedByIDAndPhoneParams{ID: rt.UserID, PhoneNumber: c})
+		}
+		if err != nil {
+			return err
+		}
+		return q.UserPasswordUpsert(ctx, db.UserPasswordUpsertParams{UserID: rt.UserID, PasswordHash: phc, HashAlgo: "argon2id"})
+	})
+	if err != nil {
+		return "", err
+	}
+	s.logRevokedSessions(ctx, rt.UserID, proven, string(authflow.SessionRevokeReasonContactProven))
+	s.logPasswordChanged(ctx, rt.UserID, "", nil, nil)
+	s.notifyUser(ctx, rt.UserID, note{kind: iam.MessagePasswordChanged})
 	return rt.UserID, nil
 }
 
@@ -101,7 +166,7 @@ func (s *Engine) RequestPhonePasswordReset(ctx context.Context, phone string, tt
 	if s.sms == nil {
 		return errSMSNotConfigured
 	}
-	if !s.admitCode(ctx, httpapi.RLPasswordResetRequestIdentifier, phone) {
+	if !s.admitCode(ctx, ratelimit.RLPasswordResetRequestIdentifier, phone) {
 		return nil
 	}
 	u, err := s.getUserByPhone(ctx, phone)

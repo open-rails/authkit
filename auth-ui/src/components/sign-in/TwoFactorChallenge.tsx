@@ -62,9 +62,10 @@ export function TwoFactorChallenge({
     setCode("")
     setResent(false)
     spentCode.renew()
-    await controller.sendTwoFactorCode(id)
-    setResent(true)
-    cooldown.start()
+    if (await controller.sendTwoFactorCode(id)) {
+      setResent(true)
+      cooldown.start()
+    }
   }
   const switchTo = (id: string) => {
     setBackup(false)

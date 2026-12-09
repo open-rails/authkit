@@ -53,7 +53,7 @@ export function AuthProvider({
   const onChange = useRef(onSessionChange)
   const onUser = useRef(onUserChange)
   const onRegistration = useRef(onRegistered)
-  useEffect(() => {
+  useStartEffect(() => {
     onChange.current = onSessionChange
     onUser.current = onUserChange
     onRegistration.current = onRegistered
@@ -64,7 +64,8 @@ export function AuthProvider({
     [client]
   )
 
-  useEffect(() => {
+  // Subscribe before start() so synchronous or fast boot transitions are never missed.
+  useStartEffect(() => {
     let previous = client.getSnapshot()
     let user = sessionUser(previous)
     return client.subscribe(() => {

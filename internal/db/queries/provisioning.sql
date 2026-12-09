@@ -17,7 +17,7 @@ RETURNING name;
 SELECT * FROM provisioning_targets WHERE issuer = sqlc.arg(issuer) AND name = sqlc.arg(name);
 
 -- name: ProvisioningTargetStatuses :many
-SELECT t.name, t.synced_at, t.reconciled_at, t.last_success_at, t.failing_since, t.last_error,
+SELECT t.name, t.synced_at, t.last_success_at, t.failing_since, t.last_error,
        (SELECT count(DISTINCT c.user_id) FROM provisioning_changes c WHERE c.issuer = t.issuer AND c.target = t.name)::bigint AS backlog
 FROM provisioning_targets t
 WHERE t.issuer = sqlc.arg(issuer) AND t.name = ANY(sqlc.arg(names)::text[])
@@ -40,7 +40,7 @@ UPDATE provisioning_targets SET sync_after = sqlc.arg(after)::uuid
 WHERE issuer = sqlc.arg(issuer) AND name = sqlc.arg(name);
 
 -- name: ProvisioningSyncDone :exec
-UPDATE provisioning_targets SET synced_at = statement_timestamp(), reconciled_at = statement_timestamp()
+UPDATE provisioning_targets SET synced_at = statement_timestamp()
 WHERE issuer = sqlc.arg(issuer) AND name = sqlc.arg(name);
 
 -- name: ProvisioningDueWindow :many
@@ -93,11 +93,6 @@ WHERE t.issuer=sqlc.arg(issuer) AND t.name=sqlc.arg(target) AND NOT EXISTS (
   WHERE issuer = sqlc.arg(issuer) AND target = sqlc.arg(target) AND user_id = sqlc.arg(user_id) AND due_at = sqlc.arg(due_at)
 );
 
--- name: ProvisioningEnqueue :exec
-INSERT INTO provisioning_changes (issuer, target, user_id, tenant_id)
-SELECT sqlc.arg(issuer)::text, sqlc.arg(target)::text, u,t.tenant_id FROM unnest(sqlc.arg(users)::uuid[]) AS u
-CROSS JOIN provisioning_targets t WHERE t.issuer=sqlc.arg(issuer) AND t.name=sqlc.arg(target);
-
 -- name: ProvisioningResources :many
 SELECT * FROM provisioning_resources
 WHERE issuer = sqlc.arg(issuer) AND target = sqlc.arg(target) AND user_id = ANY(sqlc.arg(users)::uuid[]);
@@ -113,53 +108,6 @@ SET remote_id = EXCLUDED.remote_id, state_digest = EXCLUDED.state_digest, synced
 DELETE FROM provisioning_resources
 WHERE issuer = sqlc.arg(issuer) AND target = sqlc.arg(target) AND user_id = sqlc.arg(user_id);
 
--- name: ProvisioningResourcesSeen :exec
--- Reconciliation found these resources at the target; an empty digest makes
--- the next batch replace a drifted one.
-INSERT INTO provisioning_resources (issuer, target, user_id, remote_id, state_digest, seen_at, tenant_id)
-SELECT sqlc.arg(issuer)::text, sqlc.arg(target)::text, s.user_id, s.remote_id, s.state_digest, sqlc.arg(as_of)::timestamptz,t.tenant_id
-FROM unnest(sqlc.arg(users)::uuid[], sqlc.arg(remote_ids)::text[], sqlc.arg(digests)::text[]) AS s(user_id, remote_id, state_digest)
-CROSS JOIN provisioning_targets t WHERE t.issuer=sqlc.arg(issuer) AND t.name=sqlc.arg(target)
-ON CONFLICT (issuer, target, user_id) DO UPDATE
-SET seen_at = EXCLUDED.seen_at, remote_id = EXCLUDED.remote_id, state_digest = EXCLUDED.state_digest;
-
--- name: ProvisioningReconcileBegin :exec
-UPDATE provisioning_targets
-SET reconcile_started_at = sqlc.arg(as_of), reconcile_next_index = 1, reconcile_listed_at = NULL
-WHERE issuer = sqlc.arg(issuer) AND name = sqlc.arg(name);
-
--- name: ProvisioningReconcileAdvance :exec
-UPDATE provisioning_targets SET reconcile_next_index = sqlc.arg(next_index)
-WHERE issuer = sqlc.arg(issuer) AND name = sqlc.arg(name);
-
--- name: ProvisioningReconcileListed :exec
-UPDATE provisioning_targets SET reconcile_listed_at = statement_timestamp()
-WHERE issuer = sqlc.arg(issuer) AND name = sqlc.arg(name);
-
--- name: ProvisioningUnseen :many
--- Resources the reconciliation's listing did not show, older than it: each
--- is asked for by its id.
-SELECT user_id, remote_id FROM provisioning_resources
-WHERE issuer = sqlc.arg(issuer) AND target = sqlc.arg(target)
-  AND (seen_at IS NULL OR seen_at < sqlc.arg(as_of)) AND synced_at < sqlc.arg(as_of)
-ORDER BY user_id
-LIMIT sqlc.arg(max_rows);
-
--- name: ProvisioningReconcileUnlinked :exec
--- Accounts the target receives but holds no resource for, and none is
--- pending for.
-INSERT INTO provisioning_changes (issuer, target, user_id,tenant_id)
-SELECT sqlc.arg(issuer)::text, sqlc.arg(target)::text, u.id,u.tenant_id FROM users u
-JOIN provisioning_targets t ON t.issuer=sqlc.arg(issuer) AND t.name=sqlc.arg(target) AND t.tenant_id=u.tenant_id
-WHERE (NOT t.selected OR EXISTS (SELECT 1 FROM provisioning_selections s WHERE s.issuer=t.issuer AND s.target=t.name AND s.user_id=u.id))
-AND NOT EXISTS (SELECT 1 FROM provisioning_resources r WHERE r.issuer = sqlc.arg(issuer) AND r.target = sqlc.arg(target) AND r.user_id = u.id)
-  AND NOT EXISTS (SELECT 1 FROM provisioning_changes c WHERE c.issuer = sqlc.arg(issuer) AND c.target = sqlc.arg(target) AND c.user_id = u.id);
-
--- name: ProvisioningReconciled :exec
-UPDATE provisioning_targets
-SET reconciled_at = sqlc.arg(as_of), reconcile_started_at = NULL, reconcile_next_index = NULL, reconcile_listed_at = NULL
-WHERE issuer = sqlc.arg(issuer) AND name = sqlc.arg(name);
-
 -- name: ProvisioningTargetFailed :exec
 -- The target could not be reached, or refused a batch: nothing was sent,
 -- and the next run waits until retry_at.
@@ -171,17 +119,18 @@ WHERE issuer = sqlc.arg(issuer) AND name = sqlc.arg(name);
 -- name: ProvisioningTargetRan :exec
 -- A run reached the target. Clean: it accepted everything sent. The target
 -- stays failing while any user's change waits for a retry.
+WITH status AS MATERIALIZED (
+  SELECT (sqlc.arg(clean)::boolean AND NOT EXISTS (
+    SELECT 1 FROM provisioning_changes c
+    WHERE c.issuer = sqlc.arg(issuer) AND c.target = sqlc.arg(name) AND c.attempts > 0
+  )) AS clear
+)
 UPDATE provisioning_targets t
 SET failures = 0, retry_at = NULL,
     last_success_at = CASE WHEN sqlc.arg(clean)::boolean THEN statement_timestamp() ELSE t.last_success_at END,
-    failing_since = CASE
-      WHEN sqlc.arg(clean)::boolean AND NOT EXISTS (
-        SELECT 1 FROM provisioning_changes c WHERE c.issuer = t.issuer AND c.target = t.name AND c.attempts > 0)
-      THEN NULL ELSE COALESCE(t.failing_since, statement_timestamp()) END,
-    last_error = CASE
-      WHEN sqlc.arg(clean)::boolean AND NOT EXISTS (
-        SELECT 1 FROM provisioning_changes c WHERE c.issuer = t.issuer AND c.target = t.name AND c.attempts > 0)
-      THEN NULL ELSE COALESCE(sqlc.narg(last_error), t.last_error) END
+    failing_since = CASE WHEN status.clear THEN NULL ELSE COALESCE(t.failing_since, statement_timestamp()) END,
+    last_error = CASE WHEN status.clear THEN NULL ELSE COALESCE(sqlc.narg(last_error), t.last_error) END
+FROM status
 WHERE t.issuer = sqlc.arg(issuer) AND t.name = sqlc.arg(name);
 
 -- name: ProvisioningSelect :exec

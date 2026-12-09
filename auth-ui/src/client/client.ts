@@ -322,8 +322,11 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   }
   // A refusal that asks this call, sent without a proof, to prove a key: the
   // AuthKit requires DPoP-bound sessions.
-  const asksForSessionKey = async (res: Response): Promise<boolean> => {
-    if (bindSessions || res.status !== 401) return false
+  const asksForSessionKey = async (
+    res: Response,
+    proved = bindSessions
+  ): Promise<boolean> => {
+    if (proved || res.status !== 401) return false
     const err = await readAuthKitError(res.clone()).catch(() => null)
     if (err?.code !== "sender_proof_required") return false
     bindSessions = true
@@ -490,10 +493,12 @@ export function createAuthClient(options: AuthClientOptions = {}) {
 
   const refreshOnce = async (gen: number): Promise<boolean> => {
     const current = session.status === "authenticated" ? session : null
+    let coldProbe = false
     // Every session is bound to this browser's key: with neither the key nor
     // a hint there is nothing to restore, so the page is signed out at once.
     // The restore still goes out: its answer issues the device cookie that
-    // AuthKit's sign-in limits know this browser by.
+    // AuthKit's sign-in limits know this browser by. Skip creating a DPoP key
+    // for this probe so subsequent anonymous visits keep the fast path.
     if (
       !current &&
       session.status === "loading" &&
@@ -502,13 +507,15 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       !(await hasDPoPKey(sessionKeyName)) &&
       gen === generation &&
       session.status === "loading"
-    )
+    ) {
+      coldProbe = true
       publishAnonymous("initial")
+    }
     const body: Rec = { grant_type: "refresh_token" }
     const stored = storage?.get()
     if (stored) body.refresh_token = stored
     const target = url(baseUrl, "/token")
-    const post = () =>
+    const post = (prove: boolean) =>
       withServerNonce(nonces, target, async () =>
         cookieFetch(target, {
           method: "POST",
@@ -516,17 +523,17 @@ export function createAuthClient(options: AuthClientOptions = {}) {
           headers: {
             "Content-Type": "application/json",
             Accept: "application/json",
-            ...(needsProof(null)
-              ? await credentialHeaders("POST", target, null)
-              : {}),
+            ...(prove ? await credentialHeaders("POST", target, null) : {}),
           },
           body: JSON.stringify(body),
         })
       )
+    const proveInitial = !coldProbe && needsProof(null)
     let res: Response
     try {
-      res = await post()
-      if (await asksForSessionKey(res)) res = await post()
+      res = await post(proveInitial)
+      if (!coldProbe && (await asksForSessionKey(res, proveInitial)))
+        res = await post(true)
     } catch {
       if (gen === generation) backoff(gen)
       return false
@@ -536,8 +543,9 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       const err = await readAuthKitError(res)
       if (gen !== generation) return false
       if (
-        [400, 401, 403].includes(res.status) &&
-        TERMINAL_REFRESH.has(err.code as AuthErrorCode)
+        (coldProbe && err.code === "sender_proof_required") ||
+        ([400, 401, 403].includes(res.status) &&
+          TERMINAL_REFRESH.has(err.code as AuthErrorCode))
       )
         endRefresh(current, null)
       else backoff(gen, err.retryAfterSeconds)
@@ -600,6 +608,8 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     }
   }
 
+  const readyWaiters = new Set<() => void>()
+
   const refresher = createRefresher({
     leadMs,
     refresh: () => refresh(),
@@ -613,6 +623,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     onStop: () => {
       if (typeof window !== "undefined")
         window.removeEventListener("storage", onStorage)
+      for (const settle of [...readyWaiters]) settle()
     },
   })
 
@@ -620,18 +631,38 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   // until the returned stop. Counted: every provider may start and stop it.
   const start = (): (() => void) => refresher.start()
 
+  const abortError = (signal: AbortSignal) =>
+    signal.reason !== undefined
+      ? signal.reason
+      : new DOMException("Aborted", "AbortError")
+
   // Resolves once a started client's restore has settled, so a request made
   // while the page loads carries the restored session instead of none.
-  const ready = (): Promise<void> => {
+  const ready = (signal?: AbortSignal | null): Promise<void> => {
+    if (signal?.aborted) return Promise.reject(abortError(signal))
     if (!refresher.running() || session.status !== "loading")
       return Promise.resolve()
-    return new Promise((resolve) => {
-      const settled = () => {
-        if (session.status === "loading") return
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
         listeners.delete(settled)
+        readyWaiters.delete(finish)
+        signal?.removeEventListener("abort", onAbort)
+      }
+      const finish = () => {
+        cleanup()
         resolve()
       }
+      const settled = () => {
+        if (session.status === "loading") return
+        finish()
+      }
+      const onAbort = () => {
+        cleanup()
+        reject(abortError(signal!))
+      }
       listeners.add(settled)
+      readyWaiters.add(finish)
+      signal?.addEventListener("abort", onAbort, { once: true })
     })
   }
 
@@ -708,7 +739,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         credentials: "same-origin",
       })
     }
-    return proves ? withServerNonce(nonces, target, go) : go()
+    return proves ? withServerNonce(nonces, target, go, method) : go()
   }
 
   // One AuthKit call. Throws AuthKitError; an empty body resolves undefined.
@@ -729,7 +760,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     const target = url(baseUrl, path, opts.query)
     const explicit = opts.bearer !== undefined
     if (!explicit) {
-      await ready()
+      await ready(opts.signal)
       checkRequestOwner(owner)
     }
     if (
@@ -799,12 +830,20 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         return doFetch(req, { ...init, headers })
       }
       if (!token || !needsProof(token)) return go(source)
+      const method = (
+        init.method ?? (source instanceof Request ? source.method : "GET")
+      ).toUpperCase()
       // A Request's body is read once: each send takes a copy.
-      return withServerNonce(nonces, target, () =>
-        go(source instanceof Request ? source.clone() : source)
+      return withServerNonce(
+        nonces,
+        target,
+        () => go(source instanceof Request ? source.clone() : source),
+        method
       )
     }
-    await ready()
+    await ready(
+      init.signal ?? (input instanceof Request ? input.signal : undefined)
+    )
     checkRequestOwner(owner)
     const requestGeneration = owner.generation
     const bearer = accessToken()
@@ -920,26 +959,41 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   }
 
   const signOut = async (): Promise<void> => {
+    const wasLoading = session.status === "loading"
     const bearer = accessToken()
     clear("signed_out")
-    if (!bearer) return
+    if (!bearer && !wasLoading) return
+    const gen = generation
     const target = url(baseUrl, "/logout")
     const logout = (headers: Record<string, string>) =>
       doFetch(target, { method: "DELETE", credentials: "include", headers })
-    const done = (
-      needsProof(bearer)
-        ? withServerNonce(nonces, target, async () =>
-            logout(await credentialHeaders("DELETE", target, bearer))
-          )
-        : logout(plainHeaders(bearer))
-    ).then(
-      () => undefined,
-      () => undefined // local sign-out already happened
-    )
+    const shouldDeleteKey = bearer ? boundToken(bearer) : bindSessions
+    const done: Promise<void> = (async () => {
+      try {
+        if (bearer) {
+          if (needsProof(bearer))
+            await withServerNonce(nonces, target, async () =>
+              logout(await credentialHeaders("DELETE", target, bearer))
+            )
+          else await logout(plainHeaders(bearer))
+        } else {
+          const hasKey = bindSessions && (await hasDPoPKey(sessionKeyName))
+          if (hasKey)
+            await withServerNonce(nonces, target, async () =>
+              logout(await credentialHeaders("DELETE", target, null))
+            )
+          else await logout({})
+        }
+      } catch {
+        // local sign-out already happened
+      }
+      if (shouldDeleteKey && gen === generation)
+        await deleteDPoPKey(sessionKeyName)
+    })().finally(() => {
+      if (signingOut === done) signingOut = null
+    })
     signingOut = done
     await done
-    if (signingOut === done) signingOut = null
-    if (boundToken(bearer)) await deleteDPoPKey(sessionKeyName)
   }
 
   // --- OIDC ------------------------------------------------------------------
@@ -1767,6 +1821,22 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         query: { group_id: input.groupId, direct: input.direct },
       }),
 
+    // The caller's role and concrete permissions in up to 20 groups at once.
+    getPermissionsBatch: async (
+      groupIds: readonly string[],
+      opts: { direct?: boolean; signal?: AbortSignal } = {}
+    ): Promise<{ groups: Record<string, PermissionSet> }> =>
+      groupIds.length === 0
+        ? { groups: {} }
+        : request<{ groups: Record<string, PermissionSet> }>(
+            "GET",
+            "/me/permissions/batch",
+            {
+              signal: opts.signal,
+              query: { group_id: groupIds, direct: opts.direct },
+            }
+          ),
+
     // Public profiles, signed in or not: in request order, at most 100;
     // unknown ids are absent and deleted accounts are tombstones.
     getUsers: async (
@@ -1800,6 +1870,8 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       request<Membership>("POST", "/invitations/redeem", { body: { code } }),
 
     // Needs a recent sign-in (step_up_required otherwise); the session ends.
+    // The DPoP key is kept so the caller can still read its tombstone with the
+    // existing token (AK-UI-07).
     deleteAccount: async () => {
       await request<void>("DELETE", "/me")
       clear("signed_out")

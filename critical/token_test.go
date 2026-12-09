@@ -232,7 +232,7 @@ func TestCriticalTokenProfiles(t *testing.T) {
 		noError(t, v.AddIssuer(authtest.Issuer, []string{authtest.Issuer}, options))
 		u := f.user(t)
 		// A bearer token: this verifier checks keys, not proofs.
-		minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+		minted, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
 		noError(t, err)
 		original := minted.Value
 		_, err = v.Verify(t.Context(), original)
@@ -286,7 +286,7 @@ func TestCriticalTokenProfiles(t *testing.T) {
 		}
 		claims, err := verifyToken(t, f.auth, session.AccessToken)
 		noError(t, err)
-		noError(t, f.auth.RevokeSession(t.Context(), iam.SystemIdentity(), u.ID, claims.SessionID))
+		noError(t, f.auth.Sessions().Revoke(t.Context(), iam.SystemIdentity(), u.ID, claims.SessionID))
 		_, err = f.auth.VerifyIDToken(t.Context(), raw)
 		if !errors.Is(err, iam.ErrInvalidIDToken) {
 			t.Fatalf("ID-token outlived its sign-in: %v", err)
@@ -298,13 +298,13 @@ func TestCriticalTokenProfiles(t *testing.T) {
 		cl, err := verifyToken(t, f.auth, session.AccessToken)
 		noError(t, err)
 		for _, field := range []string{"sub", "sid", "auth_time", "permissions", "tenant_id"} {
-			_, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{SessionID: cl.SessionID, Claims: map[string]any{field: "forged"}})
+			_, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{SessionID: cl.SessionID, Claims: map[string]any{field: "forged"}})
 			e, ok := iam.AsError(err)
 			if !ok || e.Code() != "invalid_request" {
 				t.Fatalf("reserved claim%s accepted: %v", field, err)
 			}
 		}
-		mint, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{SessionID: cl.SessionID, Claims: map[string]any{"critical_trace": "known-host-value"}})
+		mint, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{SessionID: cl.SessionID, Claims: map[string]any{"critical_trace": "known-host-value"}})
 		noError(t, err)
 		v := verify.NewVerifier()
 		defer v.Close()
@@ -315,11 +315,11 @@ func TestCriticalTokenProfiles(t *testing.T) {
 			t.Fatal("host mint lost its independent custom claim or changed identity")
 		}
 		g, _, _ := f.ownedGroup(t)
-		_, err = f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{Group: iam.GroupByID(g.ID), TTL: 24 * time.Hour})
+		_, err = f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{Group: iam.GroupByID(g.ID), TTL: 24 * time.Hour})
 		if e, ok := iam.AsError(err); !ok || e.Code() != "invalid_request" {
 			t.Fatalf("oversized group lifetime accepted: %v", err)
 		}
-		bound, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{Group: iam.GroupByID(g.ID), TTL: 15 * time.Minute})
+		bound, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{Group: iam.GroupByID(g.ID), TTL: 15 * time.Minute})
 		noError(t, err)
 		if bound.ExpiresAt.After(time.Now().Add(15*time.Minute + time.Second)) {
 			t.Fatal("group-bound mint exceeded its documented lifetime cap")
@@ -368,7 +368,7 @@ func TestCriticalTokenProfiles(t *testing.T) {
 		// whether discovered or named, and never dialed.
 		runtime := newFixture(t, authtest.WithConfig(func(c *authkit.Config) { c.Resource = authkit.ResourceConfig{ID: resource} }))
 		group, _, _ := runtime.ownedGroup(t)
-		_, err = runtime.auth.UpsertRemoteApplication(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), iam.RemoteApplication{Issuer: issuer.URL, Enabled: true, Mode: iam.RemoteApplicationModeJWKS})
+		_, err = runtime.auth.RemoteApps().Upsert(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), iam.RemoteApplication{Issuer: issuer.URL, Enabled: true, Mode: iam.RemoteApplicationModeJWKS})
 		noError(t, err)
 		before := fetched.Load()
 		err = authenticate(runtime)
@@ -378,7 +378,7 @@ func TestCriticalTokenProfiles(t *testing.T) {
 		if fetched.Load() != before {
 			t.Fatal("an application registered at run time made AuthKit dial a private address")
 		}
-		_, err = runtime.auth.UpsertRemoteApplication(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), iam.RemoteApplication{Issuer: "https://named-private.example", JWKSURI: issuer.URL + "/jwks", Enabled: true, Mode: iam.RemoteApplicationModeJWKS})
+		_, err = runtime.auth.RemoteApps().Upsert(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), iam.RemoteApplication{Issuer: "https://named-private.example", JWKSURI: issuer.URL + "/jwks", Enabled: true, Mode: iam.RemoteApplicationModeJWKS})
 		if !errors.Is(err, iam.ErrInvalidRemoteApplication) {
 			t.Fatalf("a private jwks_uri registered at run time = %v, want refused", err)
 		}
@@ -400,7 +400,7 @@ func TestCriticalTokenProfiles(t *testing.T) {
 			config.Tune(c, func(tn *config.Tuning) { tn.PrivateNetworkJWKS = true })
 		}))
 		group, _, _ := g.ownedGroup(t)
-		_, err := g.auth.UpsertRemoteApplication(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), iam.RemoteApplication{Issuer: issuer.URL, Enabled: true, Mode: iam.RemoteApplicationModeJWKS})
+		_, err := g.auth.RemoteApps().Upsert(t.Context(), iam.SystemIdentity(), iam.GroupByID(group.ID), iam.RemoteApplication{Issuer: issuer.URL, Enabled: true, Mode: iam.RemoteApplicationModeJWKS})
 		noError(t, err)
 		private, err := rsa.GenerateKey(rand.Reader, 2048)
 		noError(t, err)

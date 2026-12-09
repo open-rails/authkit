@@ -271,24 +271,6 @@ func (q *Queries) GroupUserAssignmentsForGroups(ctx context.Context, arg GroupUs
 	return items, nil
 }
 
-const groupUserHasRole = `-- name: GroupUserHasRole :one
-SELECT EXISTS(SELECT 1 FROM group_user_roles
-  WHERE permission_group_id = $1::uuid AND user_id = $2::uuid AND role = $3::text)::boolean
-`
-
-type GroupUserHasRoleParams struct {
-	GroupID string
-	UserID  string
-	Role    string
-}
-
-func (q *Queries) GroupUserHasRole(ctx context.Context, arg GroupUserHasRoleParams) (bool, error) {
-	row := q.db.QueryRow(ctx, groupUserHasRole, arg.GroupID, arg.UserID, arg.Role)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const groupUserRoleCounts = `-- name: GroupUserRoleCounts :many
 SELECT pg.persona, r.role, count(*)::bigint AS n
 FROM group_user_roles r JOIN permission_groups pg ON pg.id = r.permission_group_id

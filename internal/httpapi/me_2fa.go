@@ -8,6 +8,7 @@ import (
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/ratelimit"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -32,15 +33,15 @@ func (s *Service) handleMe2FASetupPOST(w http.ResponseWriter, r *http.Request) {
 	// Anti-spam velocity on the code-sending starts (authkit owns velocity).
 	switch {
 	case method == "sms" && strings.HasPrefix(phone, "+"):
-		if s.rateLimited(w, r, RL2FASetupSMS) || s.rateLimitedByIdentifier(w, r, RL2FASetupSMS, contact.NormalizePhone(phone)) {
+		if s.rateLimited(w, r, ratelimit.RL2FASetupSMS) || s.rateLimitedByIdentifier(w, r, ratelimit.RL2FASetupSMS, contact.NormalizePhone(phone)) {
 			return
 		}
 	case method == "totp":
-		if s.rateLimited(w, r, RL2FASetupTOTP) {
+		if s.rateLimited(w, r, ratelimit.RL2FASetupTOTP) {
 			return
 		}
 	case method == "email":
-		if s.rateLimited(w, r, RL2FASetupEmail) || s.rateLimitedByIdentifier(w, r, RL2FASetupEmail, claims.UserID) {
+		if s.rateLimited(w, r, ratelimit.RL2FASetupEmail) || s.rateLimitedByIdentifier(w, r, ratelimit.RL2FASetupEmail, claims.UserID) {
 			return
 		}
 	}

@@ -43,7 +43,10 @@ function loadWidgets(provider: string): Promise<Widgets> {
       el.onload = () => {
         const widgets = ready()
         if (widgets) resolve(widgets)
-        else reject(new Error(`${provider} did not load`))
+        else {
+          loading.delete(provider)
+          reject(new Error(`${provider} did not load`))
+        }
       }
       el.onerror = () => {
         loading.delete(provider)
@@ -86,20 +89,26 @@ export function Captcha() {
       if (token) w.resolve(token)
       else w.reject(err ?? new Error("captcha failed"))
     }
-    const mounted = loadWidgets(provider).then((loaded) => {
-      if (gone) return
-      widgets = loaded
-      id = loaded.render(el, {
-        sitekey: siteKey,
-        ...(provider === "turnstile"
-          ? { execution: "execute", appearance: "interaction-only" }
-          : { size: "invisible" }),
-        callback: (token: string) => settle(token),
-        "error-callback": () => settle(null),
-        "expired-callback": () => settle(null),
-        "close-callback": () => settle(null),
+    const mounted = loadWidgets(provider)
+      .then((loaded) => {
+        if (gone) return
+        widgets = loaded
+        id = loaded.render(el, {
+          sitekey: siteKey,
+          ...(provider === "turnstile"
+            ? { execution: "execute", appearance: "interaction-only" }
+            : { size: "invisible" }),
+          callback: (token: string) => settle(token),
+          "error-callback": () => settle(null),
+          "expired-callback": () => settle(null),
+          "close-callback": () => settle(null),
+        })
       })
-    })
+      .catch(() => {
+        // Handled when source() checks widgets/id; delete failed cache entry
+        // so a subsequent mount can retry loading the script.
+        loading.delete(provider)
+      })
     const source = async (): Promise<string> => {
       await mounted
       if (!widgets || id === undefined) throw new Error("captcha unavailable")

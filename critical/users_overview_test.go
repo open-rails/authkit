@@ -32,7 +32,7 @@ func on(t *testing.T, m iam.UserMetrics, date time.Time) iam.UserDay {
 
 func (f *fixture) metrics(t *testing.T, from, to time.Time) iam.UserMetrics {
 	t.Helper()
-	m, err := f.auth.UserMetrics(t.Context(), iam.UserMetricsQuery{From: from, To: to})
+	m, err := f.auth.Users().Metrics(t.Context(), iam.UserMetricsQuery{From: from, To: to})
 	noError(t, err)
 	return m
 }
@@ -150,7 +150,7 @@ func TestCriticalUsersOverview(t *testing.T) {
 		f := newFixture(t)
 		today := utcDate(time.Now())
 		staff, member := f.user(t), f.user(t)
-		_, err := f.auth.SetGroupRole(t.Context(), iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(staff.ID), f.rootReader)
+		_, err := f.auth.Groups().SetRole(t.Context(), iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(staff.ID), f.rootReader)
 		noError(t, err)
 		session := f.signIn(t, staff)
 		f.signIn(t, member)
@@ -230,7 +230,7 @@ func TestCriticalUsersOverview(t *testing.T) {
 		}
 
 		// Purging an account takes its activity.
-		rows, err := f.auth.PurgeUsers(t.Context(), []string{gone.ID})
+		rows, err := f.auth.Users().Purge(t.Context(), []string{gone.ID})
 		goodBatch(t, rows, err)
 		f.purged(t, gone.ID)
 		if got := on(t, f.metrics(t, today, today), today).Active; got != 1 {

@@ -41,6 +41,29 @@ func (q *Queries) EphemeralConsume(ctx context.Context, key string) ([]byte, err
 	return value, err
 }
 
+const ephemeralCreateIfAbsent = `-- name: EphemeralCreateIfAbsent :execrows
+INSERT INTO ephemeral_kv AS kv (key, value, expires_at)
+VALUES ($1, $2, now() + $3::bigint * interval '1 microsecond')
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at
+WHERE kv.expires_at <= now()
+`
+
+type EphemeralCreateIfAbsentParams struct {
+	Key   string
+	Value []byte
+	TtlUs int64
+}
+
+// Writes value only while key is absent or expired. No row means another writer
+// already holds a live value.
+func (q *Queries) EphemeralCreateIfAbsent(ctx context.Context, arg EphemeralCreateIfAbsentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, ephemeralCreateIfAbsent, arg.Key, arg.Value, arg.TtlUs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const ephemeralDelete = `-- name: EphemeralDelete :exec
 DELETE FROM ephemeral_kv WHERE key = $1
 `
@@ -125,28 +148,26 @@ func (q *Queries) EphemeralSet(ctx context.Context, arg EphemeralSetParams) erro
 }
 
 const ephemeralSwap = `-- name: EphemeralSwap :execrows
-INSERT INTO ephemeral_kv AS kv (key, value, expires_at)
-VALUES ($1, $2, now() + $3::bigint * interval '1 microsecond')
-ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at
-WHERE (kv.expires_at > now() AND kv.value = $4)
-   OR (kv.expires_at <= now() AND octet_length($4) = 0)
+UPDATE ephemeral_kv
+SET value = $1, expires_at = now() + $2::bigint * interval '1 microsecond'
+WHERE key = $3 AND expires_at > now() AND value = $4
 `
 
 type EphemeralSwapParams struct {
-	Key      string
 	Value    []byte
 	TtlUs    int64
+	Key      string
 	Expected []byte
 }
 
-// Writes value only while key still holds expected (an empty expected: while
-// key is absent or expired), so concurrent read-modify-writes of one record
-// never lose an update. No row means another writer came first.
+// Writes value only while key exists, is unexpired, and still holds expected,
+// so concurrent read-modify-writes never lose an update or resurrect a deleted
+// key. No row means another writer came first or the key is gone.
 func (q *Queries) EphemeralSwap(ctx context.Context, arg EphemeralSwapParams) (int64, error) {
 	result, err := q.db.Exec(ctx, ephemeralSwap,
-		arg.Key,
 		arg.Value,
 		arg.TtlUs,
+		arg.Key,
 		arg.Expected,
 	)
 	if err != nil {

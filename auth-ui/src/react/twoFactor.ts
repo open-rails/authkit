@@ -91,6 +91,7 @@ export function useTwoFactorSettings(options: GuardOptions = {}) {
             makeDefault: input.makeDefault,
             destination: setup.destination,
           })
+        return true
       }),
     [client, guard, run]
   )

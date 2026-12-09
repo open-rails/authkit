@@ -130,7 +130,7 @@ export function RegisterForm(props: RegisterFormProps) {
   )
 }
 
-type Check = { key: string; out: Availability }
+type Check = { key: string; out: Availability | null }
 type Status = "checking" | "available" | { code: string } | null
 
 // Only the username is checked as you type: the server never says whether an
@@ -144,21 +144,27 @@ function useAvailability(register: RegisterController, username: string) {
 
   useEffect(() => {
     if (key === "{}") return
+    let cancelled = false
     const timer = setTimeout(async () => {
       const out = await checkAvailability(JSON.parse(key))
-      if (out) setCheck({ key, out })
+      if (!cancelled) setCheck({ key, out })
     }, 400)
-    return () => clearTimeout(timer)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [key, checkAvailability])
 
-  const current = check?.key === key ? check.out : null
+  const settled = check?.key === key
+  const current = settled ? check.out : null
   const status = (
     asked: boolean,
     field: AvailabilityField | null | undefined,
     fallback: string
   ): Status => {
     if (!asked) return null
-    if (!current) return "checking"
+    if (!settled) return "checking"
+    if (!current) return null
     if (!field || field.available) return "available"
     return { code: field.error || fallback }
   }
@@ -190,17 +196,18 @@ function StatusIcon({ status }: { status: Status }) {
   )
 }
 
-function generatePassword(): string {
+function generatePassword(minLength?: number): string {
   const sets = [
     "abcdefghijkmnopqrstuvwxyz",
     "ABCDEFGHJKLMNPQRSTUVWXYZ",
     "23456789",
     "!@#$%^&*-_",
   ]
+  const target = Math.max(16, minLength ?? 16)
   const all = sets.join("")
   const rand = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n
   const chars = sets.map((s) => s[rand(s.length)])
-  while (chars.length < 16) chars.push(all[rand(all.length)])
+  while (chars.length < target) chars.push(all[rand(all.length)])
   for (let i = chars.length - 1; i > 0; i--) {
     const j = rand(i + 1)
     ;[chars[i], chars[j]] = [chars[j], chars[i]]
@@ -365,7 +372,7 @@ function RegisterFields({
               aria-label={t("fields.generatePassword")}
               title={t("fields.generatePassword")}
               onClick={() => {
-                setPassword(generatePassword())
+                setPassword(generatePassword(capabilities?.password.min_length))
                 setRevealed(true)
               }}
             >
@@ -421,9 +428,10 @@ function VerifyRegistration({ register }: { register: RegisterController }) {
   }
   const resend = async () => {
     setResent(false)
-    await register.resend()
-    setResent(true)
-    cooldown.start()
+    if (await register.resend()) {
+      setResent(true)
+      cooldown.start()
+    }
   }
 
   if (abandoning)

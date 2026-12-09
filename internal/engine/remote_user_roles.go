@@ -133,7 +133,7 @@ func (s *Engine) RemoteUserRoles(ctx context.Context, ref iam.GroupRef) ([]iam.R
 	if err := s.requirePG(); err != nil {
 		return nil, err
 	}
-	g, err := s.resolveGroup(ctx, s.groupStore(), ref)
+	g, err := s.viewGroup(ctx, s.groupStore(), ref)
 	if err != nil {
 		return nil, err
 	}

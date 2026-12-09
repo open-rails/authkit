@@ -47,7 +47,7 @@ func TestCriticalHTTPAdmission(t *testing.T) {
 		owner := iam.UserSubject(target.ID)
 		var oauthPersona iam.Persona
 		noError(t, oauthPersona.UnmarshalText([]byte("oauthshop")))
-		oauthGroup, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: oauthPersona, Owner: &owner})
+		oauthGroup, err := f.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: oauthPersona, Owner: &owner})
 		noError(t, err)
 		outsider := f.user(t)
 		session := f.signIn(t, outsider)
@@ -58,7 +58,7 @@ func TestCriticalHTTPAdmission(t *testing.T) {
 		revoked := f.signIn(t, outsider)
 		claims, err := verifyToken(t, f.auth, revoked.AccessToken)
 		noError(t, err)
-		noError(t, f.auth.RevokeSession(t.Context(), iam.SystemIdentity(), outsider.ID, claims.SessionID))
+		noError(t, f.auth.Sessions().Revoke(t.Context(), iam.SystemIdentity(), outsider.ID, claims.SessionID))
 		// Every mounted route is probed by the tier it declares (api/openapi.json
 		// pins each route's tier): a route added without its gate fails here.
 		param := regexp.MustCompile(`\{[a-z_]+\}`)
@@ -161,7 +161,7 @@ func TestCriticalHTTPAdmission(t *testing.T) {
 		// Known valid controls prevent blanket refusal from satisfying the matrix.
 		f.call(t, "GET", "/me", session.AccessToken, nil).want(t, 200, "")
 		f.call(t, "PATCH", "/me", session.AccessToken, map[string]string{"preferred_language": "en"}).want(t, 200, "")
-		user, err := f.auth.User(t.Context(), iam.UserByID(target.ID))
+		user, err := f.auth.Users().Get(t.Context(), iam.UserByID(target.ID))
 		noError(t, err)
 		if user.DeletedAt != nil || user.Ban != nil {
 			t.Fatal("unauthorized directory operations changed their target")

@@ -85,7 +85,7 @@ func (f *fixture) setup(t *testing.T, token, email, username string) response {
 // rootRole is the role account id holds on root, if any.
 func (f *fixture) rootRole(t *testing.T, id string) iam.Role {
 	t.Helper()
-	roles, err := f.auth.GroupRoles(t.Context(), iam.RootGroup(), []iam.Subject{iam.UserSubject(id)})
+	roles, err := f.auth.Groups().Roles(t.Context(), iam.RootGroup(), []iam.Subject{iam.UserSubject(id)})
 	noError(t, err)
 	return roles[iam.UserSubject(id)]
 }
@@ -93,7 +93,7 @@ func (f *fixture) rootRole(t *testing.T, id string) iam.Role {
 // noAccount fails unless no account holds email.
 func (f *fixture) noAccount(t *testing.T, email string) {
 	t.Helper()
-	if _, err := f.auth.User(t.Context(), iam.UserByEmail(email)); !errors.Is(err, iam.ErrUserNotFound) {
+	if _, err := f.auth.Users().Get(t.Context(), iam.UserByEmail(email)); !errors.Is(err, iam.ErrUserNotFound) {
 		t.Errorf("an account holds %s: %v", email, err)
 	}
 }
@@ -128,7 +128,7 @@ func TestCriticalFirstAdministrator(t *testing.T) {
 		// factor before any session exists.
 		const email = "first-owner@example.com"
 		enroll := enrollmentToken(t, f.setup(t, token, email, "firstowner"))
-		owner, err := f.auth.User(t.Context(), iam.UserByEmail(email))
+		owner, err := f.auth.Users().Get(t.Context(), iam.UserByEmail(email))
 		noError(t, err)
 		if owner.EmailVerified {
 			t.Error("setup proved an address nobody proved")
@@ -176,7 +176,7 @@ func TestCriticalFirstAdministrator(t *testing.T) {
 
 		// Once anyone holds a root role, Start's link creates nobody.
 		staff := f.user(t)
-		_, err := f.auth.SetGroupRole(t.Context(), iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(staff.ID), f.rootReader)
+		_, err := f.auth.Groups().SetRole(t.Context(), iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(staff.ID), f.rootReader)
 		noError(t, err)
 		f.setup(t, live, "late-owner@example.com", "lateowner").want(t, http.StatusNotFound, "setup_link_invalid")
 		f.noAccount(t, "late-owner@example.com")
@@ -224,7 +224,7 @@ func TestCriticalFirstAdministrator(t *testing.T) {
 		}
 		owners := 0
 		for _, name := range []string{"breakglassa", "breakglassb"} {
-			u, err := f.auth.User(t.Context(), iam.UserByEmail(name+"@example.com"))
+			u, err := f.auth.Users().Get(t.Context(), iam.UserByEmail(name+"@example.com"))
 			if errors.Is(err, iam.ErrUserNotFound) {
 				continue
 			}

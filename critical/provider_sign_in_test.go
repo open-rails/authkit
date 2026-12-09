@@ -117,7 +117,7 @@ func TestCriticalProviderSignIn(t *testing.T) {
 		replayed.Nonce = "another sign-in's nonce"
 		r := callback(t, url.Values{"state": {request.State}, "code": {idp.Code(stranger, replayed)}}, cookies, true)
 		r.expect(t, http.StatusUnauthorized, "oidc_exchange_failed")
-		if _, err := f.auth.User(t.Context(), iam.UserByEmail(stranger.Email)); !errors.Is(err, iam.ErrUserNotFound) {
+		if _, err := f.auth.Users().Get(t.Context(), iam.UserByEmail(stranger.Email)); !errors.Is(err, iam.ErrUserNotFound) {
 			t.Errorf("a refused ID token made an account: %v", err)
 		}
 		// The same flow with its own nonce signs in.

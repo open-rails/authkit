@@ -30,20 +30,23 @@ var _ TransactionalUserInfo = remoteUserLookup{}
 // else's) and its username, which is also its name. A deleted, unknown or
 // malformed id is absent; search matches the verified email or username,
 // ignoring case, and query is literal text.
-func (a *Client) UserInfo() userinfo.Lookup { return userLookup{a} }
+func (a *Client) UserInfo() userinfo.Lookup { return userLookup{&a.scope} }
 
-type userLookup struct{ client *Client }
+// UserInfo is Client.UserInfo scoped to this TenantClient.
+func (t *TenantClient) UserInfo() userinfo.Lookup { return userLookup{&t.scope} }
+
+type userLookup struct{ scope *clientScope }
 
 func (l userLookup) Get(ctx context.Context, ids []string) (map[string]userinfo.User, error) {
-	return l.client.engine.UserInfo(l.client.operationContext(ctx), ids)
+	return l.scope.engine.UserInfo(l.scope.operationContext(ctx), ids)
 }
 
 func (l userLookup) GetTx(ctx context.Context, tx pgx.Tx, ids []string) (map[string]userinfo.User, error) {
-	return l.client.engine.UserInfoTx(l.client.operationContext(ctx), tx, ids)
+	return l.scope.engine.UserInfoTx(l.scope.operationContext(ctx), tx, ids)
 }
 
 func (l userLookup) Search(ctx context.Context, query string, limit int) ([]userinfo.User, error) {
-	return l.client.engine.SearchUserInfo(l.client.operationContext(ctx), query, limit)
+	return l.scope.engine.SearchUserInfo(l.scope.operationContext(ctx), query, limit)
 }
 
 // RemoteUserInfo is the group ref's directory of the remote application
@@ -55,18 +58,23 @@ func (l userLookup) Search(ctx context.Context, query string, limit int) ([]user
 // directory can be read only with no tenant selected; it is not membership in
 // a fixed tenant. Such a mismatch returns iam.ErrTenantMismatch.
 func (a *Client) RemoteUserInfo(ref iam.GroupRef, issuer string) userinfo.Lookup {
-	return remoteUserLookup{a, ref, issuer}
+	return remoteUserLookup{&a.scope, ref, issuer}
+}
+
+// RemoteUserInfo is Client.RemoteUserInfo scoped to this TenantClient.
+func (t *TenantClient) RemoteUserInfo(ref iam.GroupRef, issuer string) userinfo.Lookup {
+	return remoteUserLookup{&t.scope, ref, issuer}
 }
 
 type remoteUserLookup struct {
-	client *Client
+	scope  *clientScope
 	ref    iam.GroupRef
 	issuer string
 }
 
 // group is the live group the lookup reads, "" for none.
 func (l remoteUserLookup) group(ctx context.Context) (string, error) {
-	g, err := l.client.Group(ctx, l.ref)
+	g, err := l.scope.engine.Group(l.scope.groupContext(ctx), l.ref)
 	switch {
 	case errors.Is(err, iam.ErrGroupNotFound):
 		return "", nil
@@ -83,11 +91,11 @@ func (l remoteUserLookup) Get(ctx context.Context, ids []string) (map[string]use
 	if err != nil || g == "" {
 		return map[string]userinfo.User{}, err
 	}
-	return l.client.engine.RemoteUserInfo(l.client.operationContext(ctx), g, l.issuer, ids)
+	return l.scope.engine.RemoteUserInfo(l.scope.operationContext(ctx), g, l.issuer, ids)
 }
 
 func (l remoteUserLookup) GetTx(ctx context.Context, tx pgx.Tx, ids []string) (map[string]userinfo.User, error) {
-	return l.client.engine.RemoteUserInfoTx(l.client.operationContext(ctx), tx, l.ref, l.issuer, ids)
+	return l.scope.engine.RemoteUserInfoTx(l.scope.operationContext(ctx), tx, l.ref, l.issuer, ids)
 }
 
 func (l remoteUserLookup) Search(ctx context.Context, query string, limit int) ([]userinfo.User, error) {
@@ -98,5 +106,5 @@ func (l remoteUserLookup) Search(ctx context.Context, query string, limit int) (
 	if err != nil || g == "" {
 		return []userinfo.User{}, err
 	}
-	return l.client.engine.SearchRemoteUserInfo(l.client.operationContext(ctx), g, l.issuer, query, limit)
+	return l.scope.engine.SearchRemoteUserInfo(l.scope.operationContext(ctx), g, l.issuer, query, limit)
 }

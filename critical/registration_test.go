@@ -53,7 +53,7 @@ func TestCriticalRegistration(t *testing.T) {
 		for i, address := range []string{"pending-unproven@example.com", "+12025550179"} {
 			name := fmt.Sprintf("pendingunproven%d", i)
 			g.register(t, address, name).want(t, http.StatusAccepted, "")
-			_, err := g.auth.User(t.Context(), iam.UserByUsername(name))
+			_, err := g.auth.Users().Get(t.Context(), iam.UserByUsername(name))
 			if !errors.Is(err, iam.ErrUserNotFound) {
 				t.Fatalf("registration created an account before proof: %v", err)
 			}
@@ -64,13 +64,13 @@ func TestCriticalRegistration(t *testing.T) {
 			if out.Status != "verification_required" || out.Tokens != nil || out.Verification == nil {
 				t.Fatalf("pending sign-up skipped proof: %s", r.body)
 			}
-			_, err = g.auth.User(t.Context(), iam.UserByUsername(name))
+			_, err = g.auth.Users().Get(t.Context(), iam.UserByUsername(name))
 			if !errors.Is(err, iam.ErrUserNotFound) {
 				t.Fatalf("pending sign-in created an account before proof: %v", err)
 			}
 			message := g.out.Last(t, iam.MessageVerification, address)
 			r = g.confirmCode(t, "/verify/confirm", "", codeProof{message, out.Verification.Challenge})
-			u, err := g.auth.User(t.Context(), iam.UserByUsername(name))
+			u, err := g.auth.Users().Get(t.Context(), iam.UserByUsername(name))
 			noError(t, err)
 			tokensFrom(t, r, u.ID)
 			if i == 0 && !u.EmailVerified || i == 1 && !u.PhoneVerified {
@@ -130,7 +130,7 @@ func TestCriticalRegistration(t *testing.T) {
 			t.Fatalf("accepted %d competing canonical registrations", accepted)
 		}
 		// The winner keeps the spelling it registered.
-		user, err := f.auth.User(t.Context(), iam.UserByUsername("racedperson"))
+		user, err := f.auth.Users().Get(t.Context(), iam.UserByUsername("racedperson"))
 		noError(t, err)
 		if user.Username != winner {
 			t.Fatalf("canonical winner is %q, want %q", user.Username, winner)
@@ -149,7 +149,7 @@ func TestCriticalRegistration(t *testing.T) {
 				if len(g.out.Messages(iam.MessageVerification, "uninvited-person@example.com")) != 0 {
 					t.Fatal("refused admission sent a signup proof")
 				}
-				_, err := g.auth.User(t.Context(), iam.UserByEmail("uninvited-person@example.com"))
+				_, err := g.auth.Users().Get(t.Context(), iam.UserByEmail("uninvited-person@example.com"))
 				if !errors.Is(err, iam.ErrUserNotFound) {
 					t.Fatalf("refused admission created an account: %v", err)
 				}
@@ -162,19 +162,19 @@ func TestCriticalRegistration(t *testing.T) {
 		message := g.registered(t, email, "scopedproof")
 		g.call(t, "POST", "/verify/confirm", "", map[string]string{"identifier": "wrong-person@example.com", "challenge": message.Challenge, "code": message.Code}).want(t, http.StatusUnauthorized, "invalid_code")
 		id := iam.NewTenantID()
-		noError(t, g.auth.CreateTenant(t.Context(), iam.Tenant{ID: id, Slug: "registration-other"}))
+		noError(t, g.auth.Tenants().Create(t.Context(), iam.Tenant{ID: id, Slug: "registration-other"}))
 		view, err := g.auth.ForTenant(t.Context(), id)
 		noError(t, err)
 		server := httptest.NewServer(view.Handler())
 		t.Cleanup(server.Close)
-		other := &fixture{auth: view, server: server, t: t, dpop: f.dpop, cfg: f.cfg}
+		other := &fixture{auth: g.auth, server: server, t: t, dpop: f.dpop, cfg: f.cfg}
 		other.confirmCode(t, "/verify/confirm", "", message).want(t, http.StatusUnauthorized, "invalid_code")
 		g.confirmCode(t, "/verify/confirm", "", message).want(t, http.StatusOK, "")
 		g.confirmCode(t, "/verify/confirm", "", message).want(t, http.StatusUnauthorized, "invalid_code")
 		expired := g.registered(t, "expired-proof@example.com", "expiredproof")
 		g.expireProofs(t)
 		g.confirmCode(t, "/verify/confirm", "", expired).want(t, http.StatusUnauthorized, "invalid_code")
-		_, err = g.auth.User(t.Context(), iam.UserByEmail(expired.To))
+		_, err = g.auth.Users().Get(t.Context(), iam.UserByEmail(expired.To))
 		if !errors.Is(err, iam.ErrUserNotFound) {
 			t.Fatal("expired proof created an account")
 		}
@@ -190,7 +190,7 @@ func TestCriticalRegistration(t *testing.T) {
 	})
 	t.Run("AK-J03-C06_taken_contact_answers_like_a_fresh_one", func(t *testing.T) {
 		owner := f.user(t)
-		phoneOwner, err := f.auth.CreateUser(t.Context(), iam.NewUser{Phone: "+12025550188", Username: "takenphoneowner", Password: authtest.Password, PhoneVerified: true})
+		phoneOwner, err := f.auth.Users().Create(t.Context(), iam.NewUser{Phone: "+12025550188", Username: "takenphoneowner", Password: authtest.Password, PhoneVerified: true})
 		noError(t, err)
 		for i, address := range []string{owner.Email, *phoneOwner.Phone} {
 			f.register(t, address, fmt.Sprintf("takenattempt%d", i)).want(t, http.StatusAccepted, "")
@@ -326,24 +326,24 @@ func TestCriticalRegistration(t *testing.T) {
 		}
 		// Held against every other claim until it is confirmed.
 		g.register(t, "held-name-2@example.com", "heldnarne").want(t, http.StatusBadRequest, "username_in_use")
-		if _, err := g.auth.CreateUser(t.Context(), iam.NewUser{Username: "HeldName"}); !errors.Is(err, iam.ErrUsernameInUse) {
+		if _, err := g.auth.Users().Create(t.Context(), iam.NewUser{Username: "HeldName"}); !errors.Is(err, iam.ErrUsernameInUse) {
 			t.Fatalf("a new account took a pending sign-up's name: %v", err)
 		}
 		proof := codeProof{g.out.Last(t, iam.MessageVerification, addresses[winner]), challengeOf(t, results[winner])}
 		g.confirmCode(t, "/verify/confirm", "", proof).want(t, http.StatusOK, "")
-		u, err := g.auth.User(t.Context(), iam.UserByUsername("heldname"))
+		u, err := g.auth.Users().Get(t.Context(), iam.UserByUsername("heldname"))
 		noError(t, err)
 		if u.Username != names[winner] || u.Email == nil || *u.Email != addresses[winner] {
 			t.Fatalf("the confirmed sign-up is %q (%v), want %q at %s", u.Username, u.Email, names[winner], addresses[winner])
 		}
 		// A hold lapses with its sign-up, and the name is free again.
 		lapsed := g.registered(t, "lapsing-name@example.com", "LapsingName")
-		if err := g.auth.CheckUsername(t.Context(), "LapsingName"); !errors.Is(err, iam.ErrUsernameInUse) {
+		if err := g.auth.Users().CheckUsername(t.Context(), "LapsingName"); !errors.Is(err, iam.ErrUsernameInUse) {
 			t.Fatalf("a pending sign-up's name is available: %v", err)
 		}
 		clock.Advance(time.Hour + time.Minute)
 		g.expireProofs(t)
-		noError(t, g.auth.CheckUsername(t.Context(), "LapsingName"))
+		noError(t, g.auth.Users().CheckUsername(t.Context(), "LapsingName"))
 		fresh := g.registered(t, "lapsed-name@example.com", "lapsingname")
 		g.confirmCode(t, "/verify/confirm", "", lapsed).want(t, http.StatusUnauthorized, "invalid_code")
 		g.confirmCode(t, "/verify/confirm", "", fresh).want(t, http.StatusOK, "")
@@ -420,7 +420,7 @@ func TestCriticalRegistrationLockout(t *testing.T) {
 		f.from(t, attacker, "/verify/confirm", map[string]string{"challenge": spent[0], "code": wrong}).want(t, http.StatusTooManyRequests, "rate_limited")
 		// The owner's code for its own sign-up still makes the account.
 		r := f.from(t, owner, "/verify/confirm", map[string]string{"challenge": own, "code": code})
-		u, err := f.auth.User(t.Context(), iam.UserByEmail(email))
+		u, err := f.auth.Users().Get(t.Context(), iam.UserByEmail(email))
 		noError(t, err)
 		tokensFrom(t, r, u.ID)
 	})

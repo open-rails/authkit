@@ -403,8 +403,12 @@ import { SolanaSignInButton } from "@openrails/auth-ui/solana"
   invite link's `#link_code=`; `readInvitation` answers `{ code, kind }`),
   `<AcceptInvitation invitation={readInvitation(location.hash)} onAccepted={(membership) => ...} />`
   signs the visitor up with the invitation, which then holds its role, or in,
-  and accepts it into a signed-in account. Where no code can be sent the
-  sign-up has no code step, and the page says the address is unverified.
+  and accepts it into a signed-in account. When passwordless is enabled with a
+  delivery channel, visitors can switch to email/phone code sign-in
+  (`signIn="auto"`, default), or hosts can require contact-code sign-in
+  directly with `signIn="contact"` (or password-only with `signIn="password"`).
+  Where no code can be sent the sign-up has no code step, and the page says
+  the address is unverified.
 - First owner: on `/setup`, the single-use link the server logs while nobody
   administers it,
   `<OwnerSetup token={readSetupToken(location.hash)} navigate={(to) => router.replace(to)} />`

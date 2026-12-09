@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import type { PendingSignIn } from "../client/authResult.ts"
+import type { SignInResult } from "../client/authResult.ts"
 import type { AuthClient, RedirectResult } from "../client/client.ts"
 import { AuthKitError } from "../client/errors.ts"
 import type { FreshAuth } from "../client/types.ts"
@@ -211,50 +211,98 @@ export function useLinkedProviders(options: LinkedProvidersOptions = {}) {
 
 type Settled<T> = { result: T | null; error: AuthKitError | null }
 
-// A page load's OIDC result, consumed once per client: the exchange changes
-// the session, and a host that remounts per session must not consume the
-// (scrubbed) fragment again.
-function once<T>(
-  memo: WeakMap<AuthClient, Promise<Settled<T>>>,
-  client: AuthClient,
-  consume: () => Promise<T | null>
-): Promise<Settled<T>> {
-  let settled = memo.get(client)
-  if (!settled) {
-    settled = consume().then(
-      (result) => ({ result, error: null }),
-      (err: unknown) => ({ result: null, error: toAuthKitError(err) })
-    )
-    memo.set(client, settled)
-  }
-  return settled
+type Entry<T> = {
+  hash: string
+  promise: Promise<Settled<T>>
+  settled: boolean
+  mounts: number
 }
 
-// Subscribes the live mount to a once() result.
+// Consumes an OIDC fragment once per navigation: deduplicates React StrictMode
+// double-invokes and session-change remounts after the fragment was scrubbed,
+// without caching empty-hash no-ops or stale results across SPA navigations.
+function acquire<T>(
+  memo: WeakMap<AuthClient, Entry<T>>,
+  client: AuthClient,
+  consume: () => Promise<T | null>
+): Entry<T> {
+  const hash = globalThis.location?.hash ?? ""
+  let entry = memo.get(client)
+  if (entry && hash && hash !== entry.hash) entry = undefined
+  if (!entry) {
+    const created: Entry<T> = {
+      hash,
+      promise: consume().then(
+        (result) => ({ result, error: null }),
+        (err: unknown) => ({ result: null, error: toAuthKitError(err) })
+      ),
+      settled: false,
+      mounts: 0,
+    }
+    entry = created
+    memo.set(client, created)
+    void created.promise.then((s) => {
+      created.settled = true
+      if (s.result === null && s.error === null) {
+        if (memo.get(client) === created) memo.delete(client)
+        return
+      }
+      if (created.mounts === 0) {
+        queueMicrotask(() => {
+          if (created.mounts === 0 && memo.get(client) === created)
+            memo.delete(client)
+        })
+      }
+    })
+  }
+  entry.mounts++
+  return entry
+}
+
+function release<T>(
+  memo: WeakMap<AuthClient, Entry<T>>,
+  client: AuthClient,
+  entry: Entry<T>
+) {
+  entry.mounts = Math.max(0, entry.mounts - 1)
+  if (entry.mounts === 0 && entry.settled) {
+    queueMicrotask(() => {
+      if (entry.mounts === 0 && memo.get(client) === entry) memo.delete(client)
+    })
+  }
+}
+
+// Subscribes the live mount to a once-per-fragment result.
 function useSettled<T>(
-  load: () => Promise<Settled<T>>,
+  memo: WeakMap<AuthClient, Entry<T>>,
+  client: AuthClient,
+  consume: () => Promise<T | null>,
   onSettled?: (settled: Settled<T>) => void
 ) {
   const [state, setState] = useState<Settled<T> | null>(null)
   const latest = useRef(onSettled)
+  const runConsume = useRef(consume)
   useEffect(() => {
     latest.current = onSettled
+    runConsume.current = consume
   })
   useEffect(() => {
     let live = true
-    void load().then((settled) => {
+    const entry = acquire(memo, client, () => runConsume.current())
+    void entry.promise.then((settled) => {
       if (!live) return
       setState(settled)
       latest.current?.(settled)
     })
     return () => {
       live = false
+      release(memo, client, entry)
     }
-  }, [load])
+  }, [memo, client])
   return state
 }
 
-const redirects = new WeakMap<AuthClient, Promise<Settled<RedirectResult>>>()
+const redirects = new WeakMap<AuthClient, Entry<RedirectResult>>()
 
 // Callback route: trades AuthKit's redirect fragment for its result once.
 // result is undefined while pending, null when the URL carried none.
@@ -263,19 +311,20 @@ export function useOidcCallback(
 ) {
   const client = useAuthClient()
   const onResult = options.onResult
-  const load = useCallback(
-    () => once(redirects, client, () => client.completeRedirect()),
-    [client]
+  const state = useSettled(
+    redirects,
+    client,
+    () => client.completeRedirect(),
+    (s) => {
+      if (!s.error) onResult?.(s.result)
+    }
   )
-  const state = useSettled(load, (s) => {
-    if (!s.error) onResult?.(s.result)
-  })
   return state
     ? { result: state.result, error: state.error }
     : { result: undefined, error: null }
 }
 
-const stepUps = new WeakMap<AuthClient, Promise<Settled<FreshAuth>>>()
+const stepUps = new WeakMap<AuthClient, Entry<FreshAuth>>()
 
 // A page an OIDC step-up returned to (`#code=` / `#error=`): adopts the
 // re-authenticated session once. freshAuth is null when there was none.
@@ -285,11 +334,7 @@ export function useStepUpReturn(): {
   error: AuthKitError | null
 } {
   const client = useAuthClient()
-  const load = useCallback(
-    () => once(stepUps, client, () => client.completeStepUp()),
-    [client]
-  )
-  const state = useSettled(load)
+  const state = useSettled(stepUps, client, () => client.completeStepUp())
   return {
     pending: !state,
     freshAuth: state?.result ?? null,
@@ -300,7 +345,7 @@ export function useStepUpReturn(): {
 export type VerifyLinkState =
   | { status: "pending" }
   | { status: "verified"; signedIn: boolean; returnTo?: string }
-  | { status: "continuation"; continuation: PendingSignIn }
+  | { status: "continuation"; continuation: SignInResult }
   | { status: "error"; error: AuthKitError }
 
 // One confirmation per client and token. The confirm itself changes the
@@ -320,7 +365,7 @@ function confirmLink(client: AuthClient, token: string) {
       (out): VerifyLinkState =>
         !out
           ? { status: "verified", signedIn: false }
-          : out.status === "complete"
+          : out.status === "complete" && !(out.agreements_due?.length ?? 0)
             ? {
                 status: "verified",
                 signedIn: true,

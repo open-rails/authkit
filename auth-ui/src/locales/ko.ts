@@ -12,7 +12,6 @@ export const ko: AuthUiMessageBundle = {
     cancel: "취소",
     back: "뒤로",
     close: "닫기",
-    confirm: "확인",
     save: "저장",
     saving: "저장 중...",
     verify: "인증",
@@ -23,13 +22,11 @@ export const ko: AuthUiMessageBundle = {
     resendCode: "코드 재전송",
     resendIn: "{seconds}초 후 코드 재전송",
     or: "또는",
-    orContinueWith: "또는 다음으로 계속",
     showPassword: "비밀번호 표시",
     hidePassword: "비밀번호 숨기기",
     copy: "복사",
     copied: "복사됨",
     download: ".txt로 다운로드",
-    tryAgain: "다시 시도",
     goHome: "홈페이지로 이동",
     verified: "인증됨",
     unverified: "미인증",
@@ -37,43 +34,29 @@ export const ko: AuthUiMessageBundle = {
     disabled: "비활성화됨",
   },
   fields: {
-    identifier: "이메일 / 전화 / 사용자명",
     emailOrPhone: "이메일 또는 전화번호",
     email: "이메일",
     emailPlaceholder: "you@example.com",
     phone: "전화번호",
     phonePlaceholder: "전화번호 입력",
     username: "사용자명",
-    usernameOptional: "사용자명 (선택)",
     password: "비밀번호",
     confirmPassword: "비밀번호 확인",
-    currentPassword: "현재 비밀번호",
-    currentPasswordPlaceholder: "현재 비밀번호 입력",
     newPassword: "새 비밀번호",
     verificationCode: "인증 코드",
-    codePlaceholder: "코드 입력",
     generatePassword: "안전한 임의 비밀번호 생성",
   },
   validation: {
-    identifierRequired: "이메일, 전화번호 또는 사용자명을 입력하세요",
     emailOrPhoneRequired: "이메일 또는 전화번호를 입력하세요",
     emailInvalid: "유효한 이메일을 입력하세요",
     phoneInvalid: "유효한 전화번호를 입력하세요 (예: +1234567890)",
     usernameRequired: "사용자명이 필요합니다",
     usernameTooShort: "사용자명은 최소 {min}자 이상이어야 합니다.",
     usernameTooLong: "사용자명은 {max}자를 초과할 수 없습니다.",
-    usernameStartWithLetter: "사용자 이름은 영문자로 시작해야 합니다.",
-    usernameCharacters:
-      "사용자 이름은 영문자, 숫자, 밑줄(_)만 사용할 수 있습니다.",
     passwordRequired: "비밀번호를 입력하세요",
     passwordMinLength: "비밀번호는 최소 {min}자 이상이어야 합니다",
-    passwordNeedsVariety:
-      "비밀번호에는 대문자, 소문자, 숫자가 포함되어야 합니다",
     confirmPasswordRequired: "비밀번호를 확인해주세요",
     passwordsDoNotMatch: "비밀번호가 일치하지 않습니다",
-    newPasswordMustDiffer: "새 비밀번호는 현재 비밀번호와 달라야 합니다",
-    codeRequired: "인증 코드를 입력하세요.",
-    codeLength: "{length}자리 코드를 모두 입력하세요",
   },
   signIn: {
     tabsLabel: "로그인 또는 계정 만들기",
@@ -85,17 +68,10 @@ export const ko: AuthUiMessageBundle = {
     descriptionSignIn: "계속하려면 로그인하세요",
     submit: "로그인",
     forgotPassword: "비밀번호를 잊으셨나요?",
-    noAccount: "계정이 없으신가요?",
-    createAccount: "계정 만들기",
     continueWith: "{provider}로 계속하기",
     withPasskey: "패스키로 로그인",
     connecting: "연결 중...",
     success: "로그인되었습니다",
-    signedOut: "로그아웃 성공",
-    sessionExpiredTitle: "세션이 만료되었습니다",
-    sessionExpiredDescription: "로그아웃되었습니다. 다시 로그인해 주세요.",
-    accountUnavailable:
-      "이 계정으로 로그인할 수 없습니다. 계정이 종료되었거나 제한되었을 수 있습니다. 오류라고 생각되면 고객 지원에 문의하세요.",
     mfaReauthentication:
       "이제 계정에 2단계 인증이 필요합니다. 설정을 마치려면 다시 로그인하세요.",
   },
@@ -150,16 +126,11 @@ export const ko: AuthUiMessageBundle = {
     complete: "계정이 준비되었습니다. 계속하려면 로그인하세요.",
     title: "계정 만들기",
     submit: "가입하기",
-    haveAccount: "이미 계정이 있으신가요?",
-    signIn: "로그인",
     signUpWith: "{provider}로 가입하기",
     legalPrefix: "가입하시면 다음에 동의하는 것입니다",
     terms: "서비스 약관",
     privacy: "개인정보 처리방침",
     and: "및",
-    success: "등록 성공! 이메일을 확인해주세요.",
-    phoneUnavailable:
-      "현재 전화번호로 가입할 수 없습니다. 대신 이메일 주소로 가입해 주세요.",
   },
   verify: {
     cancelBody:
@@ -177,30 +148,11 @@ export const ko: AuthUiMessageBundle = {
     codeSent: "인증 코드가 전송되었습니다! 메시지를 확인하세요.",
     verifying: "인증 중...",
     success: "인증 완료!",
-    successDescription: "인증 성공! 이제 로그인할 수 있습니다.",
     successSignedIn: "인증 및 로그인 성공!",
     errorTitle: "인증 오류",
-    emailAlreadyVerifiedTitle: "이메일 주소가 이미 인증되었습니다",
-    emailAlreadyVerifiedDescription:
-      "계정 이메일이 이미 인증되었습니다. 계정을 계속 사용할 수 있습니다.",
-    phoneAlreadyVerifiedTitle: "전화번호가 이미 인증되었습니다",
-    phoneAlreadyVerifiedDescription:
-      "계정 전화번호가 이미 인증되었습니다. 계정을 계속 사용할 수 있습니다.",
-    linkExpiredTitle: "인증 링크가 만료되었습니다",
-    emailLinkExpiredDescription:
-      "이메일 인증 링크는 60분 후 만료됩니다. 계속하려면 인증 이메일을 다시 보내세요.",
-    phoneLinkExpiredDescription:
-      "문자 메시지 인증 링크는 15분 후 만료됩니다. 계속하려면 인증 문자를 다시 보내세요.",
-    invalidLinkTitle: "유효하지 않은 인증 링크",
-    invalidLinkDescription:
-      "이 인증 링크는 유효하지 않습니다. 새 링크를 요청해 주세요.",
-    sendAgain: "다시 보내기",
     cancelRegistration: "가입 취소",
     keepRegistration: "가입 유지",
     cancelConfirmTitle: "가입을 취소하시겠습니까?",
-    cancelConfirmDescription:
-      "{identifier}에 대한 대기 중인 가입이 영구적으로 삭제됩니다. 확인하려면 비밀번호를 입력하세요.",
-    cancelFailed: "가입을 취소할 수 없습니다.",
   },
   resetPassword: {
     backToSignIn: "로그인으로 돌아가기",
@@ -225,11 +177,8 @@ export const ko: AuthUiMessageBundle = {
     errorTitle: "비밀번호 재설정 오류",
     invalidLink:
       "이 비밀번호 재설정 링크는 유효하지 않거나 만료되었습니다. 새 링크를 요청해 주세요.",
-    required:
-      "계정이 새 로그인 시스템 도입 이전에 만들어졌습니다. 계속하려면 비밀번호를 재설정해 주세요.",
   },
   twoFactor: {
-    title: "2단계 인증",
     challengeTitle: "본인 확인",
     codePrompt: "{method}(으)로 전송된 2FA 코드를 입력하세요.",
     codePromptTotp: "인증 앱에 표시된 6자리 코드를 입력하세요.",
@@ -237,7 +186,6 @@ export const ko: AuthUiMessageBundle = {
     backupPlaceholder: "백업 코드 입력",
     useBackup: "백업 코드 사용",
     useCode: "인증 코드 사용",
-    codeExpires: "코드는 {minutes}분 후 만료됩니다.",
     enrollmentRequired: "로그인을 완료하려면 2단계 인증을 설정해야 합니다.",
     methods: {
       email: "이메일",
@@ -248,16 +196,7 @@ export const ko: AuthUiMessageBundle = {
       email: "이메일로 코드를 보내드립니다.",
       sms: "문자 메시지로 코드를 보내드립니다.",
       totp: "Google Authenticator 같은 앱에서 코드를 생성합니다.",
-      smsUnavailable: "현재 SMS 발송을 사용할 수 없습니다.",
     },
-    manageTitle: "2단계 인증 관리",
-    manageDescription:
-      "2단계 인증을 켜거나 끄고, 백업 코드를 다시 생성할 수 있습니다.",
-    manage: "관리",
-    status: "상태",
-    selectMethod: "인증 방법",
-    enable: "2FA 활성화",
-    disable: "2FA 비활성화",
     scanQr:
       "인증 앱을 열어 이 코드를 스캔하세요. Microsoft Authenticator에서는 + → 기타 계정을 선택하세요.",
     openInAuthenticator: "인증 앱에서 열기",
@@ -266,24 +205,13 @@ export const ko: AuthUiMessageBundle = {
     showSetupKey: "수동 설정 키 표시",
     hideSetupKey: "수동 설정 키 숨기기",
     enterSecretManually: "또는 키를 직접 입력하세요",
-    enabledTitle: "2단계 인증이 활성화되었습니다",
-    enabledDescription: "인증 방법이 확인되어 2FA가 활성화되었습니다.",
     backupCodes: "백업 코드",
     backupCodesDescription:
       "이 코드를 안전한 곳에 보관하세요. 인증 수단을 사용할 수 없을 때 각 코드는 한 번만 사용할 수 있습니다.",
-    regenerateCodes: "백업 코드 재생성",
-    errors: {
-      fetch: "2FA 상태를 가져오지 못했습니다.",
-      enable: "2FA를 활성화하지 못했습니다.",
-      disable: "2FA를 비활성화하지 못했습니다.",
-      regenerate: "백업 코드를 재생성하지 못했습니다.",
-      verify: "인증에 실패했습니다. 다시 시도해 주세요.",
-    },
   },
   stepUp: {
     title: "본인 확인",
     description: "이 계정 변경 사항을 저장하려면 다시 인증해야 합니다.",
-    withPassword: "비밀번호 사용",
     withProvider: "{provider} 사용",
     withPasskey: "패스키 사용",
     withWallet: "지갑 사용",
@@ -305,13 +233,7 @@ export const ko: AuthUiMessageBundle = {
   },
   account: {
     logout: "로그아웃",
-    security: {
-      title: "로그인 및 보안",
-      description: "계정에 로그인하는 방법",
-    },
     contact: {
-      title: "연락처 정보",
-      description: "로그인, 계정 복구, 보안 알림에 사용됩니다.",
       change: "변경",
       add: "추가",
       verify: "인증",
@@ -321,32 +243,15 @@ export const ko: AuthUiMessageBundle = {
       sendNewCode: "새 코드 보내기",
       phoneHint: "국가 번호를 포함하세요. 예: +82 10 1234 5678",
       noneSet: "설정되지 않음",
-      pending: "{value}에 대한 인증이 대기 중입니다.",
-      resendVerification: "인증 재전송",
-      verificationSent: "인증을 보냈습니다.",
-      verificationFailed: "인증을 보내지 못했습니다.",
     },
     email: {
       title: "이메일",
-      add: "이메일 주소 추가",
-      changeTitle: "이메일 주소 변경",
-      verifyTitle: "새 이메일 인증",
       changeDescription:
         "새 이메일 주소를 입력하세요. 확인 코드를 보내드립니다.",
-      codeSentDescription:
-        "{email}로 6자리 인증 코드를 보냈습니다. 아래에 입력하여 변경을 완료하세요.",
       newEmail: "새 이메일 주소",
-      newEmailPlaceholder: "새 이메일 주소 입력",
-      changeWarning:
-        "인증 코드가 새 이메일 주소로 전송됩니다. 계속하기 전에 해당 이메일에 접근할 수 있는지 확인하세요.",
-      codeExpiresInfo:
-        "인증 코드는 15분 후 만료됩니다. 코드를 받지 못한 경우 스팸 폴더를 확인하세요.",
       confirmChange: "변경 확인",
-      codeSent: "인증 코드가 새 이메일 주소로 전송되었습니다.",
-      codeResent: "새 인증 코드가 이메일로 전송되었습니다.",
       changed: "이메일이 성공적으로 변경되었습니다!",
       unchanged: "새 이메일이 현재 이메일과 동일합니다.",
-      noPendingChange: "대기 중인 이메일 변경 요청이 없습니다.",
     },
     phone: {
       title: "전화번호",
@@ -354,30 +259,13 @@ export const ko: AuthUiMessageBundle = {
       removeTitle: "전화번호를 삭제할까요?",
       removeDescription:
         "{value}(으)로 더 이상 로그인하거나 코드를 받거나 이 계정을 복구할 수 없습니다.",
-      none: "전화번호 없음",
-      add: "전화번호 추가",
-      change: "전화번호 변경",
       verify: "전화번호 인증",
-      changeTitle: "전화번호 업데이트",
-      verifyTitle: "전화번호 인증",
-      changeDescription:
-        "새 전화번호를 입력하세요. 확인 코드를 문자로 보내드립니다.",
-      changeWarning: "새 전화번호로 SMS 인증 코드가 전송됩니다.",
-      codeSent: "인증 코드가 휴대폰으로 전송되었습니다.",
       verified: "전화번호 인증 완료!",
       unchanged: "새 전화번호가 현재 전화번호와 같습니다.",
-      noPendingChange:
-        "이 번호에 대한 대기 중인 변경 요청이 없습니다. 다시 시작하세요.",
-      smsUnavailable:
-        "현재 SMS를 보낼 수 없어 전화번호 변경이 일시적으로 비활성화되었습니다.",
     },
     password: {
       none: "없음",
       title: "비밀번호",
-      isSet: "설정됨",
-      notSet: "설정 안 됨",
-      setHint:
-        "비밀번호를 설정하면 이메일이나 전화번호로도 로그인할 수 있습니다.",
       changeTitle: "비밀번호 변경",
       setTitle: "비밀번호 설정",
       changeDescription:
@@ -387,7 +275,6 @@ export const ko: AuthUiMessageBundle = {
       submit: "비밀번호 업데이트",
       changed: "비밀번호가 성공적으로 업데이트되었습니다!",
       set: "비밀번호가 성공적으로 설정되었습니다!",
-      currentIncorrect: "현재 비밀번호가 올바르지 않습니다",
     },
     providers: {
       title: "연결된 로그인 옵션",
@@ -395,15 +282,12 @@ export const ko: AuthUiMessageBundle = {
       available: "계정에 연결할 로그인을 선택하세요.",
       allLinked: "사용 가능한 소셜 로그인이 모두 연결되어 있습니다.",
       noneLinked: "아직 연결된 소셜 로그인이 없습니다.",
-      description: "소셜 계정을 연결해 더 빠르게 로그인하고 접근을 복구하세요.",
       linkWith: "{provider} 연결",
       linked: "연결됨",
       notLinked: "연결 안 됨",
-      link: "연결",
       linking: "연결 중...",
       unlink: "연결 해제",
       unlinking: "해제 중...",
-      unlinked: "계정 연동 해제 완료",
       unlinkConfirmTitle: "{provider} 연동을 해제할까요?",
       unlinkConfirmDescription:
         "다시 연동하기 전까지 {provider}(으)로 로그인할 수 없습니다.",
@@ -413,11 +297,9 @@ export const ko: AuthUiMessageBundle = {
     wallet: {
       title: "Solana 지갑",
       notLinked: "연결된 지갑 없음",
-      connected: "연결됨: {address}",
       linked: "연동됨: {address}",
       verificationRequired:
         "가져온 지갑: {address}. 사용하려면 소유권을 인증하세요.",
-      select: "지갑 선택",
       link: "지갑 연동",
       linking: "연동 중...",
       verify: "지갑 인증",
@@ -425,9 +307,6 @@ export const ko: AuthUiMessageBundle = {
       unlink: "지갑 연동 해제",
       unlinking: "해제 중...",
       unlinkConfirm: "정말로 이 지갑을 계정에서 연결 해제하시겠습니까?",
-      linkedSuccess: "지갑 연동 완료",
-      verifiedSuccess: "지갑 인증 완료",
-      unlinkedSuccess: "지갑 연동 해제 완료",
       notConnected: "먼저 지갑을 연결하세요.",
       unsupported: "이 지갑은 메시지에 서명할 수 없습니다.",
     },
@@ -477,12 +356,7 @@ export const ko: AuthUiMessageBundle = {
       lastActive: "마지막 활동 {time}",
       revoke: "로그아웃",
       revokeAll: "다른 모든 세션에서 로그아웃",
-      revoked: "세션에서 로그아웃했습니다",
       revokeSelected: "선택한 세션 로그아웃 ({count})",
-      revokeEverywhere: "모든 기기에서 로그아웃",
-      revokeEverywhereTitle: "모든 기기에서 로그아웃할까요?",
-      revokeEverywhereDescription:
-        "이 기기를 포함한 모든 기기에서 로그아웃됩니다.",
       selectSession: "{device} 선택",
       unknownDevice: "알 수 없는 기기",
       device: "{os}의 {browser}",
@@ -509,38 +383,17 @@ export const ko: AuthUiMessageBundle = {
     delete: {
       title: "계정 삭제",
       dangerZone: "위험 영역",
-      description: "30일 이내에 로그인하면 계정을 복구할 수 있습니다. 그 이후에는 영구적으로 삭제됩니다.",
+      description:
+        "30일 이내에 로그인하면 계정을 복구할 수 있습니다. 그 이후에는 영구적으로 삭제됩니다.",
       warningAccess:
         "계정을 삭제하면 계정과 구매한 모든 구독에 대한 접근 권한을 잃게 됩니다.",
       warningPermanent: "30일이 지나면 계정을 복구할 수 없습니다.",
       confirmHint: "확인하려면 아래 입력란에 {word}를 입력하세요.",
       confirmLabel: "확인",
       confirmWord: "DELETE",
-      confirmMismatch: "확인하려면 {word}를 표시된 그대로 입력하세요.",
       submit: "계정 삭제",
-      deleting: "삭제 중...",
       success: "계정이 삭제되었습니다.",
-      failed:
-        "계정을 삭제할 수 없습니다. 다시 시도하거나 고객 지원에 문의하세요.",
     },
-  },
-  username: {
-    chooseTitle: "사용자명 선택",
-    chooseDescription:
-      "이 사용자명이 공개 신원이 됩니다. 나중에 프로필 설정에서 변경할 수 있습니다.",
-    generatedDescription:
-      "생성된 사용자명이 아래에 표시됩니다. 그대로 사용하거나 새로 선택할 수 있습니다.",
-    placeholder: "사용자명 입력",
-    checking: "사용 가능 여부 확인 중…",
-    available: "사용 가능",
-    taken: "이미 사용 중",
-    generate: "새 사용자명 생성",
-    suggestions: "추천",
-    save: "사용자명 저장",
-    updated: "사용자명 업데이트됨",
-    updatedDescription: "사용자명이 성공적으로 업데이트되었습니다.",
-    updateFailed: "사용자명을 업데이트할 수 없습니다",
-    cooldown: "{when}에 사용자 이름을 다시 변경할 수 있습니다.",
   },
   challenge: {
     codeSentTo: "{destination}(으)로 코드를 보냈습니다.",
@@ -583,21 +436,30 @@ export const ko: AuthUiMessageBundle = {
   },
   setup: {
     title: "소유자 계정 설정",
-    description: "이 서버에는 아직 관리자가 없습니다. 여기서 만드는 계정이 소유자가 되며 다른 사람을 초대할 수 있습니다.",
-    missingLink: "서버 로그에 있는 설정 링크를 여세요. 링크는 24시간 동안 한 번만 사용할 수 있으며, 서버 운영자가 새 링크를 발급할 수 있습니다.",
+    description:
+      "이 서버에는 아직 관리자가 없습니다. 여기서 만드는 계정이 소유자가 되며 다른 사람을 초대할 수 있습니다.",
+    missingLink:
+      "서버 로그에 있는 설정 링크를 여세요. 링크는 24시간 동안 한 번만 사용할 수 있으며, 서버 운영자가 새 링크를 발급할 수 있습니다.",
     submit: "소유자 계정 만들기",
     mfaNote: "다음으로 두 번째 로그인 단계로 계정을 보호합니다.",
   },
   invitation: {
     title: "초대받았습니다",
-    signUpDescription: "계정을 만들어 초대를 수락하거나, 이미 계정이 있다면 로그인하세요.",
+    signUpDescription:
+      "계정을 만들어 초대를 수락하거나, 이미 계정이 있다면 로그인하세요.",
     signInDescription: "로그인하거나 계정을 만든 다음 초대를 수락하세요.",
+    contactDescription:
+      "로그인하거나 계정을 만들려면 이메일 또는 전화번호를 입력하세요. 코드를 보내 드립니다.",
+    useCode: "이메일 또는 전화번호 코드로 계속",
+    usePassword: "대신 비밀번호 사용",
     acceptDescription: "수락하면 초대받은 역할로 참여합니다.",
     accept: "초대 수락",
     accepted: "초대를 수락했습니다",
     joinedAs: "{role}(으)로 참여했습니다.",
-    unproven: "{address}은(는) 아직 인증되지 않았습니다. 이 서버가 인증 코드를 보낼 수 없었습니다. 나중에 계정에서 인증할 수 있습니다.",
-    missingLink: "이 초대 링크가 완전하지 않습니다. 이메일에서 다시 열거나 새 링크를 요청하세요.",
+    unproven:
+      "{address}은(는) 아직 인증되지 않았습니다. 이 서버가 인증 코드를 보낼 수 없었습니다. 나중에 계정에서 인증할 수 있습니다.",
+    missingLink:
+      "이 초대 링크가 완전하지 않습니다. 이메일에서 다시 열거나 새 링크를 요청하세요.",
   },
   callback: {
     completing: "로그인을 완료하는 중…",
@@ -605,7 +467,8 @@ export const ko: AuthUiMessageBundle = {
   },
   oauth: {
     framedTitle: "새 창에서 {client}(으)로 계속",
-    framed: "안전을 위해 로그인과 접근 허용은 다른 사이트 안이 아닌 별도의 창에서 진행됩니다.",
+    framed:
+      "안전을 위해 로그인과 접근 허용은 다른 사이트 안이 아닌 별도의 창에서 진행됩니다.",
     openWindow: "새 창에서 계속",
     signInTo: "{client}(으)로 계속하려면 로그인하세요",
     continuing: "{client}(으)로 이동하는 중…",
@@ -626,9 +489,11 @@ export const ko: AuthUiMessageBundle = {
     consent_revocation_refused: "이 앱은 아직 연결을 해제할 수 없습니다.",
     phone_country_not_allowed:
       "이 국가의 번호로는 문자 메시지를 보낼 수 없습니다.",
-    phone_number_not_allowed: "이 번호로는 문자 메시지를 보낼 수 없습니다. 휴대폰 번호나 이메일을 사용하세요.",
+    phone_number_not_allowed:
+      "이 번호로는 문자 메시지를 보낼 수 없습니다. 휴대폰 번호나 이메일을 사용하세요.",
     captcha_failed: "로봇이 아님을 확인한 뒤 다시 시도하세요.",
-    captcha_unavailable: "로봇이 아님을 확인하는 기능을 지금 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
+    captcha_unavailable:
+      "로봇이 아님을 확인하는 기능을 지금 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
     authorization_request_not_found:
       "이 로그인 요청이 만료되었습니다. 앱으로 돌아가 다시 시도하세요.",
     network_error:
@@ -817,7 +682,8 @@ export const ko: AuthUiMessageBundle = {
       "사용자명 변경 횟수가 너무 많습니다. 잠시 후 다시 시도해주세요.",
     renames_disabled: "사용자명 변경이 비활성화되어 있습니다.",
     session_revoked: "세션이 종료되었습니다. 다시 로그인하세요.",
-    setup_link_invalid: "이 설정 링크는 유효하지 않거나 이미 사용되었거나 만료되었습니다. 서버 운영자에게 새 링크를 요청하세요.",
+    setup_link_invalid:
+      "이 설정 링크는 유효하지 않거나 이미 사용되었거나 만료되었습니다. 서버 운영자에게 새 링크를 요청하세요.",
     single_tenant:
       "이 배포에는 테넌트가 하나뿐입니다. 더 추가하려면 멀티 테넌트 모드가 필요합니다.",
     sms_delivery_failed:
@@ -852,5 +718,10 @@ export const ko: AuthUiMessageBundle = {
     wallet_already_linked: "이 지갑은 이미 다른 계정에 연결되어 있습니다.",
     wallet_change_requires_unlink:
       "다른 지갑을 연결하려면 먼저 현재 지갑의 연결을 해제하세요.",
+    provider_subject_mismatch:
+      "현재 공급자 계정이 예상된 계정과 다릅니다. 계정을 확인한 후 다시 시도하세요.",
+    tenant_mismatch: "해당 계정 또는 리소스는 다른 테넌트에 속해 있습니다.",
+    tenant_not_found: "테넌트를 찾을 수 없습니다.",
+    tenant_required: "테넌트를 선택해야 합니다.",
   },
 }

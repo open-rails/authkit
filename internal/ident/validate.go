@@ -37,7 +37,7 @@ func ValidatePermission(p string) error {
 //	<persona>:<resource>:*          every action on a resource
 //	<persona>:*                     the whole persona namespace (the owner)
 //
-// It is stricter than iam.Perm.Matches: it refuses mid-glob forms such as
+// It is stricter than iam.Perm.Covers: it refuses mid-glob forms such as
 // `persona:*:action`.
 func ValidateGrantPattern(g string) error {
 	if g == "" {

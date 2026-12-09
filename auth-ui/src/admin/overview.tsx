@@ -438,7 +438,7 @@ function Columns({ days, metric }: { days: UserDay[]; metric: Metric }) {
   const name = t(metricWords[metric].label)
   return (
     <div ref={box} className="relative" data-authui="users-overview-columns">
-      {width > 0 && (
+      {width > 0 && days.length > 0 && (
         <svg
           width={width}
           height={HEIGHT + AXIS}

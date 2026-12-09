@@ -46,9 +46,9 @@ AuthKit registers these itself; you never declare them. `<persona>` means every 
 | `<persona>:directory:manage` | with `RemoteApplications` | provision that directory over SCIM |
 | `<persona>:roles:read` | with `CustomRoles` | see what each of the group's roles grants (the role list also admits `members:read`) |
 | `<persona>:roles:manage` | with `CustomRoles` | define, change and delete the group's custom roles |
-| `root:users:read` | always | look through accounts and their sign-in history |
+| `root:users:read` | always | look through accounts, their sign-in history and reserved names |
 | `root:users:ban` | always | ban and unban |
-| `root:users:delete` | always | delete an account, or restore it within 30 days |
+| `root:users:delete` | always | delete an account, or restore it within 30 days; release a reserved name |
 | `root:users:manage` | always | edit someone else's account and sign them out everywhere |
 | `root:users:invite` | always | invite someone to create an account |
 | `root:tenants:read` | always | look tenants up by ID, name or former name |

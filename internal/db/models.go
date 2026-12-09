@@ -49,6 +49,8 @@ type GroupOauthClient struct {
 	UpdatedAt               time.Time
 	// The JWS alg of the client's ID and logout tokens; NULL follows the deployment: RS256 when a signing key has it, else the first signing key's.
 	IDTokenSignedResponseAlg *string
+	// Distinct scheme://host[:port] origins derived from redirect_uris for indexed CORS checks.
+	RedirectOrigins []string
 }
 
 // Enrolled 2FA factors per user (hard-deleted on removal); backup codes remain user-scoped on mfa_settings
@@ -92,28 +94,22 @@ type ProvisioningResource struct {
 	// SHA-256 of the resource the target last accepted; empty when reconciliation found it drifted
 	StateDigest string
 	SyncedAt    time.Time
-	// When reconciliation last found the resource at the target
-	SeenAt   *time.Time
-	TenantID string
+	TenantID    string
 }
 
 // SCIM targets of each issuer's Config.Provisioning; a target no longer configured is deleted at its issuer's Start.
 type ProvisioningTarget struct {
-	Issuer             string
-	Name               string
-	CreatedAt          time.Time
-	SyncAfter          *string
-	SyncedAt           *time.Time
-	ReconciledAt       *time.Time
-	ReconcileStartedAt *time.Time
-	ReconcileNextIndex *int32
-	ReconcileListedAt  *time.Time
-	LastSuccessAt      *time.Time
-	FailingSince       *time.Time
-	Failures           int32
-	RetryAt            *time.Time
-	LastError          *string
-	TenantID           string
+	Issuer        string
+	Name          string
+	CreatedAt     time.Time
+	SyncAfter     *string
+	SyncedAt      *time.Time
+	LastSuccessAt *time.Time
+	FailingSince  *time.Time
+	Failures      int32
+	RetryAt       *time.Time
+	LastError     *string
+	TenantID      string
 	// The target receives only the accounts in provisioning_selections; false: every account of its tenant. Fixed under the target's name.
 	Selected bool
 }

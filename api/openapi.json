@@ -3354,6 +3354,62 @@
         "x-authkit-rate-limit": "me_permissions_read"
       }
     },
+    "/auth/v1/me/permissions/batch": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "explode": true
+          },
+          {
+            "name": "direct",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionBatch"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-authkit-auth": "required",
+        "x-authkit-rate-limit": "me_permissions_read"
+      }
+    },
     "/auth/v1/users": {
       "get": {
         "tags": [
@@ -4066,6 +4122,125 @@
         "x-authkit-rate-limit": "admin_read"
       }
     },
+    "/auth/v1/admin/usernames/reservations": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hold",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NameReservationPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-authkit-auth": "permission",
+        "x-authkit-permission": "root:users:read",
+        "x-authkit-rate-limit": "admin_read"
+      }
+    },
+    "/auth/v1/admin/usernames/reservations/release": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NameReleaseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NameReleaseResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-authkit-auth": "session",
+        "x-authkit-permission": "root:users:delete",
+        "x-authkit-rate-limit": "admin_write",
+        "x-authkit-step-up": true
+      }
+    },
     "/auth/v1/admin/provisioning/targets": {
       "get": {
         "tags": [
@@ -4503,6 +4678,13 @@
               }
             },
             "explode": true
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           },
           {
             "name": "expand",
@@ -8168,7 +8350,8 @@
               "user.restored",
               "user.sessions_revoked",
               "user.unbanned",
-              "user.username_changed"
+              "user.username_changed",
+              "username.released"
             ]
           },
           "occurred_at": {
@@ -9621,6 +9804,90 @@
           "jwks"
         ]
       },
+      "NameReleaseRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "holds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "current",
+                "deleted",
+                "former",
+                "pending",
+                "purged"
+              ]
+            }
+          },
+          "reason": {
+            "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        }
+      },
+      "NameReleaseResult": {
+        "type": "object",
+        "properties": {
+          "released": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NameReservation"
+            }
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "released",
+          "dry_run"
+        ]
+      },
+      "NameReservation": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "hold": {
+            "type": "string",
+            "enum": [
+              "current",
+              "deleted",
+              "former",
+              "pending",
+              "purged"
+            ]
+          },
+          "owner_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "RFC 3339, UTC"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "hold",
+          "owner_id",
+          "expires_at"
+        ]
+      },
       "NamingAlias": {
         "type": "object",
         "properties": {
@@ -10801,6 +11068,20 @@
             "type": "string"
           }
         }
+      },
+      "PermissionBatch": {
+        "type": "object",
+        "properties": {
+          "groups": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PermissionSet"
+            }
+          }
+        },
+        "required": [
+          "groups"
+        ]
       },
       "PermissionSet": {
         "type": "object",
@@ -13717,6 +13998,35 @@
           "total"
         ]
       },
+      "NameReservationPage": {
+        "type": "object",
+        "description": "One page of a list. next_cursor is null on the last page; total is null unless asked for.",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NameReservation"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor",
+          "total"
+        ]
+      },
       "OAuthClientPage": {
         "type": "object",
         "description": "One page of a list. next_cursor is null on the last page; total is null unless asked for.",
@@ -14506,6 +14816,10 @@
       "status": 400,
       "message": "A name is required."
     },
+    "missing_reason": {
+      "status": 400,
+      "message": "A reason is required."
+    },
     "missing_session_id": {
       "status": 400,
       "message": "A session id is required."
@@ -14525,6 +14839,10 @@
     "name_admission_refused": {
       "status": 403,
       "message": "That name was refused."
+    },
+    "name_held_by_account": {
+      "status": 409,
+      "message": "That name belongs to an account. Only a reserved name is released."
     },
     "no_session": {
       "status": 401,
@@ -14769,9 +15087,21 @@
       "status": 409,
       "message": "A tenant with this ID already has another name."
     },
+    "tenant_mismatch": {
+      "status": 403,
+      "message": "That account or resource belongs to another tenant."
+    },
     "tenant_name_taken": {
       "status": 409,
       "message": "That tenant name is taken."
+    },
+    "tenant_not_found": {
+      "status": 404,
+      "message": "The tenant was not found."
+    },
+    "tenant_required": {
+      "status": 400,
+      "message": "A tenant must be selected."
     },
     "token_expired": {
       "status": 401,

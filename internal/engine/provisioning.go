@@ -36,6 +36,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/db"
+	"github.com/open-rails/authkit/internal/netguard"
 	"github.com/open-rails/authkit/internal/scim"
 )
 
@@ -119,31 +120,52 @@ func (s *Engine) provisioningTarget(name string) *provisioningTarget {
 }
 
 // provisioningClient calls t over HTTP, or handler in process, with its
-// credential.
+// credential. Redirects are disabled so bearer/OAuth tokens are never forwarded
+// across redirects, and non-loopback targets use netguard's SSRF-guarded
+// transport.
 func provisioningClient(t config.ProvisioningTarget, handler http.Handler) *scim.Client {
-	base, transport := t.URL, http.DefaultTransport.(*http.Transport).Clone()
-	var rt http.RoundTripper = transport
+	allowPrivate := config.LoopbackURL(t.URL)
+	base := t.URL
+	var rt http.RoundTripper
 	if handler != nil {
 		base, rt = inProcessBase, handlerTransport{handler}
+	} else {
+		rt = netguard.Transport(allowPrivate)
 	}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	switch {
 	case t.BearerToken != "":
-		rt = bearerTransport{token: t.BearerToken, base: rt}
+		parsed, _ := url.Parse(base)
+		var scheme, host string
+		if parsed != nil {
+			scheme, host = parsed.Scheme, parsed.Host
+		}
+		rt = bearerTransport{token: t.BearerToken, scheme: scheme, host: host, base: rt}
 	case t.ClientID != "":
-		tokenHTTP := &http.Client{Timeout: provisioningRequestTimeout, Transport: http.DefaultTransport.(*http.Transport).Clone()}
-		src := &discoveredTokenSource{resource: t.URL, id: t.ClientID, secret: t.ClientSecret, http: tokenHTTP}
+		tokenHTTP := netguard.Client(provisioningRequestTimeout, allowPrivate)
+		tokenHTTP.CheckRedirect = noRedirect
+		src := &discoveredTokenSource{resource: t.URL, id: t.ClientID, secret: t.ClientSecret, http: tokenHTTP, allowInsecure: allowPrivate}
 		rt = &oauth2.Transport{Source: oauth2.ReuseTokenSource(nil, src), Base: rt}
 	}
 
-	return &scim.Client{Base: base, HTTP: &http.Client{Transport: rt, Timeout: provisioningRequestTimeout}}
+	return &scim.Client{
+		Base: base,
+		HTTP: &http.Client{Transport: rt, Timeout: provisioningRequestTimeout, CheckRedirect: noRedirect},
+	}
 }
 
 type bearerTransport struct {
-	token string
-	base  http.RoundTripper
+	token  string
+	scheme string
+	host   string
+	base   http.RoundTripper
 }
 
 func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL == nil || b.scheme == "" || b.host == "" ||
+		!strings.EqualFold(r.URL.Scheme, b.scheme) || !strings.EqualFold(r.URL.Host, b.host) {
+		return nil, fmt.Errorf("authkit: provisioning refused to send bearer credential to %v", r.URL)
+	}
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+b.token)
 	return b.base.RoundTrip(r)
@@ -310,7 +332,7 @@ func (s *Engine) runProvisioning(ctx context.Context, t *provisioningTarget) err
 	row, err := s.q.ProvisioningTarget(ctx, key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Pruned by a replica running an older configuration.
-		if _, err := s.q.ProvisioningTargetRegister(ctx, db.ProvisioningTargetRegisterParams{Issuer: key.Issuer, Name: key.Name, TenantID: t.tenant.String()}); err != nil {
+		if _, err := s.q.ProvisioningTargetRegister(ctx, db.ProvisioningTargetRegisterParams{Issuer: key.Issuer, Name: key.Name, TenantID: t.tenant.String(), Selected: t.selected}); err != nil {
 			return err
 		}
 		row, err = s.q.ProvisioningTarget(ctx, key)
@@ -320,6 +342,9 @@ func (s *Engine) runProvisioning(ctx context.Context, t *provisioningTarget) err
 	}
 	if row.TenantID != t.tenant.String() {
 		return iam.ErrTenantMismatch
+	}
+	if row.Selected != t.selected {
+		return fmt.Errorf("authkit: provisioning target %s is registered with Selected=%t, want %t", t.name, row.Selected, t.selected)
 	}
 	start := s.nowTime()
 	if row.RetryAt != nil && start.Before(*row.RetryAt) {
@@ -504,6 +529,7 @@ func scimUser(u db.User, asOf time.Time) scim.User {
 type discoveredTokenSource struct {
 	resource, id, secret string
 	http                 *http.Client
+	allowInsecure        bool
 
 	mu  sync.Mutex
 	src oauth2.TokenSource
@@ -514,7 +540,7 @@ func (d *discoveredTokenSource) Token() (*oauth2.Token, error) {
 	defer d.mu.Unlock()
 	if d.src == nil {
 		ctx := context.WithValue(context.Background(), oauth2.HTTPClient, d.http)
-		endpoint, scopes, err := discoverTokenEndpoint(ctx, d.http, d.resource)
+		endpoint, scopes, err := discoverTokenEndpoint(ctx, d.http, d.resource, d.allowInsecure)
 		if err != nil {
 			return nil, fmt.Errorf("authkit: provisioning token endpoint for %s: %w", d.resource, err)
 		}
@@ -524,10 +550,29 @@ func (d *discoveredTokenSource) Token() (*oauth2.Token, error) {
 	return d.src.Token()
 }
 
+// validDiscoveredURL requires https (or loopback http when allowInsecure is
+// true for a loopback target) without userinfo or fragments.
+func validDiscoveredURL(raw string, allowInsecure bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
+		return fmt.Errorf("%q is not a valid URL", raw)
+	}
+	if u.Scheme == "https" {
+		return nil
+	}
+	if allowInsecure && u.Scheme == "http" && config.LoopbackURL(raw) {
+		return nil
+	}
+	return fmt.Errorf("%q must use https", raw)
+}
+
 // discoverTokenEndpoint reads resource's protected-resource metadata (RFC
 // 9728 §3), which must name resource itself, then its first authorization
 // server's metadata (RFC 8414 §3), which must name that server.
-func discoverTokenEndpoint(ctx context.Context, c *http.Client, resource string) (string, []string, error) {
+func discoverTokenEndpoint(ctx context.Context, c *http.Client, resource string, allowInsecure bool) (string, []string, error) {
+	if err := validDiscoveredURL(resource, allowInsecure); err != nil {
+		return "", nil, err
+	}
 	var pr struct {
 		Resource             string   `json:"resource"`
 		AuthorizationServers []string `json:"authorization_servers"`
@@ -540,6 +585,9 @@ func discoverTokenEndpoint(ctx context.Context, c *http.Client, resource string)
 		return "", nil, fmt.Errorf("protected-resource metadata names resource %q and %d authorization servers", pr.Resource, len(pr.AuthorizationServers))
 	}
 	issuer := pr.AuthorizationServers[0]
+	if err := validDiscoveredURL(issuer, allowInsecure); err != nil {
+		return "", nil, fmt.Errorf("authorization server %w", err)
+	}
 	var as struct {
 		Issuer        string `json:"issuer"`
 		TokenEndpoint string `json:"token_endpoint"`
@@ -549,6 +597,9 @@ func discoverTokenEndpoint(ctx context.Context, c *http.Client, resource string)
 	}
 	if as.Issuer != issuer || as.TokenEndpoint == "" {
 		return "", nil, fmt.Errorf("authorization server metadata names issuer %q and token endpoint %q", as.Issuer, as.TokenEndpoint)
+	}
+	if err := validDiscoveredURL(as.TokenEndpoint, allowInsecure); err != nil {
+		return "", nil, fmt.Errorf("token endpoint %w", err)
 	}
 	return as.TokenEndpoint, pr.ScopesSupported, nil
 }

@@ -10,7 +10,7 @@ The key trims the name, lowers ASCII letters, then folds the lookalikes Unicode 
 | `1`, `i`, `I`, `l`, `L` | `l` |
 | `m`, `M` | `rn` |
 
-A host comparing usernames itself, as for mentions or its own caches, uses `naming.Key`; tokens carry the spelling (`preferred_username`). A rename that keeps the key (a change of case, or of one lookalike for another) is a respelling: shown at once, with no former-name reservation and no cooldown. An import keeps the host's spelling and matches an existing account or an earlier row by key.
+A host comparing usernames itself, as for mentions or its own caches, uses `naming.Key`; tokens carry the spelling (`preferred_username`). A rename that keeps the key (a change of case, or of one lookalike for another) is a respelling: shown at once, with no former-name reservation and no cooldown. An import keeps the host's spelling and compares names by key.
 
 Migration 0005 rekeys the stored names. Two accounts whose names now share a key refuse it, and the error names them: rename all but one of each first. Before upgrading, this finds them in the AuthKit schema:
 
@@ -54,9 +54,26 @@ The browser SDK exposes `generateUsername`, `checkUsername`, and
 immediate feedback; the server remains authoritative. A successful availability
 check is not a guarantee against a concurrent claim before submission.
 
-A sign-up waiting for its code holds its name from the moment `/register` accepts it: a second sign-up, a new account or a rename to that name (or a lookalike) is refused with `username_in_use` at once, and an import's row for it is `username_unavailable`. The hold lasts as long as the pending sign-up, renewed when its code is re-sent; confirming it gives the name to the new account, and abandoning or replacing it frees the name.
+A sign-up waiting for its code holds its name from the moment `/register` accepts it: a second sign-up, a new account or a rename to that name (or a lookalike) is refused with `username_in_use` at once, and an import's row with an ID takes another name (below). The hold lasts as long as the pending sign-up, renewed when its code is re-sent; confirming it gives the name to the new account, and abandoning or replacing it frees the name.
+
+## Imported names
+
+`ImportUsers` finds a row with an ID by that ID, never by its username. When AuthKit holds the row's username for anyone else, the new account takes `<name>-<n>`, the smallest n whose key is free, the name trimmed to fit 64 characters: `paul-1`, then `paul-2`. A name is held by another account's name or a lookalike of it, a former name, a deleted or purged account's name, a pending sign-up, or an earlier row of the import. The row's `ImportRow.Username` is the name it took and `ImportRow.NameHold` what held its own (`current`, `former`, `deleted`, `purged` or `pending`); `ImportResult.Renamed` counts them. The member can rename later.
+
+A row whose ID finds its account is that account, whatever its username names, so a rerun inserts and renames nothing. A row whose ID was a purged account, its name still reserved, is skipped as `deleted`. A row without an ID is found by its email, phone or username: a username held by an account finds that account, and one held for no account (a purged account's, a pending sign-up's) rejects the row with `username_unavailable`.
 
 Claims lock their own names, so claims of different names never wait on each other. `ImportUsers` instead takes all of its tenant's names for each chunk it writes: the tenant's other claims wait for that chunk to commit, and other tenants and schemas in the database never do. A transaction holds one lock per name it claims until it ends, so create accounts in bulk with `ImportUsers`, not many `CreateUser` calls in one host transaction.
+
+## Releasing reserved names
+
+Reserving stays the rule; an operator frees a reserved name when it must go to someone else now. `Client.NameReservations` and `GET /auth/v1/admin/usernames/reservations` (`root:users:read`) list the tenant's reserved names by key, each with its hold (`former`, `deleted`, `purged` or `pending`, `iam.NameHold`), owner and expiry (a deleted account's name frees then unless the account is restored); `name` selects one name by its key and `hold` (repeated) the holds. An account's current name is never listed.
+
+`Client.ReleaseNames` and `POST /auth/v1/admin/usernames/reservations/release` (`root:users:delete`, a recent sign-in) free one name (`name`), every reservation of some holds (`holds`), or both, and require a `reason`. `dry_run` answers what would be freed and frees nothing. A released name is claimable at once, and each is recorded as a `username.released` event: the name as `previous`, the account it was held for as `user_id`, who released it and the reason. A former name is released only from an owner the operator outranks. An account's own name, current or deleted while the account can be restored, is refused with `name_held_by_account`; purge the account to free a deleted one's. To free the names of accounts that no longer exist:
+
+```json
+POST /auth/v1/admin/usernames/reservations/release
+{"holds": ["purged"], "reason": "support ticket 42", "dry_run": true}
+```
 
 ## Former and deleted names
 
@@ -64,6 +81,6 @@ One fixed policy applies, exported for hosts as `github.com/open-rails/authkit/n
 
 - A user renames at most once per `naming.RenameCooldown` (72 hours).
 - A name its owner renamed away from forwards to the owner and blocks other claims for `naming.FormerNameReservation` (90 days).
-- A deleted account keeps its name through the 30-day recovery window. When the account is purged, the name resolves to no one and blocks every claim, forever. The account's former names keep their own expiry.
+- A deleted account's name stays reserved for `naming.DeletedNameReservation` (90 days) from its deletion: the account keeps it through the 30-day recovery window, and once the account is purged the name resolves to no one and blocks every claim for the remaining 60 days. A purge that ends the window early does not move the date. The account's former names keep their own expiry.
 
-A reused name belongs to a new account; nothing tied to the old account's ID moves with it. `GET /capabilities` (`username.former_names`) and the account profile (`naming.policy`) report the policy.
+A reused name belongs to a new account; nothing tied to the old account's ID moves with it, so a host keys its own records by account ID, not username. `GET /capabilities` (`username.former_names`) and the account profile (`naming.policy`) report the policy in seconds. Migration 0010 dates the names earlier releases kept for good after a purge: 90 days after the account's recorded deletion, or after the upgrade where none is recorded.

@@ -53,15 +53,15 @@ func TestCriticalSelectedProvisioning(t *testing.T) {
 		f.synced(t)
 		ctx := t.Context()
 		browser, buyer := f.user(t), f.user(t)
-		noError(t, f.auth.ProvisionUsers(ctx, "directory", []string{buyer.ID}))
+		noError(t, f.auth.Provisioning().ProvisionUsers(ctx, "directory", []string{buyer.ID}))
 		target.await(t, buyer.ID)
 		// A change to an unselected account is never sent: the buyer's later
 		// change arrives and the browser's never does.
 		renamed := "renamed" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
-		_, err := f.auth.UpdateUser(ctx, iam.SystemIdentity(), browser.ID, iam.UserUpdate{Username: &renamed})
+		_, err := f.auth.Users().Update(ctx, iam.SystemIdentity(), browser.ID, iam.UserUpdate{Username: &renamed})
 		noError(t, err)
 		buyerName := "buyer" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
-		_, err = f.auth.UpdateUser(ctx, iam.SystemIdentity(), buyer.ID, iam.UserUpdate{Username: &buyerName})
+		_, err = f.auth.Users().Update(ctx, iam.SystemIdentity(), buyer.ID, iam.UserUpdate{Username: &buyerName})
 		noError(t, err)
 		eventually(t, "the buyer's rename at the target", func() bool {
 			target.mu.Lock()
@@ -77,18 +77,18 @@ func TestCriticalSelectedProvisioning(t *testing.T) {
 			t.Fatal("an account selected for no target was sent to it")
 		}
 		// Deselecting deletes it there; selecting another sends it.
-		noError(t, f.auth.DeprovisionUsers(ctx, "directory", []string{buyer.ID}))
+		noError(t, f.auth.Provisioning().DeprovisionUsers(ctx, "directory", []string{buyer.ID}))
 		eventually(t, "the deselected account deleted at the target", func() bool { return !target.holds(buyer.ID) })
-		noError(t, f.auth.ProvisionUsers(ctx, "directory", []string{browser.ID}))
+		noError(t, f.auth.Provisioning().ProvisionUsers(ctx, "directory", []string{browser.ID}))
 		target.await(t, browser.ID)
 		// A purged selected account is deleted there.
-		rows, err := f.auth.PurgeUsers(ctx, []string{browser.ID})
+		rows, err := f.auth.Users().Purge(ctx, []string{browser.ID})
 		goodBatch(t, rows, err)
 		f.purged(t, browser.ID)
 		eventually(t, "the purged account deleted at the target", func() bool { return !target.holds(browser.ID) })
 		// An undeclared target takes no selection, and Selected is fixed
 		// under the target's name.
-		if err := f.auth.ProvisionUsers(ctx, "nowhere", []string{buyer.ID}); err == nil {
+		if err := f.auth.Provisioning().ProvisionUsers(ctx, "nowhere", []string{buyer.ID}); err == nil {
 			t.Fatal("an undeclared target took a selection")
 		}
 		everyone := f.cfg
@@ -106,13 +106,13 @@ func TestCriticalSelectedProvisioning(t *testing.T) {
 		signer, err := keys.SignerFromKey("app", "", private)
 		noError(t, err)
 		jwk := keys.PublicJWK(signer.Public(), signer.KID(), signer.Algorithm())
-		app, err := billing.auth.UpsertRemoteApplication(ctx, iam.SystemIdentity(), iam.GroupByID(merchant.ID), iam.RemoteApplication{
+		app, err := billing.auth.RemoteApps().Upsert(ctx, iam.SystemIdentity(), iam.GroupByID(merchant.ID), iam.RemoteApplication{
 			Issuer: appIssuer, Enabled: true, Mode: iam.RemoteApplicationModeStatic, PublicKeys: []iam.RemoteApplicationKey{{KID: signer.KID(), JWK: &jwk}}})
 		noError(t, err)
-		role, err := billing.auth.CreateGroupRole(ctx, iam.SystemIdentity(), iam.GroupByID(merchant.ID), iam.NewGroupRole{
+		role, err := billing.auth.Groups().CreateRole(ctx, iam.SystemIdentity(), iam.GroupByID(merchant.ID), iam.NewGroupRole{
 			Name: "provisioner", Permissions: []iam.Perm{billing.shop.Directory.Read, billing.shop.Directory.Manage}})
 		noError(t, err)
-		key, err := billing.auth.CreateAPIKey(ctx, iam.SystemIdentity(), iam.GroupByID(merchant.ID), iam.NewAPIKey{
+		key, err := billing.auth.APIKeys().Create(ctx, iam.SystemIdentity(), iam.GroupByID(merchant.ID), iam.NewAPIKey{
 			Name: "directory", Role: role.Name, ProvisionsFor: app.ID})
 		noError(t, err)
 
@@ -124,7 +124,7 @@ func TestCriticalSelectedProvisioning(t *testing.T) {
 		}))
 		shop.startFleet(t)
 		customer, visitor := shop.user(t), shop.user(t)
-		noError(t, shop.auth.ProvisionUsers(ctx, "billing", []string{customer.ID}))
+		noError(t, shop.auth.Provisioning().ProvisionUsers(ctx, "billing", []string{customer.ID}))
 
 		contacts := billing.auth.Contacts()
 		pushed := message.Scope{Tenant: merchant.ID, Issuer: appIssuer}
@@ -145,10 +145,10 @@ func TestCriticalSelectedProvisioning(t *testing.T) {
 		// username; another merchant, another issuer and the host's own
 		// directory hold none of the pushed customer.
 		phone := "+14155550142"
-		own, err := billing.auth.CreateUser(ctx, iam.NewUser{Email: "own-" + uuid.NewString() + "@example.com", Username: "own" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12],
+		own, err := billing.auth.Users().Create(ctx, iam.NewUser{Email: "own-" + uuid.NewString() + "@example.com", Username: "own" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12],
 			Password: authtest.Password, EmailVerified: true, Phone: phone, PhoneVerified: true})
 		noError(t, err)
-		unproven, err := billing.auth.CreateUser(ctx, iam.NewUser{Email: "unproven-" + uuid.NewString() + "@example.com", Username: "unproven" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12], Password: authtest.Password})
+		unproven, err := billing.auth.Users().Create(ctx, iam.NewUser{Email: "unproven-" + uuid.NewString() + "@example.com", Username: "unproven" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12], Password: authtest.Password})
 		noError(t, err)
 		mine, err := contacts.Recipients(ctx, message.Scope{}, []string{own.ID, unproven.ID, customer.ID, "not-an-id"})
 		noError(t, err)
@@ -173,7 +173,7 @@ func TestCriticalSelectedProvisioning(t *testing.T) {
 		}
 
 		// Deselected, the customer leaves the billing service's directory.
-		noError(t, shop.auth.DeprovisionUsers(ctx, "billing", []string{customer.ID}))
+		noError(t, shop.auth.Provisioning().DeprovisionUsers(ctx, "billing", []string{customer.ID}))
 		eventually(t, "the deselected customer gone from the billing service's contacts", func() bool {
 			found, err = contacts.Recipients(ctx, pushed, []string{customer.ID})
 			noError(t, err)

@@ -30,7 +30,7 @@ func TestCriticalConfiguredGroups(t *testing.T) {
 		return iam.NewGroup{ID: iam.NewTenantID().String(), Persona: f.shop.Persona}
 	}
 	createdEvents := func(id string) int {
-		page, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Limit: 500})
+		page, err := f.auth.Events().List(t.Context(), iam.EventQuery{Limit: 500})
 		noError(t, err)
 		n := 0
 		for _, event := range page.Events {
@@ -51,7 +51,7 @@ func TestCriticalConfiguredGroups(t *testing.T) {
 		if len(groups) != 1 || groups[0].ID != input.ID || groups[0].TenantID != f.tenant || groups[0].Persona != f.shop.Persona {
 			t.Fatalf("wrong configured group: %+v", groups)
 		}
-		members, err := f.auth.ListGroupMembers(t.Context(), iam.GroupByID(input.ID), iam.MemberQuery{})
+		members, err := f.auth.Groups().Members(t.Context(), iam.GroupByID(input.ID), iam.MemberQuery{})
 		noError(t, err)
 		if len(members.Items) != 0 {
 			t.Fatal("provisioning assigned a user")
@@ -63,7 +63,7 @@ func TestCriticalConfiguredGroups(t *testing.T) {
 		if !reflect.DeepEqual(groups, again) || createdEvents(input.ID) != 1 {
 			t.Fatal("replay changed group identity or emitted another create event")
 		}
-		roles, err := f.auth.GroupRoles(t.Context(), iam.GroupByID(input.ID), []iam.Subject{iam.UserSubject(u.ID)})
+		roles, err := f.auth.Groups().Roles(t.Context(), iam.GroupByID(input.ID), []iam.Subject{iam.UserSubject(u.ID)})
 		noError(t, err)
 		if roles[iam.UserSubject(u.ID)] != f.writer {
 			t.Fatal("replay changed the editor's grant")
@@ -89,7 +89,7 @@ func TestCriticalConfiguredGroups(t *testing.T) {
 			if result, err := ensure(t.Context(), first, invalid); err == nil || len(result) != 0 {
 				t.Fatalf("invalid configuration was accepted: %+v, %v", result, err)
 			}
-			if _, err := f.auth.Group(t.Context(), iam.GroupByID(first.ID)); !errors.Is(err, iam.ErrGroupNotFound) {
+			if _, err := f.auth.Groups().Get(t.Context(), iam.GroupByID(first.ID)); !errors.Is(err, iam.ErrGroupNotFound) {
 				t.Fatalf("invalid batch wrote its valid prefix: %v", err)
 			}
 		}
@@ -112,7 +112,7 @@ func TestCriticalConfiguredGroups(t *testing.T) {
 		groups, err := ensure(t.Context(), input)
 		noError(t, err)
 		otherTenant := iam.NewTenantID()
-		noError(t, f.auth.CreateTenant(t.Context(), iam.Tenant{ID: otherTenant, Slug: "provisioning-other"}))
+		noError(t, f.auth.Tenants().Create(t.Context(), iam.Tenant{ID: otherTenant, Slug: "provisioning-other"}))
 		wrong := input
 		wrong.TenantID = otherTenant
 		if _, err := ensure(t.Context(), wrong); !errors.Is(err, iam.ErrGroupConflict) {
@@ -123,8 +123,8 @@ func TestCriticalConfiguredGroups(t *testing.T) {
 		if _, err := ensure(t.Context(), wrong); !errors.Is(err, iam.ErrGroupConflict) {
 			t.Fatalf("cross-persona identity was accepted: %v", err)
 		}
-		noError(t, f.auth.DeleteGroup(t.Context(), iam.GroupByID(input.ID)))
-		before, err := f.auth.Group(t.Context(), iam.GroupByID(input.ID))
+		noError(t, f.auth.Groups().Delete(t.Context(), iam.GroupByID(input.ID)))
+		before, err := f.auth.Groups().Get(t.Context(), iam.GroupByID(input.ID))
 		noError(t, err)
 		if before.DeletedAt == nil {
 			t.Fatal("fixture group was not deleted")
@@ -132,7 +132,7 @@ func TestCriticalConfiguredGroups(t *testing.T) {
 		if _, err := ensure(t.Context(), input); !errors.Is(err, iam.ErrGroupConflict) {
 			t.Fatalf("deleted group was revived: %v", err)
 		}
-		after, err := f.auth.Group(t.Context(), iam.GroupByID(input.ID))
+		after, err := f.auth.Groups().Get(t.Context(), iam.GroupByID(input.ID))
 		noError(t, err)
 		if !reflect.DeepEqual(before, after) || after.CreatedAt != groups[0].CreatedAt || createdEvents(input.ID) != 1 {
 			t.Fatal("refused provisioning replaced the deleted group")

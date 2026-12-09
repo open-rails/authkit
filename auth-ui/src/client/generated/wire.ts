@@ -97,7 +97,7 @@ export type AuthKitEvent = {
   version: number
   tenant_id: string
   id: string
-  type: "group.created" | "group.deleted" | "group.purged" | "group.role_created" | "group.role_deleted" | "group.role_updated" | "oauth_client.created" | "oauth_client.deleted" | "oauth_client.updated" | "oauth_consent.revoked" | "role.changed" | "role.granted" | "role.revoked" | "user.agreement_accepted" | "user.banned" | "user.deleted" | "user.email_changed" | "user.phone_changed" | "user.purged" | "user.registered" | "user.restored" | "user.sessions_revoked" | "user.unbanned" | "user.username_changed"
+  type: "group.created" | "group.deleted" | "group.purged" | "group.role_created" | "group.role_deleted" | "group.role_updated" | "oauth_client.created" | "oauth_client.deleted" | "oauth_client.updated" | "oauth_consent.revoked" | "role.changed" | "role.granted" | "role.revoked" | "user.agreement_accepted" | "user.banned" | "user.deleted" | "user.email_changed" | "user.phone_changed" | "user.purged" | "user.registered" | "user.restored" | "user.sessions_revoked" | "user.unbanned" | "user.username_changed" | "username.released"
   occurred_at: string
   recorded_at: string
   subject_kind: "application" | "user"
@@ -438,6 +438,25 @@ export type MountPaths = {
   jwks: string | null
 }
 
+export type NameReleaseRequest = {
+  name?: string
+  holds?: ("current" | "deleted" | "former" | "pending" | "purged")[]
+  reason?: string
+  dry_run?: boolean
+}
+
+export type NameReleaseResult = {
+  released: NameReservation[]
+  dry_run: boolean
+}
+
+export type NameReservation = {
+  name: string
+  hold: "current" | "deleted" | "former" | "pending" | "purged"
+  owner_id: string
+  expires_at: string | null
+}
+
 export type NamingAlias = {
   name: string
   expires_at: string | null
@@ -678,6 +697,10 @@ export type PasswordlessStartRequest = {
   preferred_language?: string
   invite_code?: string
   captcha_token?: string
+}
+
+export type PermissionBatch = {
+  groups: Record<string, PermissionSet>
 }
 
 export type PermissionSet = {

@@ -30,12 +30,14 @@ func (q *Queries) UserActivityMark(ctx context.Context, arg UserActivityMarkPara
 }
 
 const userActivityPruneBatch = `-- name: UserActivityPruneBatch :execrows
-DELETE FROM user_activity_days a
-USING (
+WITH old AS (
     SELECT tenant_id, day, user_id FROM user_activity_days
     WHERE day < $1::date
     LIMIT $2::bigint
-) old
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM user_activity_days a
+USING old
 WHERE a.tenant_id = old.tenant_id AND a.day = old.day AND a.user_id = old.user_id
 `
 

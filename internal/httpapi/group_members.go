@@ -8,10 +8,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/open-rails/authkit/auth"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/rbac"
+	"github.com/open-rails/authkit/internal/tenancy"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -94,7 +97,7 @@ func (s *Service) groupMembersList(w http.ResponseWriter, r *http.Request, g iam
 		s.writeError(w, err)
 		return
 	}
-	q := iam.MemberQuery{Page: page}
+	q := iam.MemberQuery{Page: page, UserID: query.UserID}
 	for _, e := range query.Expand {
 		if e != "user" {
 			s.fail(w, errmodel.CodeInvalidRequest, errmodel.WithParam("expand"))
@@ -169,8 +172,10 @@ func (s *Service) handleMePermissionsGET(w http.ResponseWriter, r *http.Request)
 		s.writeError(w, err)
 		return
 	}
-	out.GroupID = g.ID
-	out.Persona = g.Persona.String()
+	if selected, ok := tenancy.From(r.Context()); ok && !selected.IsZero() && g.Persona != iam.RootPersona() && g.TenantID != selected {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	if persona, ok := s.svc.PermissionGroupSchema().Persona(g.Persona); ok {
 		if q.Direct {
 			for _, permission := range persona.Permissions {
@@ -203,5 +208,153 @@ func (s *Service) handleMePermissionsGET(w http.ResponseWriter, r *http.Request)
 			out.Role = &role
 		}
 	}
+	if len(out.Permissions) > 0 || out.Role != nil || g.Persona == iam.RootPersona() {
+		out.GroupID = g.ID
+		out.Persona = g.Persona.String()
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+const maxPermissionsBatchSize = 20
+
+// handleMePermissionsBatchGET answers the caller's role and expanded
+// permissions for up to 20 requested groups in one round trip
+// (?group_id=root&group_id=<uuid>, optional ?direct=true). Unknown, deleted,
+// cross-tenant, and ungranted non-root groups return empty sets without
+// revealing existence or persona.
+func (s *Service) handleMePermissionsBatchGET(w http.ResponseWriter, r *http.Request) {
+	who, ok := verify.IdentityFromContext(r.Context())
+	if !ok {
+		s.fail(w, errmodel.CodeUnauthenticated)
+		return
+	}
+	var q PermissionsBatchQuery
+	if !s.readQuery(w, r, &q) {
+		return
+	}
+	requested := make([]string, 0, len(q.GroupID))
+	seen := make(map[string]bool, len(q.GroupID))
+	for _, raw := range q.GroupID {
+		if raw == "" {
+			s.fail(w, errmodel.CodeInvalidRequest, errmodel.WithParam("group_id"))
+			return
+		}
+		if seen[raw] {
+			continue
+		}
+		seen[raw] = true
+		requested = append(requested, raw)
+		if len(requested) > maxPermissionsBatchSize {
+			s.fail(w, errmodel.CodeInvalidRequest, errmodel.WithParam("group_id"))
+			return
+		}
+	}
+	resp := PermissionBatch{Groups: make(map[string]PermissionSet, len(requested))}
+	if len(requested) == 0 {
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	var uuidIDs []string
+	uuidForReq := make(map[string]string, len(requested))
+	for _, reqID := range requested {
+		resp.Groups[reqID] = PermissionSet{GroupID: reqID, Permissions: []iam.Perm{}}
+		if reqID == rootGroupID {
+			continue
+		}
+		if u, err := uuid.Parse(reqID); err == nil {
+			canonical := u.String()
+			uuidForReq[reqID] = canonical
+			uuidIDs = append(uuidIDs, canonical)
+		}
+	}
+
+	resolved := make(map[string]iam.Group, len(requested))
+	if seen[rootGroupID] {
+		g, err := s.svc.Group(r.Context(), iam.RootGroup())
+		if err != nil && errmodel.CodeOf(err) != errmodel.CodeGroupNotFound {
+			s.writeError(w, err)
+			return
+		}
+		if err == nil && g.DeletedAt == nil {
+			resolved[rootGroupID] = g
+		}
+	}
+	if len(uuidIDs) > 0 {
+		groups, err := s.svc.Groups(r.Context(), uuidIDs)
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+		selected, hasTenant := tenancy.From(r.Context())
+		for reqID, canonical := range uuidForReq {
+			g, ok := groups[canonical]
+			if !ok || g.DeletedAt != nil {
+				continue
+			}
+			if hasTenant && !selected.IsZero() && g.Persona != iam.RootPersona() && g.TenantID != selected {
+				continue
+			}
+			resolved[reqID] = g
+		}
+	}
+
+	var byGroup map[string][]iam.Perm
+	if !q.Direct && len(resolved) > 0 {
+		refs := make([]iam.GroupRef, 0, len(resolved))
+		seenGroup := make(map[string]bool, len(resolved))
+		for _, g := range resolved {
+			if !seenGroup[g.ID] {
+				seenGroup[g.ID] = true
+				refs = append(refs, iam.GroupByID(g.ID))
+			}
+		}
+		var err error
+		byGroup, err = s.svc.EffectivePermissions(r.Context(), who, refs)
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+	}
+
+	for _, reqID := range requested {
+		g, ok := resolved[reqID]
+		if !ok {
+			continue
+		}
+		out := resp.Groups[reqID]
+		if persona, ok := s.svc.PermissionGroupSchema().Persona(g.Persona); ok {
+			if q.Direct {
+				for _, permission := range persona.Permissions {
+					allowed, err := s.svc.CanDirect(r.Context(), who, iam.GroupByID(g.ID), permission)
+					if err != nil {
+						s.writeError(w, err)
+						return
+					}
+					if allowed {
+						out.Permissions = append(out.Permissions, permission)
+					}
+				}
+			} else {
+				out.Permissions = rbac.Expand(persona.Permissions, byGroup[g.ID])
+			}
+		}
+		if state(who).IsUser() && (!q.Direct || state(who).Group() == "" || state(who).Group() == g.ID) {
+			subject := iam.UserSubject(state(who).ID())
+			held, err := s.svc.GroupRoles(r.Context(), iam.GroupByID(g.ID), []iam.Subject{subject})
+			if err != nil {
+				s.writeError(w, err)
+				return
+			}
+			if role, ok := held[subject]; ok && !role.IsZero() {
+				out.Role = &role
+			}
+		}
+		if len(out.Permissions) > 0 || out.Role != nil || g.Persona == iam.RootPersona() {
+			out.GroupID = g.ID
+			out.Persona = g.Persona.String()
+		}
+		resp.Groups[reqID] = out
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

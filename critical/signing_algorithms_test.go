@@ -296,7 +296,7 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		}
 
 		u := f.user(t)
-		minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+		minted, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
 		noError(t, err)
 		if !signedBy(t, minted.Value, es) {
 			t.Fatalf("AuthKit's access token is not signed by the first key: %v", minted.Value)
@@ -334,10 +334,10 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		}
 
 		owner := iam.UserSubject(f.user(t).ID)
-		g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
+		g, err := f.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
 		noError(t, err)
 		register := func(alg string) (iam.OAuthClientCreated, error) {
-			return f.auth.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.NewOAuthClient{ClientName: "Shop",
+			return f.auth.OAuth().CreateClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.NewOAuthClient{ClientName: "Shop",
 				RedirectURIs: []string{redirect}, TokenEndpointAuthMethod: iam.OAuthClientSecretBasic, Scope: "openid", IDTokenSignedResponseAlg: alg})
 		}
 		session := authtest.SignIn(t, f.auth, u)
@@ -377,7 +377,7 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 
 	t.Run("AK-J55-C03_each_key_verifies_its_own_algorithm_alone_and_alg_none_is_refused", func(t *testing.T) {
 		u := f.user(t)
-		minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+		minted, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
 		noError(t, err)
 		_, claims := jwtParts(t, minted.Value)
 		header := map[string]any{"typ": "access+jwt"}
@@ -414,7 +414,7 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		f, as := algorithmFixture(t, dir)
 		u := f.user(t)
 		mint := func() string {
-			minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+			minted, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
 			noError(t, err)
 			return minted.Value
 		}
@@ -486,7 +486,7 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		}
 
 		u := f.user(t)
-		minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+		minted, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
 		noError(t, err)
 		if !signedBy(t, minted.Value, pq) {
 			t.Fatal("AuthKit's access token is not signed ML-DSA-65 by the first key")
@@ -518,7 +518,7 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		dir := t.TempDir()
 		writeSigningKeys(t, dir, []signingKey{k65, k44}, []signingKey{k87})
 		f, _ := algorithmFixture(t, dir)
-		minted, err := f.auth.MintAccessToken(t.Context(), f.user(t).ID, iam.AccessTokenOptions{})
+		minted, err := f.auth.Sessions().MintAccessToken(t.Context(), f.user(t).ID, iam.AccessTokenOptions{})
 		noError(t, err)
 		_, claims := jwtParts(t, minted.Value)
 		header := map[string]any{"typ": "access+jwt"}
@@ -556,7 +556,7 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		}))
 		u := f.user(t)
 		mint := func() string {
-			minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+			minted, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
 			noError(t, err)
 			return minted.Value
 		}
@@ -620,9 +620,9 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		}
 
 		owner := iam.UserSubject(f.user(t).ID)
-		g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
+		g, err := f.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
 		noError(t, err)
-		c, err := f.auth.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.NewOAuthClient{ClientName: "PQ Shop",
+		c, err := f.auth.OAuth().CreateClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.NewOAuthClient{ClientName: "PQ Shop",
 			RedirectURIs: []string{redirect}, TokenEndpointAuthMethod: iam.OAuthClientPrivateKeyJWT, JWKSURI: issuer.URL + "/client-jwks", Scope: "openid"})
 		noError(t, err)
 		session := authtest.SignIn(t, f.auth, f.user(t))
@@ -650,19 +650,19 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 			merchant = c.Roles.Persona("merchant", authkit.OAuthClients).Persona
 		}))
 		owner := iam.UserSubject(f.user(t).ID)
-		g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
+		g, err := f.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
 		noError(t, err)
 		ref := iam.GroupByID(g.ID)
-		created, err := f.auth.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), ref, iam.NewOAuthClient{ClientName: "Shop",
+		created, err := f.auth.OAuth().CreateClient(t.Context(), iam.SystemIdentity(), ref, iam.NewOAuthClient{ClientName: "Shop",
 			RedirectURIs: []string{redirect}, TokenEndpointAuthMethod: iam.OAuthClientSecretBasic, Scope: "openid"})
 		noError(t, err)
-		read, err := f.auth.GroupOAuthClient(t.Context(), ref, created.ClientID)
+		read, err := f.auth.OAuth().GetClient(t.Context(), ref, created.ClientID)
 		noError(t, err)
 		if read.IDTokenSignedResponseAlg != nil {
 			t.Fatalf("a client following the default reads as registered for %q", *read.IDTokenSignedResponseAlg)
 		}
 		// Written back field for field, as a console saves its edit form.
-		written, err := f.auth.UpdateGroupOAuthClient(t.Context(), iam.SystemIdentity(), ref, created.ClientID, iam.OAuthClientUpdate{
+		written, err := f.auth.OAuth().UpdateClient(t.Context(), iam.SystemIdentity(), ref, created.ClientID, iam.OAuthClientUpdate{
 			ClientName: &read.ClientName, LogoURI: read.LogoURI, ClientURI: read.ClientURI, PolicyURI: read.PolicyURI, TOSURI: read.TOSURI,
 			RedirectURIs: &read.RedirectURIs, PostLogoutRedirectURIs: &read.PostLogoutRedirectURIs, JWKSURI: read.JWKSURI, Scope: &read.Scope,
 			BackchannelLogoutURI: read.BackchannelLogoutURI, IDTokenSignedResponseAlg: read.IDTokenSignedResponseAlg, Disabled: &read.Disabled,
@@ -687,7 +687,7 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 				return false
 			}
 			last = time.Now()
-			minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+			minted, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
 			noError(t, err)
 			return signedBy(t, minted.Value, pq)
 		})
@@ -714,7 +714,7 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		noError(t, err)
 		writeKeyFile(t, dir, "keys.json", data, 0o600)
 		f, _ := algorithmFixture(t, dir)
-		minted, err := f.auth.MintAccessToken(t.Context(), f.user(t).ID, iam.AccessTokenOptions{})
+		minted, err := f.auth.Sessions().MintAccessToken(t.Context(), f.user(t).ID, iam.AccessTokenOptions{})
 		noError(t, err)
 		_, claims := jwtParts(t, minted.Value)
 		for _, e := range entries {
@@ -772,19 +772,19 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 			merchant = c.Roles.Persona("merchant", authkit.OAuthClients).Persona
 		}))
 		owner := iam.UserSubject(f.user(t).ID)
-		g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
+		g, err := f.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
 		noError(t, err)
 		ref := iam.GroupByID(g.ID)
-		c, err := f.auth.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), ref, iam.NewOAuthClient{ClientName: "Shop", RedirectURIs: []string{redirect},
+		c, err := f.auth.OAuth().CreateClient(t.Context(), iam.SystemIdentity(), ref, iam.NewOAuthClient{ClientName: "Shop", RedirectURIs: []string{redirect},
 			TokenEndpointAuthMethod: iam.OAuthClientSecretBasic, Scope: "openid", BackchannelLogoutURI: receiver.URL + "/logout", IDTokenSignedResponseAlg: "ES256"})
 		noError(t, err)
 		u := f.user(t)
 		as.AuthorizeAs(t, authtest.SignIn(t, f.auth, u), authtest.CodeFlow{ClientID: c.ClientID, ClientSecret: *c.ClientSecret, RedirectURI: redirect,
 			Scopes: []string{"openid"}, Consent: true, DPoP: authtest.NewDPoPKey(t)})
 		// The logout is queued while River is stopped; the client then moves to EdDSA.
-		noError(t, f.auth.RevokeConsent(t.Context(), u.ID, c.ClientID))
+		noError(t, f.auth.OAuth().RevokeConsent(t.Context(), u.ID, c.ClientID))
 		eddsa := "EdDSA"
-		_, err = f.auth.UpdateGroupOAuthClient(t.Context(), iam.SystemIdentity(), ref, c.ClientID, iam.OAuthClientUpdate{IDTokenSignedResponseAlg: &eddsa})
+		_, err = f.auth.OAuth().UpdateClient(t.Context(), iam.SystemIdentity(), ref, c.ClientID, iam.OAuthClientUpdate{IDTokenSignedResponseAlg: &eddsa})
 		noError(t, err)
 		noError(t, f.auth.Start(t.Context()))
 		select {
@@ -810,9 +810,9 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		}))
 		noError(t, f.auth.Start(t.Context()))
 		owner := iam.UserSubject(f.user(t).ID)
-		g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
+		g, err := f.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: merchant, Owner: &owner})
 		noError(t, err)
-		_, err = f.auth.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.NewOAuthClient{ClientName: "Shop",
+		_, err = f.auth.OAuth().CreateClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.NewOAuthClient{ClientName: "Shop",
 			RedirectURIs: []string{redirect}, TokenEndpointAuthMethod: iam.OAuthClientSecretBasic, Scope: "openid", IDTokenSignedResponseAlg: "EdDSA"})
 		noError(t, err)
 		probe := func() error {
@@ -827,7 +827,7 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		noError(t, probe())
 		u := f.user(t)
 		mintedBy := func(k signingKey) bool {
-			minted, err := f.auth.MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
+			minted, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
 			noError(t, err)
 			return signedBy(t, minted.Value, k)
 		}
@@ -885,7 +885,7 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		if k := publishedKeys(t, as)[pss.kid]; k.Alg != "PS256" {
 			t.Errorf("JWKS publishes the retired PS256 key as %q", k.Alg)
 		}
-		minted, err := f.auth.MintAccessToken(t.Context(), f.user(t).ID, iam.AccessTokenOptions{})
+		minted, err := f.auth.Sessions().MintAccessToken(t.Context(), f.user(t).ID, iam.AccessTokenOptions{})
 		noError(t, err)
 		_, claims := jwtParts(t, minted.Value)
 		header := map[string]any{"typ": "access+jwt"}

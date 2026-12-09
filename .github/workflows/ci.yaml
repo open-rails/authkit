@@ -98,8 +98,10 @@ jobs:
           with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as summary:
               summary.write('\n'.join(lines) + '\n')
           CHECK
-      - name: Test conservative selection
-        run: python3 scripts/check_ci_selection.py
+      - name: Test conservative selection and the journey shards
+        run: |
+          python3 scripts/check_ci_selection.py
+          python3 scripts/critical_shards.py --check
       - name: Select complete suites
         id: suites
         env:
@@ -137,11 +139,22 @@ jobs:
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color -shellcheck= -pyflakes=
 
+  # Every package's tests in parallel shards (scripts/critical_shards.py),
+  # each against its own services; Critical coverage checks their reports as
+  # one run.
   workflows:
+    name: workflows ${{ matrix.shard }}
     needs: changes
     if: needs.changes.outputs.root == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/4, 2/4, 3/4, 4/4]
+    env:
+      # The runner's four cores.
+      GOMAXPROCS: '4'
     services:
       postgres:
         image: postgres:18-alpine
@@ -177,7 +190,42 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/go
-      - run: scripts/check.sh workflows
+      - run: scripts/check.sh workflows "$SHARD"
+        env:
+          SHARD: ${{ matrix.shard }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: critical-report-${{ strategy.job-index }}
+          path: .reports/go-test.json
+          retention-days: 7
+          if-no-files-found: error
+
+  coverage:
+    name: Critical coverage
+    needs: [changes, workflows]
+    if: ${{ !cancelled() && needs.changes.outputs.root == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: critical-report-*
+          path: ${{ runner.temp }}/reports
+      # Every shard's report together: no failure, skip or test run twice,
+      # and every named scenario passed exactly once.
+      - name: Every scenario passed once across the shards
+        run: python3 scripts/check_critical_results.py --durations "$RUNNER_TEMP/durations.json" "$RUNNER_TEMP"/reports/*/go-test.json
+      # Refresh the balance: gh run download RUN -n critical-durations -D critical
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: critical-durations
+          path: ${{ runner.temp }}/durations.json
+          retention-days: 30
 
   contracts:
     needs: changes
@@ -244,7 +292,7 @@ jobs:
 
   gate:
     name: ${{ github.event.pull_request.draft && 'Draft PR (CI not requested)' || 'CI Gate' }}
-    needs: [source, changes, workflow-lint, workflows, contracts, security, auth-ui]
+    needs: [source, changes, workflow-lint, workflows, coverage, contracts, security, auth-ui]
     if: always() && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -263,7 +311,7 @@ jobs:
           if result['changes']['result'] != 'success':
               raise SystemExit('suite selection failed or did not run')
           plan = result['changes']['outputs']
-          suites = {'workflows': 'root', 'contracts': 'root', 'security': 'security', 'auth-ui': 'ui', 'workflow-lint': 'workflow'}
+          suites = {'workflows': 'root', 'coverage': 'root', 'contracts': 'root', 'security': 'security', 'auth-ui': 'ui', 'workflow-lint': 'workflow'}
           for flag in set(suites.values()):
               if plan.get(flag) not in ('true', 'false'):
                   raise SystemExit(f'missing or invalid suite selection: {flag}')

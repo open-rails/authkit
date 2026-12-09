@@ -13,7 +13,6 @@ export const en = {
     cancel: "Cancel",
     back: "Back",
     close: "Close",
-    confirm: "Confirm",
     save: "Save",
     saving: "Saving...",
     verify: "Verify",
@@ -24,13 +23,11 @@ export const en = {
     resendCode: "Resend code",
     resendIn: "Resend code in {seconds}s",
     or: "or",
-    orContinueWith: "Or continue with",
     showPassword: "Show password",
     hidePassword: "Hide password",
     copy: "Copy",
     copied: "Copied",
     download: "Download as .txt",
-    tryAgain: "Try again",
     goHome: "Go to home page",
     verified: "Verified",
     unverified: "Unverified",
@@ -38,44 +35,29 @@ export const en = {
     disabled: "Disabled",
   },
   fields: {
-    identifier: "Email / Phone / Username",
     emailOrPhone: "Email or phone number",
     email: "Email",
     emailPlaceholder: "you@example.com",
     phone: "Phone number",
     phonePlaceholder: "Enter phone number",
     username: "Username",
-    usernameOptional: "Username (optional)",
     password: "Password",
     confirmPassword: "Confirm password",
-    currentPassword: "Current password",
-    currentPasswordPlaceholder: "Enter your current password",
     newPassword: "New password",
     verificationCode: "Verification code",
-    codePlaceholder: "Enter code",
     generatePassword: "Generate a secure password",
   },
   validation: {
-    identifierRequired: "Enter your email, phone number or username",
     emailOrPhoneRequired: "Enter your email or phone number",
     emailInvalid: "Enter a valid email address",
     phoneInvalid: "Enter a valid phone number, e.g. +1234567890",
     usernameRequired: "Username is required",
     usernameTooShort: "Username must be at least {min} characters.",
     usernameTooLong: "Username cannot exceed {max} characters.",
-    usernameStartWithLetter: "Username must start with a letter.",
-    usernameCharacters:
-      "Username can only contain letters, numbers, and underscores (_).",
     passwordRequired: "Enter your password",
     passwordMinLength: "Password must be at least {min} characters",
-    passwordNeedsVariety:
-      "Password must include an uppercase letter, a lowercase letter, and a number",
     confirmPasswordRequired: "Please confirm your password",
     passwordsDoNotMatch: "Passwords don't match",
-    newPasswordMustDiffer:
-      "New password must be different from your current password",
-    codeRequired: "Enter the verification code",
-    codeLength: "Enter the full {length}-digit code",
   },
   signIn: {
     title: "Sign in",
@@ -84,18 +66,10 @@ export const en = {
     descriptionSignIn: "Sign in to continue",
     submit: "Sign in",
     forgotPassword: "Forgot password?",
-    noAccount: "Don't have an account?",
-    createAccount: "Create account",
     continueWith: "Continue with {provider}",
     withPasskey: "Sign in with a passkey",
     connecting: "Connecting...",
     success: "Signed in successfully",
-    signedOut: "Signed out",
-    sessionExpiredTitle: "Session expired",
-    sessionExpiredDescription:
-      "You have been signed out. Please sign in again.",
-    accountUnavailable:
-      "This account can't be used to sign in. It may have been closed or restricted. If you think this is a mistake, please contact support.",
     tabsLabel: "Sign in or create an account",
     resetRequiredAction: "Reset your password",
     recovered: "Your account was restored. Sign in to continue.",
@@ -150,16 +124,11 @@ export const en = {
   register: {
     title: "Create account",
     submit: "Register",
-    haveAccount: "Already have an account?",
-    signIn: "Sign in",
     signUpWith: "Sign up with {provider}",
     legalPrefix: "By registering, you agree to our",
     terms: "terms of service",
     privacy: "privacy policy",
     and: "and",
-    success: "Registration successful! Please check your email.",
-    phoneUnavailable:
-      "Phone signup is unavailable right now. Please sign up with an email address instead.",
     passwordHint: "Use at least {min} characters.",
     complete: "Your account is ready. Sign in to continue.",
   },
@@ -177,30 +146,11 @@ export const en = {
     codeSent: "Verification code sent! Check your messages.",
     verifying: "Verifying...",
     success: "Verified!",
-    successDescription: "Your account is verified. You can now sign in.",
     successSignedIn: "Verified and signed in.",
     errorTitle: "Verification error",
-    emailAlreadyVerifiedTitle: "Your email address is already verified",
-    emailAlreadyVerifiedDescription:
-      "Your account email is already verified. You can continue using your account.",
-    phoneAlreadyVerifiedTitle: "Your phone number is already verified",
-    phoneAlreadyVerifiedDescription:
-      "Your account phone number is already verified. You can continue using your account.",
-    linkExpiredTitle: "Your verification link has expired",
-    emailLinkExpiredDescription:
-      "Email verification links expire after 60 minutes. Send another verification email to continue.",
-    phoneLinkExpiredDescription:
-      "Text-message verification links expire after 15 minutes. Send another verification text to continue.",
-    invalidLinkTitle: "Invalid verification link",
-    invalidLinkDescription:
-      "This verification link is invalid. Please request a new one.",
-    sendAgain: "Send again",
     cancelRegistration: "Cancel registration",
     keepRegistration: "Keep registration",
     cancelConfirmTitle: "Cancel registration?",
-    cancelConfirmDescription:
-      "This permanently deletes your pending registration for {identifier}. Enter your password to confirm.",
-    cancelFailed: "Could not cancel registration.",
     cancelBody:
       "This deletes your pending registration for {identifier} so you can start over.",
   },
@@ -224,13 +174,10 @@ export const en = {
     errorTitle: "Password reset error",
     invalidLink:
       "This password reset link is invalid or has expired. Please request a new one.",
-    required:
-      "Your account predates our new login system. Please reset your password to continue.",
     backToSignIn: "Back to sign in",
     requestNewLink: "Request a new link",
   },
   twoFactor: {
-    title: "Two-factor authentication",
     challengeTitle: "Verify it's you",
     codePrompt: "Enter the code sent to your {method}.",
     codePromptTotp: "Enter the 6-digit code from your authenticator app.",
@@ -238,7 +185,6 @@ export const en = {
     backupPlaceholder: "Enter backup code",
     useBackup: "Use a backup code",
     useCode: "Use a verification code",
-    codeExpires: "Codes expire in {minutes} minutes.",
     enrollmentRequired:
       "Two-factor authentication setup is required to finish signing in.",
     methods: {
@@ -250,16 +196,7 @@ export const en = {
       email: "We'll send a code to your email address.",
       sms: "We'll text a code to your phone.",
       totp: "Generate codes in an app like Google Authenticator.",
-      smsUnavailable: "SMS delivery is currently unavailable.",
     },
-    manageTitle: "Manage two-factor authentication",
-    manageDescription:
-      "Enable, disable, or regenerate backup codes for your account.",
-    manage: "Manage",
-    status: "Status",
-    selectMethod: "Verification method",
-    enable: "Enable 2FA",
-    disable: "Disable 2FA",
     scanQr:
       "Open your authenticator app and scan this code. In Microsoft Authenticator, choose + → Other account.",
     openInAuthenticator: "Set up on this device",
@@ -269,25 +206,13 @@ export const en = {
     hideSetupKey: "Hide manual setup key",
     enterSecretManually:
       "Enter this same setup key in your authenticator if you cannot scan the QR code.",
-    enabledTitle: "Two-factor authentication enabled",
-    enabledDescription:
-      "Your verification method is confirmed and 2FA is now active.",
     backupCodes: "Backup codes",
     backupCodesDescription:
       "Store these codes somewhere safe. Each code can be used once if you lose access to your verification method.",
-    regenerateCodes: "Regenerate backup codes",
-    errors: {
-      fetch: "Failed to load 2FA status.",
-      enable: "Failed to enable 2FA.",
-      disable: "Failed to disable 2FA.",
-      regenerate: "Failed to regenerate backup codes.",
-      verify: "Verification failed. Please try again.",
-    },
   },
   stepUp: {
     title: "Confirm it's you",
     description: "Authenticate again before saving this account change.",
-    withPassword: "Use password",
     withProvider: "Use {provider}",
     withPasskey: "Use a passkey",
     withWallet: "Use your wallet",
@@ -309,14 +234,7 @@ export const en = {
   },
   account: {
     logout: "Logout",
-    security: {
-      title: "Login & security",
-      description: "Ways you can sign in to your account",
-    },
     contact: {
-      title: "Contact details",
-      description:
-        "Used to sign in, recover your account and receive security alerts.",
       change: "Change",
       add: "Add",
       verify: "Verify",
@@ -325,32 +243,15 @@ export const en = {
       sendNewCode: "Send a new code",
       phoneHint: "Include your country code, e.g. +1 555 123 4567.",
       noneSet: "None set",
-      pending: "Verification pending for {value}.",
-      resendVerification: "Resend verification",
-      verificationSent: "Verification sent.",
-      verificationFailed: "Failed to send verification.",
     },
     email: {
       title: "Email",
-      add: "Add email address",
-      changeTitle: "Update email address",
-      verifyTitle: "Verify new email",
       changeDescription:
         "Enter your new email address. We'll send a code to confirm it.",
-      codeSentDescription:
-        "We sent a 6-digit code to {email}. Enter it below to complete the change.",
       newEmail: "New email address",
-      newEmailPlaceholder: "Enter new email address",
-      changeWarning:
-        "A verification code will be sent to your new email address. You must verify it to complete the change.",
-      codeExpiresInfo:
-        "The code expires in 24 hours. Check your spam folder if you don't see it.",
       confirmChange: "Confirm change",
-      codeSent: "Verification code sent! Check your new email.",
-      codeResent: "Verification code resent!",
       changed: "Email changed successfully!",
       unchanged: "The new email is the same as your current email",
-      noPendingChange: "No pending email change found",
     },
     phone: {
       title: "Phone number",
@@ -358,30 +259,13 @@ export const en = {
       removeTitle: "Remove phone number?",
       removeDescription:
         "{value} will no longer sign in, receive codes or recover this account.",
-      none: "No phone number set",
-      add: "Add phone number",
-      change: "Change phone",
       verify: "Verify phone",
-      changeTitle: "Update phone number",
-      verifyTitle: "Verify phone number",
-      changeDescription:
-        "Enter your new phone number. We'll text a code to confirm it.",
-      changeWarning:
-        "A verification code will be sent to your new phone number via SMS.",
-      codeSent: "A verification code has been sent to your phone.",
       verified: "Phone number verified!",
       unchanged: "The new phone number is the same as your current one.",
-      noPendingChange:
-        "No pending phone change found for this number. Please start again.",
-      smsUnavailable:
-        "SMS delivery is currently unavailable, so changing your phone number is temporarily disabled.",
     },
     password: {
       none: "none",
       title: "Password",
-      isSet: "Set",
-      notSet: "Not set",
-      setHint: "Add a password to also sign in with your email or phone.",
       changeTitle: "Change password",
       setTitle: "Set password",
       changeDescription:
@@ -391,7 +275,6 @@ export const en = {
       submit: "Update password",
       changed: "Password updated successfully!",
       set: "Password set successfully!",
-      currentIncorrect: "Current password is incorrect",
     },
     providers: {
       title: "Social Logins",
@@ -399,16 +282,12 @@ export const en = {
       available: "Choose a login to link to your account.",
       allLinked: "All available social logins are already linked.",
       noneLinked: "No social logins linked yet.",
-      description:
-        "Link a social account to sign in faster and recover access.",
       linkWith: "Link with {provider}",
       linked: "Linked",
       notLinked: "Not linked",
-      link: "Link",
       linking: "Linking...",
       unlink: "Unlink",
       unlinking: "Unlinking...",
-      unlinked: "Account unlinked successfully",
       unlinkConfirmTitle: "Unlink {provider}?",
       unlinkConfirmDescription:
         "You won't be able to sign in with {provider} until you link it again.",
@@ -418,11 +297,9 @@ export const en = {
     wallet: {
       title: "Solana wallet",
       notLinked: "No wallet linked",
-      connected: "Connected: {address}",
       linked: "Linked: {address}",
       verificationRequired:
         "Imported: {address}. Verify ownership to use this wallet.",
-      select: "Select wallet",
       link: "Link wallet",
       linking: "Linking...",
       verify: "Verify wallet",
@@ -431,9 +308,6 @@ export const en = {
       unlinking: "Unlinking...",
       unlinkConfirm:
         "Are you sure you want to unlink this wallet from your account?",
-      linkedSuccess: "Wallet linked successfully",
-      verifiedSuccess: "Wallet verified successfully",
-      unlinkedSuccess: "Wallet unlinked successfully",
       notConnected: "Connect a wallet first.",
       unsupported: "This wallet can't sign messages.",
     },
@@ -485,12 +359,7 @@ export const en = {
       lastActive: "Last active {time}",
       revoke: "Sign out",
       revokeAll: "Sign out everywhere else",
-      revoked: "Session signed out",
       revokeSelected: "Sign out selected ({count})",
-      revokeEverywhere: "Sign out everywhere",
-      revokeEverywhereTitle: "Sign out everywhere?",
-      revokeEverywhereDescription:
-        "Every device will be signed out, including this one.",
       selectSession: "Select {device}",
       unknownDevice: "Unknown device",
       device: "{browser} on {os}",
@@ -526,31 +395,9 @@ export const en = {
       confirmHint: "To confirm, type {word} in the field below.",
       confirmLabel: "Confirmation",
       confirmWord: "DELETE",
-      confirmMismatch: "Type {word} exactly as shown to confirm.",
       submit: "Delete account",
-      deleting: "Deleting...",
       success: "Your account has been deleted.",
-      failed:
-        "We could not delete your account. Please try again or contact support.",
     },
-  },
-  username: {
-    chooseTitle: "Choose your username",
-    chooseDescription:
-      "This will be your public identity. You can change it later in your profile settings.",
-    generatedDescription:
-      "Your generated username is shown below. You can keep it or choose a new one.",
-    placeholder: "Enter a username",
-    checking: "Checking availability…",
-    available: "Available",
-    taken: "Already taken",
-    generate: "Generate new username",
-    suggestions: "Suggestions",
-    save: "Save username",
-    updated: "Username updated",
-    updatedDescription: "Your username has been successfully updated.",
-    updateFailed: "Failed to update username",
-    cooldown: "You can change your username again {when}.",
   },
   challenge: {
     codeSentTo: "We sent a code to {destination}.",
@@ -606,6 +453,10 @@ export const en = {
       "Create your account to accept the invitation, or sign in if you already have one.",
     signInDescription:
       "Sign in, or create an account, then accept the invitation.",
+    contactDescription:
+      "Enter your email or phone number to sign in, or to create your account. We'll send you a code.",
+    useCode: "Continue with an email or phone code",
+    usePassword: "Use a password instead",
     acceptDescription: "Accept to join with the role you were invited to.",
     accept: "Accept invitation",
     accepted: "Invitation accepted",

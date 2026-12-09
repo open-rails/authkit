@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/open-rails/authkit/devicekey"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
@@ -331,7 +333,10 @@ func (s *Engine) OAuthUserInfo(ctx context.Context, accessToken, jkt string) (ma
 		return nil, authflow.NewOAuthError(authflow.OAuthInvalidToken, "the access token belongs to another account directory")
 	}
 	if err := s.requireOAuthSignIn(ctx, userID, sessionID); err != nil {
-		return nil, authflow.NewOAuthError(authflow.OAuthInvalidToken, "the sign-in the access token was issued for has ended")
+		if errors.Is(err, iam.ErrSessionRevoked) || errors.Is(err, iam.ErrUserNotFound) || errmodel.As(err) != nil && errmodel.As(err).Status() < 500 {
+			return nil, authflow.NewOAuthError(authflow.OAuthInvalidToken, "the sign-in the access token was issued for has ended")
+		}
+		return nil, err
 	}
 	u, err := s.getUserByID(ctx, userID)
 	if err != nil || u == nil {
@@ -406,8 +411,9 @@ func (s *Engine) EndOAuthSession(ctx context.Context, in authflow.OAuthEndSessio
 	return redirect, nil
 }
 
-// requireOAuthSignIn refuses a user who is not live, and a session that no
-// longer stands: every grant on a sign-in needs both.
+// requireOAuthSignIn refuses a user who is not live, a session that no longer
+// stands, or a session that no longer satisfies live MFA policy: every grant on
+// a sign-in needs all three.
 func (s *Engine) requireOAuthSignIn(ctx context.Context, userID, sessionID string) error {
 	if err := s.requirePG(); err != nil {
 		return err
@@ -424,6 +430,19 @@ func (s *Engine) requireOAuthSignIn(ctx context.Context, userID, sessionID strin
 		return err
 	case !usable || !signedIn:
 		return iam.ErrSessionRevoked
+	}
+	if s.TwoFactorEnabled() {
+		fresh, err := s.SessionFreshness(ctx, userID, sessionID, s.nowTime())
+		if errors.Is(err, pgx.ErrNoRows) {
+			return iam.ErrSessionRevoked
+		}
+		if err != nil {
+			return err
+		}
+		mfa, mfaErr := s.mfaStatus(ctx, userID)
+		if err := s.requireSessionMFAStateWith(ctx, userID, fresh.AuthMethods, mfa, mfaErr); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -652,9 +671,9 @@ func intersectGrants(held, ceiling []string) []string {
 		for _, c := range ceiling {
 			hp, cp := ident.Perm(h), ident.Perm(c)
 			switch {
-			case hp.Matches(cp): // h within c
+			case cp.Covers(hp): // h within c
 				out = append(out, h)
-			case cp.Matches(hp): // c within h
+			case hp.Covers(cp): // c within h
 				out = append(out, c)
 			}
 		}
@@ -665,7 +684,7 @@ func intersectGrants(held, ceiling []string) []string {
 	for i, p := range out {
 		covered := false
 		for j, q := range out {
-			if i != j && ident.Perm(p).Matches(ident.Perm(q)) && p != q {
+			if i != j && ident.Perm(q).Covers(ident.Perm(p)) && p != q {
 				covered = true
 				break
 			}

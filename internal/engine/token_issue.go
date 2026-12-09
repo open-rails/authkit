@@ -55,7 +55,7 @@ func (s *Engine) MintAccessToken(ctx context.Context, userID string, o iam.Acces
 		extra["group_id"] = gid
 		ttl = min(ttl, iam.MaxGroupAccessTokenTTL)
 	}
-	token, exp, err := s.mintAccessToken(ctx, userID, extra, ttl)
+	token, exp, err := s.mintAccessTokenWithMode(ctx, userID, extra, ttl, false)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return iam.Token{}, iam.ErrUserNotFound
 	}
@@ -94,7 +94,10 @@ func (s *Engine) mintGroup(ctx context.Context, o iam.AccessTokenOptions) (strin
 // MintSessionAccessToken re-mints the access token of the caller's own
 // session (step-up and provider-link responses).
 func (s *Engine) MintSessionAccessToken(ctx context.Context, userID, sessionID string) (string, time.Time, error) {
-	return s.mintAccessToken(ctx, userID, map[string]any{"sid": sessionID}, config.AccessTokenTTL)
+	if strings.TrimSpace(sessionID) == "" {
+		return "", time.Time{}, iam.ErrSessionRevoked
+	}
+	return s.mintAccessTokenWithMode(ctx, userID, map[string]any{"sid": sessionID}, config.AccessTokenTTL, true)
 }
 
 // authkitClaims are the claim names AuthKit's tokens use (docs/stability.md
@@ -110,11 +113,11 @@ var authkitClaims = map[string]bool{
 	"email": true, "email_verified": true, "username": true,
 }
 
-// mintAccessToken is the ID-only entry point: it loads + gates the live-user row
+// mintAccessTokenWithMode is the ID-only entry point: it loads + gates the live-user row
 // and computes MFAStatus, then delegates to mintAccessTokenForUser. Callers that
 // already hold a loaded+gated *User (and its MFAStatus) — the hot login / refresh /
 // 2FA paths — should call mintAccessTokenForUser directly to avoid the re-read (#227).
-func (s *Engine) mintAccessToken(ctx context.Context, userID string, extra map[string]any, ttl time.Duration) (token string, expiresAt time.Time, err error) {
+func (s *Engine) mintAccessTokenWithMode(ctx context.Context, userID string, extra map[string]any, ttl time.Duration, requireSession bool) (token string, expiresAt time.Time, err error) {
 	// Keep the live-user gate even though profile fields no longer ride in the
 	// token: banned/deleted users must not receive fresh access tokens.
 	if s.pg != nil {
@@ -132,24 +135,24 @@ func (s *Engine) mintAccessToken(ctx context.Context, userID string, extra map[s
 		if status, mfaErr := s.mfaStatus(ctx, userID); mfaErr == nil {
 			mfa = &status
 		}
-		return s.mintAccessTokenForUser(ctx, s.q, u, mfa, extra, ttl)
+		return s.mintAccessTokenForUserWithAssuranceAndMode(ctx, s.q, u, mfa, extra, ttl, nil, requireSession)
 	}
 	// Verify-only / pg-less engine: no live-user gate, no MFA lookup — mint from
 	// the userID alone (matches the historical s.pg == nil behavior). The synthetic
 	// row carries only the ID; mintAccessTokenForUser reads no other user field and
 	// its sid/freshness + mfa branches are already guarded by s.pg != nil / mfa != nil.
-	return s.mintAccessTokenForUser(ctx, s.q, &db.User{ID: userID}, nil, extra, ttl)
+	return s.mintAccessTokenForUserWithAssuranceAndMode(ctx, s.q, &db.User{ID: userID}, nil, extra, ttl, nil, requireSession)
 }
 
 // mintAccessTokenForUser mints an access token for an ALREADY-LOADED, ALREADY-GATED
 // user (#227). It SKIPS the getUserByID + ensureUserAccess "live-user gate" that
-// mintAccessToken performs — the caller has already loaded the row and rejected
+// mintAccessTokenWithMode performs — the caller has already loaded the row and rejected
 // banned or deleted users — and reuses a precomputed MFAStatus for the
 // mfa_enrolled claim instead of recomputing it. Pass mfa == nil to omit mfa_enrolled
 // (matches the swallow-on-error / absent-when-not-satisfied behavior of the ID-only
 // path). u must be non-nil.
 func (s *Engine) mintAccessTokenForUser(ctx context.Context, q *db.Queries, u *db.User, mfa *authflow.MFAStatus, extra map[string]any, ttl time.Duration) (token string, expiresAt time.Time, err error) {
-	return s.mintAccessTokenForUserWithAssurance(ctx, q, u, mfa, extra, ttl, nil)
+	return s.mintAccessTokenForUserWithAssuranceAndMode(ctx, q, u, mfa, extra, ttl, nil, true)
 }
 
 type accessTokenAssurance struct {
@@ -161,14 +164,18 @@ type accessTokenAssurance struct {
 }
 
 func (s *Engine) mintAccessTokenForUserWithAssurance(ctx context.Context, q *db.Queries, u *db.User, mfa *authflow.MFAStatus, extra map[string]any, ttl time.Duration, assurance *accessTokenAssurance) (token string, expiresAt time.Time, err error) {
+	return s.mintAccessTokenForUserWithAssuranceAndMode(ctx, q, u, mfa, extra, ttl, assurance, true)
+}
+
+func (s *Engine) mintAccessTokenForUserWithAssuranceAndMode(ctx context.Context, q *db.Queries, u *db.User, mfa *authflow.MFAStatus, extra map[string]any, ttl time.Duration, assurance *accessTokenAssurance, requireSession bool) (token string, expiresAt time.Time, err error) {
 	userID := u.ID
 	now := time.Now()
 	expiresAt = now.Add(ttl)
 	// Authority is never a token claim: permissions resolve live (Can). The
 	// root role rides along for display only (Claims.RootRole).
 	var ents []string
-	if len(s.cfg.EntitlementClaims) > 0 && s.entitlements != nil {
-		m, entErr := s.entitlements(ctx, []string{userID})
+	if fn := s.entitlementsFn(); len(s.cfg.EntitlementClaims) > 0 && fn != nil {
+		m, entErr := fn(ctx, []string{userID})
 		if entErr != nil {
 			// Deliberate availability-over-consistency: a failing entitlements
 			// provider must not block login, but it must be LOUD — the user is
@@ -207,7 +214,9 @@ func (s *Engine) mintAccessTokenForUserWithAssurance(ctx context.Context, q *db.
 			claims["device_key_id"] = assurance.DeviceKeyID
 		}
 	} else if sid, ok := extra["sid"].(string); ok && strings.TrimSpace(sid) != "" && s.pg != nil {
-		if freshness, freshErr := s.SessionFreshness(ctx, userID, sid, time.Now()); freshErr == nil {
+		freshness, freshErr := s.SessionFreshness(ctx, userID, sid, time.Now())
+		switch {
+		case freshErr == nil:
 			// An unknown MFA state counts as enrolled: the token is then fresh
 			// only as of the session's last second factor.
 			authTime, amr, acr := freshness.AssuranceClaims(mfa == nil || mfa.Satisfied)
@@ -217,6 +226,12 @@ func (s *Engine) mintAccessTokenForUserWithAssurance(ctx context.Context, q *db.
 			if freshness.DPoPKey != "" {
 				claims["cnf"] = map[string]any{jose.JWKThumbprintMember: freshness.DPoPKey}
 			}
+		case errors.Is(freshErr, pgx.ErrNoRows):
+			if requireSession {
+				return "", time.Time{}, iam.ErrSessionRevoked
+			}
+		default:
+			return "", time.Time{}, errmodel.Internal("session_freshness", freshErr)
 		}
 	}
 	// mfa_enrolled lets the stateless Sensitive() gate require 2FA from users who

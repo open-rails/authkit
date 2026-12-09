@@ -108,7 +108,7 @@ func TestCriticalAccountNotices(t *testing.T) {
 		f.call(t, "POST", "/password/reset/confirm", "", map[string]string{"token": reset.Token, "new_password": u.Password}).want(t, http.StatusNoContent, "")
 		f.notices(t, iam.MessagePasswordChanged, u.Email, 2)
 		u.Password = "Notice-host-password-3"
-		_, err := f.auth.UpdateUser(t.Context(), iam.SystemIdentity(), u.ID, iam.UserUpdate{Password: &u.Password})
+		_, err := f.auth.Users().Update(t.Context(), iam.SystemIdentity(), u.ID, iam.UserUpdate{Password: &u.Password})
 		noError(t, err)
 		f.notices(t, iam.MessagePasswordChanged, u.Email, 3)
 
@@ -127,17 +127,17 @@ func TestCriticalAccountNotices(t *testing.T) {
 		// SMS only for an account without email.
 		const phone, both = "+12025550163", "+12025550164"
 		changed := "Notice-phone-password-4"
-		p, err := f.auth.CreateUser(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "noticephoneonly", Password: authtest.Password})
+		p, err := f.auth.Users().Create(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "noticephoneonly", Password: authtest.Password})
 		noError(t, err)
-		_, err = f.auth.UpdateUser(t.Context(), iam.SystemIdentity(), p.ID, iam.UserUpdate{Password: &changed})
+		_, err = f.auth.Users().Update(t.Context(), iam.SystemIdentity(), p.ID, iam.UserUpdate{Password: &changed})
 		noError(t, err)
 		if sms := f.notices(t, iam.MessagePasswordChanged, phone, 1)[0]; sms.Channel != "sms" || sms.UserID != p.ID {
 			t.Fatalf("phone-only notice = %+v", sms)
 		}
-		b, err := f.auth.CreateUser(t.Context(), iam.NewUser{Email: "notice-both@example.com", EmailVerified: true, Phone: both, PhoneVerified: true,
+		b, err := f.auth.Users().Create(t.Context(), iam.NewUser{Email: "notice-both@example.com", EmailVerified: true, Phone: both, PhoneVerified: true,
 			Username: "noticeboth", Password: authtest.Password})
 		noError(t, err)
-		_, err = f.auth.UpdateUser(t.Context(), iam.SystemIdentity(), b.ID, iam.UserUpdate{Password: &changed})
+		_, err = f.auth.Users().Update(t.Context(), iam.SystemIdentity(), b.ID, iam.UserUpdate{Password: &changed})
 		noError(t, err)
 		f.notices(t, iam.MessagePasswordChanged, "notice-both@example.com", 1)
 		f.notices(t, iam.MessagePasswordChanged, both, 0)
@@ -150,7 +150,7 @@ func TestCriticalAccountNotices(t *testing.T) {
 		v.Password = "Refused-notice-password-5"
 		g.call(t, "PUT", "/me/password", session.AccessToken, map[string]string{"new_password": v.Password}).want(t, http.StatusNoContent, "")
 		g.call(t, "DELETE", "/me", g.signIn(t, v).AccessToken, nil).want(t, http.StatusNoContent, "")
-		deleted, err := g.auth.User(t.Context(), iam.UserByID(v.ID), authkit.IncludeDeleted())
+		deleted, err := g.auth.Users().GetIncludingDeleted(t.Context(), iam.UserByID(v.ID))
 		noError(t, err)
 		if deleted.DeletedAt == nil {
 			t.Fatal("a refused deletion notice undid the deletion")
@@ -165,7 +165,7 @@ func TestCriticalAccountNotices(t *testing.T) {
 		f.confirmCode(t, "/verify/confirm", session.AccessToken, codeProof{f.out.Last(t, iam.MessageVerification, moved), challenge}).want(t, http.StatusNoContent, "")
 		wantContactChange(t, f.notices(t, iam.MessageContactChanged, u.Email, 1)[0], "email", "email", moved)
 		hostMoved := "notice-host-moved@example.com"
-		_, err := f.auth.UpdateUser(t.Context(), iam.SystemIdentity(), u.ID, iam.UserUpdate{Email: &hostMoved})
+		_, err := f.auth.Users().Update(t.Context(), iam.SystemIdentity(), u.ID, iam.UserUpdate{Email: &hostMoved})
 		noError(t, err)
 		wantContactChange(t, f.notices(t, iam.MessageContactChanged, moved, 1)[0], "email", "email", hostMoved)
 		f.notices(t, iam.MessageContactChanged, hostMoved, 0)
@@ -174,10 +174,10 @@ func TestCriticalAccountNotices(t *testing.T) {
 		authtest.GrantRole(t, f.auth, iam.RootGroup(), iam.UserSubject(operator.ID), f.roles.Root.Owner)
 		staff := f.identity(t, f.signIn(t, operator).AccessToken)
 		phone, replaced := "+12025550165", "+12025550166"
-		p, err := f.auth.CreateUser(t.Context(), iam.NewUser{Email: "notice-phone@example.com", EmailVerified: true, Phone: phone, PhoneVerified: true,
+		p, err := f.auth.Users().Create(t.Context(), iam.NewUser{Email: "notice-phone@example.com", EmailVerified: true, Phone: phone, PhoneVerified: true,
 			Username: "noticephone", Password: authtest.Password})
 		noError(t, err)
-		_, err = f.auth.UpdateUser(t.Context(), staff, p.ID, iam.UserUpdate{Phone: &replaced})
+		_, err = f.auth.Users().Update(t.Context(), staff, p.ID, iam.UserUpdate{Phone: &replaced})
 		noError(t, err)
 		wantContactChange(t, f.notices(t, iam.MessageContactChanged, phone, 1)[0], "sms", "phone", replaced)
 		owner := f.signIn(t, authtest.User{User: p, Email: "notice-phone@example.com", Password: authtest.Password})
@@ -196,7 +196,7 @@ func TestCriticalAccountNotices(t *testing.T) {
 			http.Header{"Cookie": {first}})
 		noError(t, err)
 		signedUp(t, r)
-		u, err := f.auth.User(t.Context(), iam.UserByEmail(address))
+		u, err := f.auth.Users().Get(t.Context(), iam.UserByEmail(address))
 		noError(t, err)
 		f.signInFrom(t, first, address, u.ID)
 		f.notices(t, iam.MessageNewSignIn, address, 0)
@@ -214,13 +214,13 @@ func TestCriticalAccountNotices(t *testing.T) {
 		hash, err := password.HashArgon2id(t.Context(), authtest.Password)
 		noError(t, err)
 		const importedAddress = "notice-imported@example.com"
-		res, err := f.auth.ImportUsers(t.Context(), []iam.ImportUser{{Email: importedAddress, Username: "noticeimported",
+		res, err := f.auth.Imports().Users(t.Context(), []iam.ImportUser{{Email: importedAddress, Username: "noticeimported",
 			PasswordHash: &iam.PasswordHash{Hash: hash, Algo: iam.HashArgon2id}}}, iam.ImportOptions{})
 		noError(t, err)
 		if res.Inserted != 1 {
 			t.Fatalf("import result: %+v", res)
 		}
-		imported, err := f.auth.User(t.Context(), iam.UserByEmail(importedAddress))
+		imported, err := f.auth.Users().Get(t.Context(), iam.UserByEmail(importedAddress))
 		noError(t, err)
 		f.signInFrom(t, f.browser(t), importedAddress, imported.ID)
 		f.notices(t, iam.MessageNewSignIn, importedAddress, 0)
@@ -232,7 +232,7 @@ func TestCriticalAccountNotices(t *testing.T) {
 		noError(t, f.auth.Start(context.Background()))
 		u := f.user(t)
 		f.call(t, "DELETE", "/me", f.signIn(t, u).AccessToken, nil).want(t, http.StatusNoContent, "")
-		deleted, err := f.auth.User(t.Context(), iam.UserByID(u.ID), authkit.IncludeDeleted())
+		deleted, err := f.auth.Users().GetIncludingDeleted(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		n := f.notices(t, iam.MessageDeletionRequested, u.Email, 1)[0]
 		if deleted.DeletedAt == nil || !noticeTime(t, n, "purge_at").Equal(deleted.DeletedAt.Add(30*24*time.Hour).Truncate(time.Second)) || n.Sent.Value("sign_in_restores") != "true" {
@@ -241,7 +241,7 @@ func TestCriticalAccountNotices(t *testing.T) {
 		// Staff's deletion is not undone by signing in; a repeat tells nobody.
 		v := f.user(t)
 		for range 2 {
-			results, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{v.ID})
+			results, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{v.ID})
 			noError(t, err)
 			if len(results) != 1 || results[0].Err != nil {
 				t.Fatalf("delete: %+v", results)

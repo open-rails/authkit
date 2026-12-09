@@ -280,7 +280,7 @@ func TestCriticalSenderProofs(t *testing.T) {
 				return
 			}
 			language := "en"
-			if _, err := f.auth.UpdateUser(r.Context(), identity, u.ID, iam.UserUpdate{PreferredLanguage: &language}); err != nil {
+			if _, err := f.auth.Users().Update(r.Context(), identity, u.ID, iam.UserUpdate{PreferredLanguage: &language}); err != nil {
 				iam.WriteError(w, err)
 				return
 			}
@@ -293,7 +293,7 @@ func TestCriticalSenderProofs(t *testing.T) {
 		if r.status != http.StatusUnauthorized || calls.Load() != 0 {
 			t.Fatal("nonce challenge executed the mutation")
 		}
-		before, err := f.auth.User(t.Context(), iam.UserByID(u.ID))
+		before, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if before.PreferredLanguage != nil {
 			t.Fatal("failed proof changed state")
@@ -303,7 +303,7 @@ func TestCriticalSenderProofs(t *testing.T) {
 		if repeated := proofCall(t, s, "POST", "/mutate", tokens.AccessToken, proof, ""); repeated.status != http.StatusUnauthorized {
 			t.Fatal("replayed proof authorized a second mutation")
 		}
-		after, err := f.auth.User(t.Context(), iam.UserByID(u.ID))
+		after, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
 		if calls.Load() != 1 || after.PreferredLanguage == nil || *after.PreferredLanguage != "en" {
 			t.Fatal("nonce retry did not commit exactly its one accepted change")

@@ -19,7 +19,6 @@ import (
 
 	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/iam"
-	"github.com/open-rails/authkit/internal/testoutbox"
 )
 
 // AuthorizationServer is an AuthKit authorization server (Config.
@@ -57,6 +56,7 @@ func NewAuthorizationServer(t testing.TB, opts ...Option) *AuthorizationServer {
 	issuer := server.URL
 	opts = append([]Option{WithConfig(func(c *authkit.Config) {
 		c.Issuer = issuer // loopback: its JWKS URLs may be private
+		c.HTTP.Groups = iam.AllRouteGroups()
 	})}, opts...)
 	auth, outbox := New(t, opts...)
 	h := auth.Handler()
@@ -74,9 +74,9 @@ func Attach(t testing.TB, client *authkit.Client, server *httptest.Server) *Auth
 	if cfg.Issuer != server.URL {
 		t.Fatalf("authtest: attach: the client's issuer is %q, not the server's URL %q", cfg.Issuer, server.URL)
 	}
-	outbox := testoutbox.Of(deps.Email)
+	outbox := outboxOf(deps.Email)
 	if outbox == nil {
-		outbox = testoutbox.Of(deps.SMS)
+		outbox = outboxOf(deps.SMS)
 	}
 	return &AuthorizationServer{Client: client, Outbox: outbox, URL: server.URL, server: server}
 }

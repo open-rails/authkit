@@ -13,6 +13,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The generated contract and static checks beside the browser suite, so
+  # neither waits for the other.
+  contract:
+    name: contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: auth-ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: auth-ui/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: auth-ui/pnpm-lock.yaml
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: auth-ui/e2e/server/go.mod
+          cache-dependency-path: |
+            go.sum
+            auth-ui/e2e/server/go.sum
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm contract:check
+      - run: pnpm typecheck
+      - run: pnpm lint
+
   auth-ui:
     name: auth-ui
     # Playwright cannot install Chromium on ubuntu-26.04 yet.
@@ -41,10 +74,16 @@ jobs:
             go.sum
             auth-ui/e2e/server/go.sum
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm contract:check
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm exec playwright install --with-deps chromium
+      # The e2e server compiles and PostgreSQL's image downloads while the
+      # browser installs; the suite's setup then only links and starts them.
+      - run: |
+          (cd e2e/server && GOWORK=off go build -o /dev/null ./cmd/server) &
+          compile=$!
+          docker pull -q postgres:18-alpine >/dev/null &
+          pull=$!
+          pnpm exec playwright install --with-deps chromium
+          wait "$compile"
+          wait "$pull"
       # Builds the SDK once, exercises actual HTTP/browser flows, then verifies
       # every required scenario ID and selected public client method.
       - run: pnpm test

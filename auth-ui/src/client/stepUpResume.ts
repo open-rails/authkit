@@ -2,6 +2,8 @@
 // sessionStorage with the actor, a nonce the return URL carries and a
 // 15-minute lifetime, and replayed at most once.
 
+import { safeReturnTo } from "./returnTo.ts"
+
 export type PendingStepUpAction = { kind: string; data: unknown }
 
 // The return URL's query parameter carrying the nonce.
@@ -80,12 +82,15 @@ export function dropStepUpAction() {
 
 // returnTo with the nonce in its query.
 export function withResumeNonce(returnTo: string, nonce: string): string {
-  const url = new URL(
-    returnTo,
-    globalThis.location?.origin ?? "http://localhost"
-  )
+  const origin = globalThis.location?.origin ?? "http://localhost"
+  const safe = safeReturnTo(returnTo, origin) ?? "/"
+  const url = new URL(safe, origin)
   url.searchParams.set(STEP_UP_RESUME_PARAM, nonce)
-  return `${url.pathname}${url.search}${url.hash}`
+  const out = `${url.pathname}${url.search}${url.hash}`
+  return (
+    safeReturnTo(out, origin) ??
+    `/?${new URLSearchParams({ [STEP_UP_RESUME_PARAM]: nonce }).toString()}`
+  )
 }
 
 let returned: string | null | undefined

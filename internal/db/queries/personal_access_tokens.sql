@@ -42,7 +42,7 @@ WHERE owner_user_id=sqlc.arg(owner_user_id)::uuid AND revoked_at IS NULL;
 UPDATE personal_access_tokens SET last_used_at=now()
 WHERE id=sqlc.arg(id) AND (last_used_at IS NULL OR last_used_at<now()-interval '5 minutes');
 
--- name: PersonalTokensDeleteExpiredBatch :exec
+-- name: PersonalTokensDeleteExpiredBatch :execrows
 WITH batch AS (
  SELECT id FROM personal_access_tokens WHERE LEAST(revoked_at,expires_at)<sqlc.arg(cutoff)::timestamptz
  ORDER BY LEAST(revoked_at,expires_at),id LIMIT sqlc.arg(batch_size)::bigint FOR UPDATE SKIP LOCKED)

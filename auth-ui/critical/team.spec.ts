@@ -5,6 +5,7 @@ import {
   enrollRequired,
   identity,
   login,
+  nextCode,
   open,
   seed,
   totp,
@@ -326,6 +327,223 @@ test("AK-UI-24: without email, the Team page hands over an invitation link, whic
   await expect(
     page.getByRole("combobox", { name: `Role of ${invitee.username}` })
   ).toHaveValue("root:reader")
+  await info.attach("public-client-invocations", {
+    body: JSON.stringify({ methods: [...methods].sort() }),
+    contentType: "application/json",
+  })
+})
+
+test("AK-UI-37: AcceptInvitation signs a signed-out invitee up or in by email code into the role", async ({
+  page,
+  browser,
+  request,
+}, info) => {
+  const operator = await seed(request, { rootRole: "operator" })
+  await open(page, "?admin-group=root")
+  const signedIn = await login(page, operator)
+  expect(signedIn.status).toBe("enrollment_required")
+  if (signedIn.status !== "enrollment_required")
+    throw new Error("operator needs MFA")
+  await enrollRequired(page, signedIn.enrollment.token_set)
+
+  // Scenario 1: signed-out invitee with no account signs up by email code
+  // through AcceptInvitation (signIn="contact") and holds the role at once.
+  await page.getByRole("link", { name: "Invitations", exact: true }).click()
+  const newcomer = identity()
+  await page
+    .getByRole("textbox", { name: "Email", exact: true })
+    .fill(newcomer.email)
+  await page
+    .getByRole("combobox", { name: "Role", exact: true })
+    .selectOption("root:reader")
+  const invite = page.getByRole("button", { name: "Invite", exact: true })
+  await invite.click()
+  await expect(
+    page.getByText(`An invitation went to ${newcomer.email}.`, { exact: true })
+  ).toBeVisible()
+
+  let emailed: string | undefined
+  await expect
+    .poll(
+      async () =>
+        (emailed = (await deliveries(request, newcomer.email)).findLast(
+          (m) => m.kind === "invite"
+        )?.link)
+    )
+    .toBeTruthy()
+
+  const methods = new Set<string>()
+  let newcomerId = ""
+  const newcomerCtx = await browser.newContext({
+    baseURL: process.env.E2E_BASE_URL,
+  })
+  const newcomerPage = await newcomerCtx.newPage()
+  await newcomerPage.exposeFunction("__criticalMethod", (method: string) => {
+    methods.add(method)
+  })
+  try {
+    await newcomerPage.goto(
+      `/invite?accept-invitation&contact-sign-in${new URL(emailed!).hash}`
+    )
+    await expect(
+      newcomerPage.getByRole("heading", { name: "You're invited", exact: true })
+    ).toBeVisible()
+    await expect(newcomerPage.getByRole("tab")).toHaveCount(0)
+
+    const beforeCode = (await deliveries(request, newcomer.email)).length
+    await newcomerPage.locator('input[name="identifier"]').fill(newcomer.email)
+    await newcomerPage
+      .getByRole("button", { name: "Continue", exact: true })
+      .click()
+    await expect(
+      newcomerPage.getByRole("heading", {
+        name: "Enter your code",
+        exact: true,
+      })
+    ).toBeVisible()
+    const signUpCode = await nextCode(request, newcomer.email, beforeCode)
+    await newcomerPage
+      .locator('input[autocomplete="one-time-code"]')
+      .fill(signUpCode)
+
+    // Code sign-in offers passkey enrollment before completing; skip it.
+    const skipNewcomerPasskey = newcomerPage.getByRole("button", {
+      name: "Not now",
+      exact: true,
+    })
+    await expect(skipNewcomerPasskey).toBeVisible()
+    await skipNewcomerPasskey.click()
+
+    await expect(
+      newcomerPage.getByText("Invitation accepted", { exact: true })
+    ).toBeVisible()
+    await expect(
+      newcomerPage.getByRole("button", {
+        name: "Accept invitation",
+        exact: true,
+      })
+    ).toHaveCount(0)
+    await expect(newcomerPage.getByTestId("session-status")).toHaveText(
+      "authenticated"
+    )
+    newcomerId =
+      (await newcomerPage.getByTestId("session-user").textContent()) ?? ""
+    expect(newcomerId).toBeTruthy()
+    const newcomerEvents = await newcomerPage.evaluate(() => window.ak.events)
+    expect(newcomerEvents.some((e) => e.kind === "registered")).toBe(true)
+    expect(newcomerEvents.some((e) => e.kind === "accepted")).toBe(true)
+  } finally {
+    await newcomerCtx.close()
+  }
+
+  // The inviter sees the newly signed-up member holding root:reader.
+  const afterNewcomer = await page.evaluate(() =>
+    window.ak.admin.listMembers("root")
+  )
+  expect(
+    afterNewcomer.data.find((m) => m.subject.id === newcomerId)?.role
+  ).toBe("root:reader")
+
+  // Scenario 2: signed-out invitee with an existing account switches to
+  // email code from AcceptInvitation (signIn="auto"), signs in, and accepts.
+  const existing = await seed(request)
+  await page
+    .getByRole("combobox", { name: "Role", exact: true })
+    .selectOption("root:reader")
+  await invite.click()
+  const shared = page.getByRole("textbox", {
+    name: "Invitation link",
+    exact: true,
+  })
+  await expect(shared).not.toHaveValue("")
+  const linkHash = new URL(await shared.inputValue()).hash
+
+  const existingCtx = await browser.newContext({
+    baseURL: process.env.E2E_BASE_URL,
+  })
+  const existingPage = await existingCtx.newPage()
+  await existingPage.exposeFunction("__criticalMethod", (method: string) => {
+    methods.add(method)
+  })
+  try {
+    await existingPage.goto(`/invite?accept-invitation${linkHash}`)
+    await expect(
+      existingPage.getByRole("heading", { name: "You're invited", exact: true })
+    ).toBeVisible()
+    await existingPage
+      .getByRole("button", {
+        name: "Continue with an email or phone code",
+        exact: true,
+      })
+      .click()
+    await expect(
+      existingPage.getByRole("button", {
+        name: "Use a password instead",
+        exact: true,
+      })
+    ).toBeVisible()
+
+    const beforeLogin = (await deliveries(request, existing.email)).length
+    await existingPage.locator('input[name="identifier"]').fill(existing.email)
+    await existingPage
+      .getByRole("button", { name: "Continue", exact: true })
+      .click()
+    await expect(
+      existingPage.getByRole("heading", {
+        name: "Enter your code",
+        exact: true,
+      })
+    ).toBeVisible()
+    await expect(
+      existingPage.getByRole("button", {
+        name: "Use a password instead",
+        exact: true,
+      })
+    ).toHaveCount(0)
+
+    const loginCode = await nextCode(request, existing.email, beforeLogin)
+    await existingPage
+      .locator('input[autocomplete="one-time-code"]')
+      .fill(loginCode)
+
+    await expect(existingPage.getByTestId("session-status")).toHaveText(
+      "authenticated"
+    )
+    await expect(existingPage.getByTestId("session-user")).toHaveText(
+      existing.id
+    )
+    const acceptButton = existingPage.getByRole("button", {
+      name: "Accept invitation",
+      exact: true,
+    })
+    await expect(acceptButton).toBeVisible()
+    await acceptButton.click()
+    await expect(
+      existingPage.getByText("Invitation accepted", { exact: true })
+    ).toBeVisible()
+    await expect(
+      existingPage.getByText("You joined as reader.", { exact: true })
+    ).toBeVisible()
+    const existingEvents = await existingPage.evaluate(() => window.ak.events)
+    expect(existingEvents.filter((e) => e.kind === "registered")).toEqual([])
+    expect(
+      existingEvents.some(
+        (e) => e.kind === "accepted" && e.status === "root:reader"
+      )
+    ).toBe(true)
+  } finally {
+    await existingCtx.close()
+  }
+
+  // The inviter sees the existing account holding root:reader in Members.
+  await page
+    .getByLabel("Members and invitations")
+    .getByRole("link", { name: "Members", exact: true })
+    .click()
+  await expect(
+    page.getByRole("combobox", { name: `Role of ${existing.username}` })
+  ).toHaveValue("root:reader")
+
   await info.attach("public-client-invocations", {
     body: JSON.stringify({ methods: [...methods].sort() }),
     contentType: "application/json",

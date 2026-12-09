@@ -28,7 +28,7 @@ func TestCriticalGroupMembersHostTransaction(t *testing.T) {
 	user := f.user(t)
 	for _, commit := range []bool{false, true} {
 		t.Run(map[bool]string{false: "rollback", true: "commit"}[commit], func(t *testing.T) {
-			group, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: f.shop.Persona})
+			group, err := f.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: f.shop.Persona})
 			noError(t, err)
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
@@ -37,10 +37,11 @@ func TestCriticalGroupMembersHostTransaction(t *testing.T) {
 			defer tx.Rollback(context.Background())
 			var before string
 			noError(t, tx.QueryRow(ctx, "SHOW search_path").Scan(&before))
-			_, err = client.EnsureUserRole(ctx, iam.GroupByID(group.ID), iam.UserByID(user.ID), f.writer, authkit.InTx(tx))
+			txc := client.InTx(tx)
+			_, err = txc.EnsureUserRole(ctx, iam.GroupByID(group.ID), iam.UserByID(user.ID), f.writer)
 			noError(t, err)
-			noError(t, client.PatchPublicMetadata(ctx, iam.SystemIdentity(), user.ID, map[string]any{"inside_tx": true}, authkit.InTx(tx)))
-			page, err := client.ListGroupMembers(ctx, iam.GroupByID(group.ID), iam.MemberQuery{Roles: []iam.Role{f.writer}, WithUsers: true}, authkit.InTx(tx))
+			noError(t, txc.PatchPublicMetadata(ctx, iam.SystemIdentity(), user.ID, map[string]any{"inside_tx": true}))
+			page, err := txc.ListGroupMembers(ctx, iam.GroupByID(group.ID), iam.MemberQuery{Roles: []iam.Role{f.writer}, WithUsers: true})
 			noError(t, err)
 			if len(page.Items) != 1 || page.Items[0].Subject.ID != user.ID || page.Items[0].User == nil || page.Items[0].User.PublicMetadata["inside_tx"] != true {
 				t.Fatalf("transaction did not see its complete own writes: %+v", page)
@@ -50,7 +51,7 @@ func TestCriticalGroupMembersHostTransaction(t *testing.T) {
 			if before != after {
 				t.Fatalf("read changed host search_path: %q -> %q", before, after)
 			}
-			outside, err := f.auth.ListGroupMembers(ctx, iam.GroupByID(group.ID), iam.MemberQuery{})
+			outside, err := f.auth.Groups().Members(ctx, iam.GroupByID(group.ID), iam.MemberQuery{})
 			noError(t, err)
 			if len(outside.Items) != 0 {
 				t.Fatal("uncommitted membership escaped transaction")
@@ -60,7 +61,7 @@ func TestCriticalGroupMembersHostTransaction(t *testing.T) {
 			} else {
 				noError(t, tx.Rollback(ctx))
 			}
-			outside, err = client.ListGroupMembers(ctx, iam.GroupByID(group.ID), iam.MemberQuery{})
+			outside, err = client.Groups().Members(ctx, iam.GroupByID(group.ID), iam.MemberQuery{})
 			noError(t, err)
 			want := 0
 			if commit {
@@ -71,7 +72,10 @@ func TestCriticalGroupMembersHostTransaction(t *testing.T) {
 			}
 		})
 	}
-	if _, err := client.ListGroupMembers(t.Context(), iam.RootGroup(), iam.MemberQuery{}, authkit.IncludeDeleted()); err == nil {
-		t.Fatal("unsupported option accepted")
+	// Owner decision (2026-12-07): variadic Option bags were replaced by typed
+	// *TxClient / domain sub-clients, making IncludeDeleted() on ListGroupMembers
+	// compile-time impossible; guard InTx(nil) refusal instead.
+	if _, err := client.InTx(nil).ListGroupMembers(t.Context(), iam.RootGroup(), iam.MemberQuery{}); err == nil {
+		t.Fatal("nil transaction accepted")
 	}
 }

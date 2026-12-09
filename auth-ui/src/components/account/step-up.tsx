@@ -222,7 +222,8 @@ function StepUpBody({
   const providers = challenge.methods.filter((m) => !OWN_METHODS.has(m))
   const others = passkey || !!wallet || providers.length > 0
   const [tab, setTab] = useState(tabs[0] ?? "")
-  const factor = factors.find((f) => f.id === tab)
+  const activeTab = tabs.includes(tab) ? tab : (tabs[0] ?? "")
+  const factor = factors.find((f) => f.id === activeTab)
   const { busy } = controller
 
   const providerName = (id: string) =>
@@ -234,7 +235,7 @@ function StepUpBody({
   return (
     <div className="grid gap-5">
       {tabs.length > 1 && (
-        <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
+        <Tabs value={activeTab} onValueChange={(v) => setTab(String(v))}>
           <TabsList className="w-full" aria-label={t("stepUp.chooseMethod")}>
             {tabs.map((id) => (
               <TabsTrigger key={id} value={id} disabled={busy}>
@@ -246,9 +247,13 @@ function StepUpBody({
           </TabsList>
         </Tabs>
       )}
-      {tab === "password" && <PasswordStepUp controller={controller} />}
-      {isChannel(tab) && (
-        <ContactStepUp key={tab} controller={controller} channel={tab} />
+      {activeTab === "password" && <PasswordStepUp controller={controller} />}
+      {isChannel(activeTab) && (
+        <ContactStepUp
+          key={activeTab}
+          controller={controller}
+          channel={activeTab}
+        />
       )}
       {factor && (
         <CodeStepUp

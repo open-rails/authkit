@@ -5,7 +5,8 @@
 //   - An owner may rename itself, at most once per RenameCooldown.
 //   - A name it renamed away from forwards to it, and nobody else may claim
 //     it, for FormerNameReservation.
-//   - A deleted owner's names stay reserved forever and resolve to no one.
+//   - A deleted owner's name stays reserved, and resolves to no one once the
+//     owner is purged, until DeletedNameReservation after its deletion.
 //
 // A name is shown as spelled and compared by its Key. It depends only on the
 // standard library.
@@ -22,6 +23,10 @@ const (
 	// FormerNameReservation is how long a name renamed away from forwards
 	// to its owner and stays reserved for it.
 	FormerNameReservation = 90 * 24 * time.Hour
+	// DeletedNameReservation is how long a deleted owner's name stays
+	// reserved, counted from the deletion: through its recovery window, then
+	// after its purge.
+	DeletedNameReservation = 90 * 24 * time.Hour
 )
 
 // NextRename is the earliest instant an owner whose name last changed at
@@ -31,6 +36,10 @@ func NextRename(changed time.Time) time.Time { return changed.Add(RenameCooldown
 // FormerNameExpiry is when a name its owner renamed away from at renamed
 // stops forwarding and may be claimed by another.
 func FormerNameExpiry(renamed time.Time) time.Time { return renamed.Add(FormerNameReservation) }
+
+// DeletedNameExpiry is when the name of an owner deleted at deleted may be
+// claimed by another.
+func DeletedNameExpiry(deleted time.Time) time.Time { return deleted.Add(DeletedNameReservation) }
 
 // Key is what usernames are compared by: two names are the same name, and
 // cannot both be held, when their keys are equal. It trims the name, lowers

@@ -110,7 +110,7 @@ func seed(ctx context.Context, auth *authkit.Client) (iam.User, error) {
 		return iam.User{}, errors.New("set ADMIN_EMAIL to the first admin's address")
 	}
 	// Creates the user if they don't exist, and grants them the admin role defined above
-	return auth.EnsureUserRole(ctx, iam.RootGroup(), iam.UserByEmail(email), Admin)
+	return auth.Groups().EnsureUserRole(ctx, iam.RootGroup(), iam.UserByEmail(email), Admin)
 }
 
 // Our application-specific table
@@ -127,7 +127,7 @@ var errChannelTaken = errors.New("that channel already exists")
 func createChannel(ctx context.Context, db *pgxpool.Pool, auth *authkit.Client, name, ownerID string) error {
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		owner := iam.UserSubject(ownerID)
-		g, err := auth.CreateGroup(ctx, iam.NewGroup{Persona: Channel.Persona, Owner: &owner}, authkit.InTx(tx))
+		g, err := auth.InTx(tx).CreateGroup(ctx, iam.NewGroup{Persona: Channel.Persona, Owner: &owner})
 		if err != nil {
 			return err
 		}
@@ -322,7 +322,7 @@ func (f *forum) deleteChannel(c *gin.Context) {
 		if _, err := tx.Exec(ctx, `DELETE FROM channels WHERE group_id = $1`, id); err != nil {
 			return err
 		}
-		return f.auth.DeleteGroup(ctx, iam.GroupByID(id), authkit.InTx(tx))
+		return f.auth.InTx(tx).DeleteGroup(ctx, iam.GroupByID(id))
 	})
 	if err != nil {
 		c.JSON(iam.ErrorResponse(err))
@@ -399,9 +399,9 @@ func (f *forum) appoint(c *gin.Context) {
 	ctx, channel, who := c.Request.Context(), iam.GroupByID(c.GetString("channel")), iam.UserSubject(c.Param("user_id"))
 	var err error
 	if c.Request.Method == http.MethodDelete {
-		err = f.auth.RemoveGroupMember(ctx, requester, channel, who, authkit.IfRole(Moderator)) // a moderator only
+		err = f.auth.Groups().RemoveMemberIfRole(ctx, requester, channel, who, Moderator) // a moderator only
 	} else {
-		_, err = f.auth.SetGroupRole(ctx, requester, channel, who, Moderator)
+		_, err = f.auth.Groups().SetRole(ctx, requester, channel, who, Moderator)
 	}
 	if err != nil {
 		c.JSON(iam.ErrorResponse(err))

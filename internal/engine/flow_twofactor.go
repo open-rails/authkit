@@ -516,32 +516,6 @@ func (s *Engine) Send2FAStepUpCode(ctx context.Context, userID, sessionID, facto
 	return err
 }
 
-// Verify2FAStepUpCode checks a step-up code from the account's factor
-// factorID (its default factor when empty).
-func (s *Engine) Verify2FAStepUpCode(ctx context.Context, userID, sessionID, factorID, code string) (bool, error) {
-	if strings.TrimSpace(sessionID) == "" {
-		return false, authflow.ErrProofMismatch
-	}
-	factor, err := s.stepUpFactor(ctx, userID, factorID)
-	if err != nil {
-		return false, err
-	}
-	return s.verifyStepUpForFactor(ctx, userID, sessionID, code, factor)
-}
-
-// verifyStepUpForFactor is the shared step-up verify tail once the factor is
-// resolved: TOTP verifies inline, everything else consumes
-// the session-scoped code from the ephemeral store.
-func (s *Engine) verifyStepUpForFactor(ctx context.Context, userID, sessionID, code string, factor authflow.MFAFactor) (bool, error) {
-	if factor.Method == "totp" {
-		return s.verifyTOTPFactorCode(ctx, factor, code)
-	}
-	if !s.useEphemeralStore() {
-		return false, fmt.Errorf("ephemeral store not configured")
-	}
-	return s.consumeMFAStepUpCode(ctx, userID, sessionID, secret.Hash(code), factor.Method)
-}
-
 func (s *Engine) verifyTOTPFactorCode(ctx context.Context, factor authflow.MFAFactor, code string) (bool, error) {
 	return s.verifyTOTPFactorCodeOn(ctx, s.q, factor, code)
 }
@@ -562,12 +536,6 @@ func (s *Engine) verifyTOTPFactorCodeOn(ctx context.Context, q *db.Queries, fact
 	return rows > 0, err
 }
 
-// VerifyBackupCode verifies a 2FA backup code for account recovery.
-// On success, removes the used backup code from the user's backup codes.
-func (s *Engine) VerifyBackupCode(ctx context.Context, userID, backupCode string) (bool, error) {
-	return s.verifyBackupCode(ctx, s.q, userID, backupCode)
-}
-
 func (s *Engine) verifyBackupCode(ctx context.Context, q *db.Queries, userID, backupCode string) (bool, error) {
 	if s.pg == nil {
 		return false, fmt.Errorf("postgres not configured")
@@ -584,12 +552,6 @@ func (s *Engine) verifyBackupCode(ctx context.Context, q *db.Queries, userID, ba
 		return false, err
 	}
 	return rows == 1, nil
-}
-
-// RegenerateBackupCodes generates new backup codes for a user (invalidating old ones).
-// Returns the plaintext codes (caller must show these to user ONCE).
-func (s *Engine) RegenerateBackupCodes(ctx context.Context, userID string) ([]string, error) {
-	return s.regenerateRecoveryCodes(ctx, userID, "")
 }
 
 // stepUpFactor is the account's factor factorID, or its default factor when

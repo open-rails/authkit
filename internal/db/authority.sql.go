@@ -158,35 +158,35 @@ func (q *Queries) AuthorityOutsideApplicationOwnerGroups(ctx context.Context, gr
 
 const authorityUncoveredCredentials = `-- name: AuthorityUncoveredCredentials :many
 WITH scope AS (
-  SELECT g.id, g.persona FROM permission_groups t JOIN permission_groups g
+  SELECT g.id, g.persona, g.tenant_id FROM permission_groups t JOIN permission_groups g
     ON g.id = t.id OR (g.deleted_at IS NULL AND (t.persona = 'root' OR (t.persona = 'tenant' AND g.tenant_id = t.tenant_id)))
   WHERE t.id = $1::uuid)
-SELECT 'group_invite_links'::text AS kind, l.id::text AS id, l.permission_group_id::text AS group_id, t.persona, l.role,
+SELECT 'group_invite_links'::text AS kind, l.id::text AS id, l.permission_group_id::text AS group_id, t.persona, t.tenant_id, l.role,
        COALESCE(l.invited_by::text, '')::text AS creator, false AS needs_creator
   FROM group_invite_links l JOIN scope t ON t.id = l.permission_group_id
  WHERE l.revoked_at IS NULL AND l.redeemed_at IS NULL AND (l.expires_at IS NULL OR l.expires_at > now())
    AND l.invited_by IS NOT NULL AND ($2::text = '' OR l.invited_by = NULLIF($2::text, '')::uuid)
    AND (l.catalog_issuer IS NULL OR l.catalog_issuer = $3::text)
 UNION ALL
-SELECT 'account_registration_invites', a.id::text, a.permission_group_id::text, t.persona, COALESCE(a.role,''), a.invited_by::text, false
+SELECT 'account_registration_invites', a.id::text, a.permission_group_id::text, t.persona, t.tenant_id, COALESCE(a.role,''), a.invited_by::text, false
   FROM account_registration_invites a JOIN scope t ON t.id = a.permission_group_id
  WHERE a.revoked_at IS NULL AND a.consumed_at IS NULL AND a.expires_at > now()
    AND a.invited_by IS NOT NULL AND ($2::text = '' OR a.invited_by = NULLIF($2::text, '')::uuid)
    AND (a.catalog_issuer IS NULL OR a.catalog_issuer = $3::text)
 UNION ALL
-SELECT 'account_registration_invites', a.id::text, t.id::text, t.persona, '', a.invited_by::text, false
+SELECT 'account_registration_invites', a.id::text, t.id::text, t.persona, t.tenant_id, '', a.invited_by::text, false
   FROM account_registration_invites a JOIN scope t ON t.persona = 'root'
  WHERE a.permission_group_id IS NULL AND a.revoked_at IS NULL AND a.consumed_at IS NULL AND a.expires_at > now()
    AND a.invited_by IS NOT NULL AND ($2::text = '' OR a.invited_by = NULLIF($2::text, '')::uuid)
    AND (a.catalog_issuer IS NULL OR a.catalog_issuer = $3::text)
 UNION ALL
-SELECT 'api_keys', k.id::text, k.permission_group_id::text, t.persona, k.role, ''::text, false
+SELECT 'api_keys', k.id::text, k.permission_group_id::text, t.persona, t.tenant_id, k.role, ''::text, false
   FROM api_keys k JOIN scope t ON t.id = k.permission_group_id
  WHERE k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
    AND ($2::text = '' OR k.created_by = NULLIF($2::text, '')::uuid)
    AND (k.catalog_issuer IS NULL OR k.catalog_issuer = $3::text)
 UNION ALL
-SELECT 'group_remote_application_roles', a.id::text, r.permission_group_id::text, t.persona, r.role, COALESCE(a.registered_by::text, ''), a.trust_root = 'user'
+SELECT 'group_remote_application_roles', a.id::text, r.permission_group_id::text, t.persona, t.tenant_id, r.role, COALESCE(a.registered_by::text, ''), a.trust_root = 'user'
   FROM group_remote_application_roles r JOIN scope t ON t.id = r.permission_group_id
   JOIN remote_applications a ON a.id = r.remote_application_id
  WHERE ($2::text = '' OR a.registered_by = NULLIF($2::text, '')::uuid)
@@ -204,6 +204,7 @@ type AuthorityUncoveredCredentialsRow struct {
 	ID           string
 	GroupID      string
 	Persona      string
+	TenantID     *string
 	Role         string
 	Creator      string
 	NeedsCreator bool
@@ -228,6 +229,7 @@ func (q *Queries) AuthorityUncoveredCredentials(ctx context.Context, arg Authori
 			&i.ID,
 			&i.GroupID,
 			&i.Persona,
+			&i.TenantID,
 			&i.Role,
 			&i.Creator,
 			&i.NeedsCreator,

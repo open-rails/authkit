@@ -11,10 +11,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -261,6 +263,30 @@ func (w *backchannelLogoutWorker) Work(ctx context.Context, job *river.Job[backc
 	return s.sendBackchannelLogout(ctx, job.Args)
 }
 
+var (
+	backchannelPublicOnce  sync.Once
+	backchannelPublicHTTP  *http.Client
+	backchannelPrivateOnce sync.Once
+	backchannelPrivateHTTP *http.Client
+)
+
+// backchannelLogoutClient returns a shared SSRF-guarded HTTP client that never
+// follows redirects so signed logout_token POSTs are never forwarded across
+// 307/308 responses.
+func backchannelLogoutClient(allowPrivate bool) *http.Client {
+	newClient := func() *http.Client {
+		c := netguard.Client(10*time.Second, allowPrivate)
+		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return c
+	}
+	if allowPrivate {
+		backchannelPrivateOnce.Do(func() { backchannelPrivateHTTP = newClient() })
+		return backchannelPrivateHTTP
+	}
+	backchannelPublicOnce.Do(func() { backchannelPublicHTTP = newClient() })
+	return backchannelPublicHTTP
+}
+
 // sendBackchannelLogout posts a logout token (OIDC Back-Channel Logout 1.0
 // §2.4) naming the user to the client's endpoint.
 func (s *Engine) sendBackchannelLogout(ctx context.Context, a backchannelLogoutArgs) error {
@@ -298,11 +324,14 @@ func (s *Engine) sendBackchannelLogout(ctx context.Context, a backchannelLogoutA
 		return river.JobCancel(err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	res, err := netguard.Client(10*time.Second, config.Tuned(s.cfg).PrivateNetworkJWKS).Do(req)
+	res, err := backchannelLogoutClient(config.Tuned(s.cfg).PrivateNetworkJWKS).Do(req)
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		_ = res.Body.Close()
+	}()
 	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
 		return fmt.Errorf("authkit: back-channel logout to %s: HTTP %d", a.ClientID, res.StatusCode)
 	}

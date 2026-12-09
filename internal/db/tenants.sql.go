@@ -88,6 +88,17 @@ func (q *Queries) LockTenantForRename(ctx context.Context, id string) (Tenant, e
 	return i, err
 }
 
+const lockTenantSlug = `-- name: LockTenantSlug :exec
+SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':tenant-slug:' || $1::text, 471))
+`
+
+// Matches guard_tenant_name()'s schema-scoped slug advisory lock so
+// RenameTenant acquires slug locks before locking the tenants row.
+func (q *Queries) LockTenantSlug(ctx context.Context, slug string) error {
+	_, err := q.db.Exec(ctx, lockTenantSlug, slug)
+	return err
+}
+
 const renameTenant = `-- name: RenameTenant :one
 UPDATE tenants SET slug=$1::text, slug_changed_at=now()
 WHERE id=$2::uuid

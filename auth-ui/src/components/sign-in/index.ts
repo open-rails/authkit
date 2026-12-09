@@ -1,6 +1,7 @@
 export {
   AcceptInvitation,
   type AcceptInvitationProps,
+  type AcceptInvitationSignIn,
 } from "./AcceptInvitation.tsx"
 export { AuthCallback, type AuthCallbackProps } from "./AuthCallback.tsx"
 export { BackupCodes, type BackupCodesProps } from "./BackupCodes.tsx"

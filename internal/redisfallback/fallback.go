@@ -55,6 +55,9 @@ func Retry[T any](ctx context.Context, g *Gate, cmd func(context.Context) (T, er
 
 func run[T any](ctx context.Context, g *Gate, attempts int, cmd func(context.Context) (T, error)) (_ T, ok bool) {
 	var zero T
+	if ctx.Err() != nil {
+		return zero, false
+	}
 	probe := false
 	if g.down.Load() {
 		if probe = g.claimProbe(); !probe {
@@ -71,6 +74,8 @@ func run[T any](ctx context.Context, g *Gate, attempts int, cmd func(context.Con
 	}
 	if ctx.Err() == nil { // the caller giving up is no outage
 		g.failed(err, probe)
+	} else if probe {
+		g.releaseProbe()
 	}
 	return zero, false
 }
@@ -109,6 +114,17 @@ func (g *Gate) claimProbe() bool {
 	}
 	g.retryAt = now.Add(g.backoff)
 	return true
+}
+
+// releaseProbe frees a probe slot when the probing caller itself canceled, so
+// the next live request can probe Redis immediately rather than waiting out the
+// backoff.
+func (g *Gate) releaseProbe() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.down.Load() {
+		g.retryAt = time.Time{}
+	}
 }
 
 func (g *Gate) failed(err error, probe bool) {

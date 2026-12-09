@@ -92,7 +92,7 @@ func isPrivate(a netip.Addr) bool {
 // a syntactic check for registration-time validation; the dialer's
 // post-resolution IP check is the layer that catches everything else.
 func IsInternalHostname(host string) bool {
-	lower := strings.ToLower(strings.TrimSpace(host))
+	lower := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	switch {
 	case lower == "localhost",
 		strings.HasSuffix(lower, ".localhost"),
@@ -122,8 +122,12 @@ type DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error
 // DialerWith is Dialer with an explicit Resolver.
 func DialerWith(r Resolver, allowPrivate bool) DialFunc {
 	d := &net.Dialer{Timeout: 10 * time.Second}
+	return dialerWith(r, allowPrivate, d.DialContext)
+}
+
+func dialerWith(r Resolver, allowPrivate bool, dial DialFunc) DialFunc {
 	if allowPrivate {
-		return d.DialContext
+		return dial
 	}
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
@@ -134,7 +138,7 @@ func DialerWith(r Resolver, allowPrivate bool) DialFunc {
 			if IsPrivateIP(ip) {
 				return nil, fmt.Errorf("netguard: %s is a private/reserved IP", ip)
 			}
-			return d.DialContext(ctx, network, addr)
+			return dial(ctx, network, addr)
 		}
 		ips, err := r.LookupIPAddr(ctx, host)
 		if err != nil {
@@ -148,7 +152,18 @@ func DialerWith(r Resolver, allowPrivate bool) DialFunc {
 				return nil, fmt.Errorf("netguard: %q resolves to private/reserved IP %s", host, ip.IP)
 			}
 		}
-		return d.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		var lastErr error
+		for _, ip := range ips {
+			conn, err := dial(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		return nil, lastErr
 	}
 }
 

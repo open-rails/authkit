@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,19 +13,6 @@ import (
 	"github.com/open-rails/authkit/internal/ident"
 	"github.com/open-rails/authkit/internal/scim"
 )
-
-// scimDirectoryBackend is a group's directory of its remote applications'
-// users, as a SCIM 2.0 service provider (RFC 7643, RFC 7644). Failures a
-// client caused are *scim.StatusError.
-type scimDirectoryBackend interface {
-	SCIMTenant(ctx context.Context, who auth.Identity, boundGroup string) (scim.Tenant, error)
-	DirectoryUser(ctx context.Context, t scim.Tenant, id string) (scim.User, error)
-	DirectoryUsers(ctx context.Context, t scim.Tenant, filter string, startIndex, count int) (scim.ListResponse[scim.User], error)
-	CreateDirectoryUser(ctx context.Context, t scim.Tenant, u scim.User) (scim.User, error)
-	ReplaceDirectoryUser(ctx context.Context, t scim.Tenant, id string, u scim.User) (scim.User, error)
-	PatchDirectoryUser(ctx context.Context, t scim.Tenant, id string, req scim.PatchRequest) (scim.User, error)
-	DeleteDirectoryUser(ctx context.Context, t scim.Tenant, id string) error
-}
 
 // scimDirectoryPath is where a directory's service provider is, beneath the
 // issuer's path.

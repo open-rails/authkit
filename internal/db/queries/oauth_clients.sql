@@ -58,9 +58,8 @@ DELETE FROM group_oauth_clients WHERE client_id = sqlc.arg(client_id) AND permis
 SELECT EXISTS (
     SELECT 1 FROM group_oauth_clients c
     JOIN permission_groups g ON g.id = c.permission_group_id
-    CROSS JOIN LATERAL unnest(c.redirect_uris) AS u(uri)
     WHERE c.disabled_at IS NULL AND g.deleted_at IS NULL
-      AND (u.uri = sqlc.arg(origin)::text OR starts_with(u.uri, sqlc.arg(origin)::text || '/'))
+      AND c.redirect_origins @> ARRAY[sqlc.arg(origin)::text]
 )::boolean;
 
 -- name: OAuthConsentByUserClient :one

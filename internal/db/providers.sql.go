@@ -104,24 +104,6 @@ func (q *Queries) UserProviderByIssuerAny(ctx context.Context, arg UserProviderB
 	return i, err
 }
 
-const userProviderCountForUpdate = `-- name: UserProviderCountForUpdate :one
-SELECT count(*)::int AS n FROM (
-  SELECT 1 FROM user_providers
-  WHERE user_id = $1::uuid AND verified_at IS NOT NULL
-  FOR UPDATE
-) locked
-`
-
-// Locks the user's provider rows (FOR UPDATE in the inner query) and returns the
-// count, so a concurrent unlink for the same user serializes behind this lock —
-// closing the last-credential TOCTOU. Must run inside a transaction.
-func (q *Queries) UserProviderCountForUpdate(ctx context.Context, userID string) (int32, error) {
-	row := q.db.QueryRow(ctx, userProviderCountForUpdate, userID)
-	var n int32
-	err := row.Scan(&n)
-	return n, err
-}
-
 const userProviderDeleteByIssuer = `-- name: UserProviderDeleteByIssuer :exec
 DELETE FROM user_providers WHERE user_id = $1 AND issuer = $2
 `

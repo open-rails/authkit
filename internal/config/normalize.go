@@ -113,7 +113,7 @@ func Normalize(c Config, d Deps) (_ Config, degraded []error, err error) {
 		if c.Provisioning[i].TenantID.IsZero() {
 			c.Provisioning[i].TenantID = c.DefaultTenantID
 		}
-		if c.Provisioning[i].TenantID.IsZero() && !c.tenantPending() {
+		if c.Provisioning[i].TenantID.IsZero() && !tenantPending(c) {
 			return c, nil, fmt.Errorf("authkit: Provisioning[%d] requires TenantID in an unbound deployment", i)
 		}
 	}

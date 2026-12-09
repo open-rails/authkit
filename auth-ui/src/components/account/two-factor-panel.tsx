@@ -245,8 +245,7 @@ function TwoFactorCard() {
             error={tf.error}
             onCancel={() => setAdding(false)}
             onStart={async (input) => {
-              await tf.start(input)
-              setAdding(false)
+              if (await tf.start(input)) setAdding(false)
             }}
           />
         </SettingRow>

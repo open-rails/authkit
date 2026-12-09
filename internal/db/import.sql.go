@@ -133,8 +133,8 @@ type ImportHitsByIDRow struct {
 	Missing bool
 }
 
-// The ImportHits* reads share one row shape: the matched key, the account,
-// and whether it is deleted or a name reserved for a purged account.
+// The ImportHitsByID, Email and Phone reads share one row shape: the matched
+// key, the account, and whether it is deleted.
 func (q *Queries) ImportHitsByID(ctx context.Context, arg ImportHitsByIDParams) ([]ImportHitsByIDRow, error) {
 	rows, err := q.db.Query(ctx, importHitsByID, arg.TenantID, arg.Ids)
 	if err != nil {
@@ -162,16 +162,24 @@ func (q *Queries) ImportHitsByID(ctx context.Context, arg ImportHitsByIDParams) 
 
 const importHitsByName = `-- name: ImportHitsByName :many
 SELECT c.key, c.owner_id::text AS user_id, COALESCE(u.deleted_at IS NOT NULL, false)::boolean AS deleted,
-       (u.id IS NULL)::boolean AS missing
+       (u.id IS NULL)::boolean AS missing,
+       (CASE
+         WHEN c.canonical AND u.deleted_at IS NULL THEN 'current'
+         WHEN c.canonical THEN 'deleted'
+         WHEN u.id IS NOT NULL THEN 'former'
+         WHEN c.expires_at <= $1::timestamptz THEN 'pending'
+         ELSE 'purged'
+       END)::text AS hold
 FROM name_claims c LEFT JOIN users u ON u.id = c.owner_id AND u.tenant_id=c.tenant_id
-WHERE c.tenant_id=$1::uuid AND c.key = ANY($2::text[])
-  AND (c.canonical OR c.expires_at IS NULL OR c.expires_at > $3::timestamptz)
+WHERE c.tenant_id=$2::uuid AND c.key = ANY($3::text[])
+  AND (c.canonical OR c.expires_at IS NULL OR c.expires_at > $4::timestamptz)
 `
 
 type ImportHitsByNameParams struct {
-	TenantID string
-	Keys     []string
-	Now      time.Time
+	PendingUntil time.Time
+	TenantID     string
+	Keys         []string
+	Now          time.Time
 }
 
 type ImportHitsByNameRow struct {
@@ -179,11 +187,20 @@ type ImportHitsByNameRow struct {
 	UserID  string
 	Deleted bool
 	Missing bool
+	Hold    string
 }
 
-// A canonical name or a live alias.
+// A live claim: a canonical name, a live alias or a hold no account has, and
+// what holds it (iam.NameHold). A hold no account has is a pending sign-up's
+// when it ends by pending_until, the longest a sign-up's code lasts, else a
+// purged account's.
 func (q *Queries) ImportHitsByName(ctx context.Context, arg ImportHitsByNameParams) ([]ImportHitsByNameRow, error) {
-	rows, err := q.db.Query(ctx, importHitsByName, arg.TenantID, arg.Keys, arg.Now)
+	rows, err := q.db.Query(ctx, importHitsByName,
+		arg.PendingUntil,
+		arg.TenantID,
+		arg.Keys,
+		arg.Now,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -196,6 +213,7 @@ func (q *Queries) ImportHitsByName(ctx context.Context, arg ImportHitsByNamePara
 			&i.UserID,
 			&i.Deleted,
 			&i.Missing,
+			&i.Hold,
 		); err != nil {
 			return nil, err
 		}
@@ -311,13 +329,24 @@ func (q *Queries) ImportInsertProviders(ctx context.Context, arg ImportInsertPro
 }
 
 const importInsertUsers = `-- name: ImportInsertUsers :many
-INSERT INTO users (id,tenant_id,email, phone_number, username, banned, banned_at, banned_until,
-                   ban_reason, public_metadata, created_at, updated_at, last_login, preferred_language, deleted_at, imported_at)
-SELECT r.id,$1::uuid,r.email, r.phone_number, r.username, r.banned, r.banned_at, r.banned_until,
-       r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.last_login, r.preferred_language, r.deleted_at, now()
-FROM jsonb_populate_recordset(NULL::users, $2::jsonb) AS r
-ON CONFLICT DO NOTHING
-RETURNING id::text
+WITH inserted AS (
+  INSERT INTO users (id,tenant_id,email, phone_number, username, banned, banned_at, banned_until,
+                     ban_reason, public_metadata, created_at, updated_at, preferred_language, deleted_at, imported_at)
+  SELECT r.id,$1::uuid,r.email, r.phone_number, r.username, r.banned, r.banned_at, r.banned_until,
+         r.ban_reason, r.public_metadata, r.created_at, r.updated_at, r.preferred_language, r.deleted_at, now()
+  FROM jsonb_populate_recordset(NULL::users, $2::jsonb) AS r
+  ON CONFLICT DO NOTHING
+  RETURNING id, tenant_id
+), login_state AS (
+  INSERT INTO user_login_state (user_id, tenant_id, last_login)
+  SELECT i.id, i.tenant_id, r.last_login
+  FROM inserted i
+  JOIN jsonb_populate_recordset(NULL::users, $2::jsonb) AS r ON r.id = i.id
+  WHERE r.last_login IS NOT NULL
+  ON CONFLICT (user_id) DO UPDATE
+  SET last_login = GREATEST(user_login_state.last_login, EXCLUDED.last_login)
+)
+SELECT id::text FROM inserted
 `
 
 type ImportInsertUsersParams struct {
@@ -389,23 +418,32 @@ func (q *Queries) ImportMergePassword(ctx context.Context, arg ImportMergePasswo
 }
 
 const importMergeUser = `-- name: ImportMergeUser :one
-UPDATE users SET
-  public_metadata = public_metadata || $1::jsonb,
-  created_at = LEAST(created_at, $2),
-  last_login = GREATEST(last_login, $3),
-  preferred_language = COALESCE(preferred_language, $4),
-  updated_at = now()
-WHERE tenant_id=$5::uuid AND id = $6::uuid
-RETURNING created_at
+WITH updated AS (
+  UPDATE users SET
+    public_metadata = public_metadata || $1::jsonb,
+    created_at = LEAST(created_at, $2),
+    preferred_language = COALESCE(preferred_language, $3),
+    updated_at = now()
+  WHERE tenant_id=$4::uuid AND id = $5::uuid
+  RETURNING id, tenant_id, created_at, last_login
+), login_state AS (
+  INSERT INTO user_login_state (user_id, tenant_id, last_login)
+  SELECT u.id, u.tenant_id, GREATEST(u.last_login, $6::timestamptz)
+  FROM updated u
+  WHERE $6::timestamptz IS NOT NULL
+  ON CONFLICT (user_id) DO UPDATE
+  SET last_login = GREATEST(user_login_state.last_login, EXCLUDED.last_login)
+)
+SELECT created_at FROM updated
 `
 
 type ImportMergeUserParams struct {
 	PublicMetadata    []byte
 	CreatedAt         *time.Time
-	LastLogin         *time.Time
 	PreferredLanguage *string
 	TenantID          string
 	ID                string
+	LastLogin         *time.Time
 }
 
 // LEAST and GREATEST ignore NULL: a known time fills an unknown one. Returns
@@ -414,14 +452,47 @@ func (q *Queries) ImportMergeUser(ctx context.Context, arg ImportMergeUserParams
 	row := q.db.QueryRow(ctx, importMergeUser,
 		arg.PublicMetadata,
 		arg.CreatedAt,
-		arg.LastLogin,
 		arg.PreferredLanguage,
 		arg.TenantID,
 		arg.ID,
+		arg.LastLogin,
 	)
 	var created_at *time.Time
 	err := row.Scan(&created_at)
 	return created_at, err
+}
+
+const importNamesHeld = `-- name: ImportNamesHeld :many
+SELECT key FROM name_claims
+WHERE tenant_id=$1::uuid AND key = ANY($2::text[])
+  AND (canonical OR expires_at IS NULL OR expires_at > $3::timestamptz)
+`
+
+type ImportNamesHeldParams struct {
+	TenantID string
+	Keys     []string
+	Now      time.Time
+}
+
+// The keys a live claim holds.
+func (q *Queries) ImportNamesHeld(ctx context.Context, arg ImportNamesHeldParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, importNamesHeld, arg.TenantID, arg.Keys, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const importReleaseAliases = `-- name: ImportReleaseAliases :exec

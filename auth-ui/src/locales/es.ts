@@ -12,7 +12,6 @@ export const es: AuthUiMessageBundle = {
     cancel: "Cancelar",
     back: "Atrás",
     close: "Cerrar",
-    confirm: "Confirmar",
     save: "Guardar",
     saving: "Guardando...",
     verify: "Verificar",
@@ -23,13 +22,11 @@ export const es: AuthUiMessageBundle = {
     resendCode: "Reenviar código",
     resendIn: "Reenviar código en {seconds}s",
     or: "o",
-    orContinueWith: "O continuar con",
     showPassword: "Mostrar contraseña",
     hidePassword: "Ocultar contraseña",
     copy: "Copiar",
     copied: "Copiado",
     download: "Descargar como .txt",
-    tryAgain: "Intentar de nuevo",
     goHome: "Ir a la página de inicio",
     verified: "Verificado",
     unverified: "No verificado",
@@ -37,26 +34,19 @@ export const es: AuthUiMessageBundle = {
     disabled: "Desactivado",
   },
   fields: {
-    identifier: "Correo / Teléfono / Usuario",
     emailOrPhone: "Correo o teléfono",
     email: "Correo electrónico",
     emailPlaceholder: "tu@ejemplo.com",
     phone: "Número de teléfono",
     phonePlaceholder: "Introduce el número de teléfono",
     username: "Nombre de usuario",
-    usernameOptional: "Nombre de usuario (opcional)",
     password: "Contraseña",
     confirmPassword: "Confirmar contraseña",
-    currentPassword: "Contraseña actual",
-    currentPasswordPlaceholder: "Ingresa tu contraseña actual",
     newPassword: "Nueva contraseña",
     verificationCode: "Código de verificación",
-    codePlaceholder: "Ingresar código",
     generatePassword: "Generar una contraseña segura aleatoria",
   },
   validation: {
-    identifierRequired:
-      "Ingresa tu correo, número de teléfono o nombre de usuario",
     emailOrPhoneRequired:
       "Introduce tu correo electrónico o número de teléfono",
     emailInvalid: "Ingresa un correo válido",
@@ -65,20 +55,10 @@ export const es: AuthUiMessageBundle = {
     usernameTooShort:
       "El nombre de usuario debe tener al menos {min} caracteres.",
     usernameTooLong: "El nombre de usuario no puede exceder {max} caracteres.",
-    usernameStartWithLetter:
-      "El nombre de usuario debe comenzar con una letra.",
-    usernameCharacters:
-      "El nombre de usuario solo puede contener letras, números y guiones bajos (_).",
     passwordRequired: "Ingresa tu contraseña",
     passwordMinLength: "La contraseña debe tener al menos {min} caracteres",
-    passwordNeedsVariety:
-      "La contraseña debe incluir una letra mayúscula, una letra minúscula y un número",
     confirmPasswordRequired: "Por favor confirma tu contraseña",
     passwordsDoNotMatch: "Las contraseñas no coinciden",
-    newPasswordMustDiffer:
-      "La nueva contraseña debe ser diferente de la contraseña actual",
-    codeRequired: "Por favor ingresa el código de verificación.",
-    codeLength: "Ingresa el código completo de {length} dígitos",
   },
   signIn: {
     tabsLabel: "Inicia sesión o crea una cuenta",
@@ -90,17 +70,10 @@ export const es: AuthUiMessageBundle = {
     descriptionSignIn: "Inicia sesión para continuar",
     submit: "Iniciar sesión",
     forgotPassword: "¿Olvidaste tu contraseña?",
-    noAccount: "¿No tienes una cuenta?",
-    createAccount: "Crear cuenta",
     continueWith: "Continuar con {provider}",
     withPasskey: "Iniciar sesión con una llave de acceso",
     connecting: "Conectando...",
     success: "Sesión iniciada correctamente",
-    signedOut: "Sesión cerrada exitosamente",
-    sessionExpiredTitle: "Sesión expirada",
-    sessionExpiredDescription: "Se cerró tu sesión. Inicia sesión de nuevo.",
-    accountUnavailable:
-      "Esta cuenta no puede usarse para iniciar sesión. Puede haber sido cerrada o restringida. Si crees que es un error, contacta con soporte.",
     mfaReauthentication:
       "Tu cuenta ahora exige la autenticación en dos pasos. Vuelve a iniciar sesión para terminar de configurarla.",
   },
@@ -155,16 +128,11 @@ export const es: AuthUiMessageBundle = {
     complete: "Tu cuenta está lista. Inicia sesión para continuar.",
     title: "Crear cuenta",
     submit: "Registrarse",
-    haveAccount: "¿Ya tienes una cuenta?",
-    signIn: "Iniciar sesión",
     signUpWith: "Registrarse con {provider}",
     legalPrefix: "Al registrarte, aceptas nuestros",
     terms: "términos de servicio",
     privacy: "política de privacidad",
     and: "y",
-    success: "¡Registro exitoso! Por favor revisa tu correo electrónico.",
-    phoneUnavailable:
-      "El registro por teléfono no está disponible en este momento; regístrate con un correo electrónico en su lugar.",
   },
   verify: {
     cancelBody:
@@ -183,32 +151,11 @@ export const es: AuthUiMessageBundle = {
     codeSent: "¡Código de verificación enviado! Por favor revisa tus mensajes.",
     verifying: "Verificando...",
     success: "¡Verificado!",
-    successDescription:
-      "¡Verificado exitosamente! Ahora puedes iniciar sesión.",
     successSignedIn: "¡Verificado e iniciado sesión exitosamente!",
     errorTitle: "Error de verificación",
-    emailAlreadyVerifiedTitle:
-      "Tu dirección de correo electrónico ya está verificada",
-    emailAlreadyVerifiedDescription:
-      "El correo electrónico de tu cuenta ya está verificado. Puedes seguir usando tu cuenta.",
-    phoneAlreadyVerifiedTitle: "Tu número de teléfono ya está verificado",
-    phoneAlreadyVerifiedDescription:
-      "El número de teléfono de tu cuenta ya está verificado. Puedes seguir usando tu cuenta.",
-    linkExpiredTitle: "Tu enlace de verificación ha caducado",
-    emailLinkExpiredDescription:
-      "Los enlaces de verificación por correo electrónico caducan después de 60 minutos. Envía otro correo de verificación para continuar.",
-    phoneLinkExpiredDescription:
-      "Los enlaces de verificación por mensaje de texto caducan después de 15 minutos. Envía otro mensaje de verificación para continuar.",
-    invalidLinkTitle: "Enlace de verificación no válido",
-    invalidLinkDescription:
-      "Este enlace de verificación no es válido. Solicita uno nuevo.",
-    sendAgain: "Enviar de nuevo",
     cancelRegistration: "Cancelar registro",
     keepRegistration: "Mantener registro",
     cancelConfirmTitle: "¿Cancelar registro?",
-    cancelConfirmDescription:
-      "Esto elimina permanentemente tu registro pendiente de {identifier}. Introduce tu contraseña para confirmar.",
-    cancelFailed: "No se pudo cancelar el registro.",
   },
   resetPassword: {
     backToSignIn: "Volver a iniciar sesión",
@@ -233,11 +180,8 @@ export const es: AuthUiMessageBundle = {
     errorTitle: "Error al restablecer contraseña",
     invalidLink:
       "Este enlace para restablecer la contraseña no es válido o ha caducado. Solicita uno nuevo.",
-    required:
-      "Tu cuenta es anterior a nuestro nuevo sistema de inicio de sesión. Restablece tu contraseña para continuar.",
   },
   twoFactor: {
-    title: "Autenticación en dos pasos",
     challengeTitle: "Confirma que eres tú",
     codePrompt: "Introduce el código 2FA enviado a tu {method}.",
     codePromptTotp:
@@ -246,7 +190,6 @@ export const es: AuthUiMessageBundle = {
     backupPlaceholder: "Introduce el código de respaldo",
     useBackup: "Usar un código de respaldo",
     useCode: "Usar un código de verificación",
-    codeExpires: "Los códigos expiran en {minutes} minutos.",
     enrollmentRequired:
       "Debes configurar la autenticación de dos factores para terminar de iniciar sesión.",
     methods: {
@@ -258,16 +201,7 @@ export const es: AuthUiMessageBundle = {
       email: "Te enviaremos un código a tu correo electrónico.",
       sms: "Te enviaremos un código por SMS.",
       totp: "Genera códigos en una app como Google Authenticator.",
-      smsUnavailable: "El envío de SMS no está disponible por ahora.",
     },
-    manageTitle: "Gestionar la verificación en dos pasos",
-    manageDescription:
-      "Activa o desactiva la verificación en dos pasos, o genera nuevos códigos de respaldo.",
-    manage: "Gestionar",
-    status: "Estado",
-    selectMethod: "Método de verificación",
-    enable: "Activar 2FA",
-    disable: "Desactivar 2FA",
     scanQr:
       "Abre tu aplicación de autenticación y escanea este código. En Microsoft Authenticator, elige + → Otra cuenta.",
     openInAuthenticator: "Abrir en la aplicación de autenticación",
@@ -276,26 +210,14 @@ export const es: AuthUiMessageBundle = {
     showSetupKey: "Mostrar la clave de configuración manual",
     hideSetupKey: "Ocultar la clave de configuración manual",
     enterSecretManually: "O introduce la clave manualmente",
-    enabledTitle: "Autenticación en dos pasos activada",
-    enabledDescription:
-      "Tu método de verificación está confirmado y 2FA ya está activo.",
     backupCodes: "Códigos de respaldo",
     backupCodesDescription:
       "Guarda estos códigos en un lugar seguro. Cada código se puede usar una vez si pierdes el acceso a tu método de verificación.",
-    regenerateCodes: "Regenerar códigos de respaldo",
-    errors: {
-      fetch: "No se pudo obtener el estado de 2FA.",
-      enable: "No se pudo activar 2FA.",
-      disable: "No se pudo desactivar 2FA.",
-      regenerate: "No se pudieron regenerar los códigos de respaldo.",
-      verify: "La verificación falló. Inténtalo de nuevo.",
-    },
   },
   stepUp: {
     title: "Confirma que eres tú",
     description:
       "Vuelve a autenticarte antes de guardar este cambio en la cuenta.",
-    withPassword: "Usar contraseña",
     withProvider: "Usar {provider}",
     withPasskey: "Usar una llave de acceso",
     withWallet: "Usar tu billetera",
@@ -318,14 +240,7 @@ export const es: AuthUiMessageBundle = {
   },
   account: {
     logout: "Cerrar sesión",
-    security: {
-      title: "Acceso y seguridad",
-      description: "Formas de iniciar sesión en tu cuenta",
-    },
     contact: {
-      title: "Datos de contacto",
-      description:
-        "Se usan para iniciar sesión, recuperar tu cuenta y recibir alertas de seguridad.",
       change: "Cambiar",
       add: "Añadir",
       verify: "Verificar",
@@ -335,33 +250,15 @@ export const es: AuthUiMessageBundle = {
       sendNewCode: "Enviar un código nuevo",
       phoneHint: "Incluye el prefijo del país, p. ej. +34 612 345 678.",
       noneSet: "No establecido",
-      pending: "Verificación pendiente para {value}.",
-      resendVerification: "Reenviar verificación",
-      verificationSent: "Verificación enviada.",
-      verificationFailed: "No se pudo enviar la verificación.",
     },
     email: {
       title: "Correo electrónico",
-      add: "Añadir dirección de correo electrónico",
-      changeTitle: "Actualizar dirección de correo",
-      verifyTitle: "Verificar nuevo correo",
       changeDescription:
         "Introduce tu nuevo correo electrónico. Te enviaremos un código para confirmarlo.",
-      codeSentDescription:
-        "Enviamos un código de 6 dígitos a {email}. Ingrésalo abajo para completar el cambio.",
       newEmail: "Nueva dirección de correo",
-      newEmailPlaceholder: "Ingresa nuevo correo electrónico",
-      changeWarning:
-        "Se enviará un código de verificación a tu nueva dirección de correo. Asegúrate de tener acceso antes de continuar.",
-      codeExpiresInfo:
-        "El código de verificación expirará en 15 minutos. Si no lo recibes, revisa tu carpeta de spam.",
       confirmChange: "Confirmar cambio",
-      codeSent:
-        "Se ha enviado un código de verificación a tu nueva dirección de correo.",
-      codeResent: "Se ha enviado un nuevo código de verificación a tu correo.",
       changed: "¡Tu correo ha sido actualizado exitosamente!",
       unchanged: "El nuevo correo es igual al correo actual.",
-      noPendingChange: "No hay solicitud de cambio de correo pendiente.",
     },
     phone: {
       title: "Número de teléfono",
@@ -369,31 +266,13 @@ export const es: AuthUiMessageBundle = {
       removeTitle: "¿Quitar el número de teléfono?",
       removeDescription:
         "{value} ya no podrá iniciar sesión, recibir códigos ni recuperar esta cuenta.",
-      none: "Sin número de teléfono",
-      add: "Agregar número de teléfono",
-      change: "Cambiar teléfono",
       verify: "Verificar teléfono",
-      changeTitle: "Actualizar número de teléfono",
-      verifyTitle: "Verificar número de teléfono",
-      changeDescription:
-        "Introduce tu nuevo número de teléfono. Te enviaremos un código por SMS para confirmarlo.",
-      changeWarning:
-        "Se enviará un código de verificación a tu nuevo número de teléfono por SMS.",
-      codeSent: "Se ha enviado un código de verificación a tu teléfono.",
       verified: "¡Número de teléfono verificado!",
       unchanged: "El nuevo número de teléfono es igual al actual.",
-      noPendingChange:
-        "No se encontró ningún cambio pendiente para este número. Empieza de nuevo.",
-      smsUnavailable:
-        "El envío de SMS no está disponible en este momento, por lo que cambiar tu número de teléfono está deshabilitado temporalmente.",
     },
     password: {
       none: "ninguna",
       title: "Contraseña",
-      isSet: "Establecida",
-      notSet: "Sin establecer",
-      setHint:
-        "Añade una contraseña para iniciar sesión también con tu correo o teléfono.",
       changeTitle: "Cambiar contraseña",
       setTitle: "Establecer contraseña",
       changeDescription:
@@ -403,7 +282,6 @@ export const es: AuthUiMessageBundle = {
       submit: "Actualizar contraseña",
       changed: "¡Contraseña actualizada exitosamente!",
       set: "¡Contraseña establecida exitosamente!",
-      currentIncorrect: "La contraseña actual es incorrecta",
     },
     providers: {
       title: "Opciones de inicio de sesión vinculadas",
@@ -412,16 +290,12 @@ export const es: AuthUiMessageBundle = {
       allLinked:
         "Ya están vinculados todos los inicios de sesión sociales disponibles.",
       noneLinked: "Aún no hay inicios de sesión sociales vinculados.",
-      description:
-        "Vincula una cuenta social para iniciar sesión más rápido y recuperar el acceso.",
       linkWith: "Vincular con {provider}",
       linked: "Vinculada",
       notLinked: "No vinculada",
-      link: "Vincular",
       linking: "Vinculando...",
       unlink: "Desvincular",
       unlinking: "Desvinculando...",
-      unlinked: "Cuenta desvinculada correctamente",
       unlinkConfirmTitle: "¿Desvincular {provider}?",
       unlinkConfirmDescription:
         "No podrás iniciar sesión con {provider} hasta que lo vuelvas a vincular.",
@@ -431,11 +305,9 @@ export const es: AuthUiMessageBundle = {
     wallet: {
       title: "Billetera Solana",
       notLinked: "Ninguna billetera vinculada",
-      connected: "Conectada: {address}",
       linked: "Vinculada: {address}",
       verificationRequired:
         "Importada: {address}. Verifica la propiedad para usar esta billetera.",
-      select: "Seleccionar billetera",
       link: "Vincular billetera",
       linking: "Vinculando...",
       verify: "Verificar billetera",
@@ -444,9 +316,6 @@ export const es: AuthUiMessageBundle = {
       unlinking: "Desvinculando...",
       unlinkConfirm:
         "¿Seguro que quieres desvincular esta billetera de tu cuenta?",
-      linkedSuccess: "Billetera vinculada correctamente",
-      verifiedSuccess: "Billetera verificada correctamente",
-      unlinkedSuccess: "Billetera desvinculada correctamente",
       notConnected: "Primero conecta una billetera.",
       unsupported: "Esta billetera no puede firmar mensajes.",
     },
@@ -500,12 +369,7 @@ export const es: AuthUiMessageBundle = {
       lastActive: "Última actividad {time}",
       revoke: "Cerrar sesión",
       revokeAll: "Cerrar todas las demás sesiones",
-      revoked: "Sesión cerrada",
       revokeSelected: "Cerrar las seleccionadas ({count})",
-      revokeEverywhere: "Cerrar sesión en todas partes",
-      revokeEverywhereTitle: "¿Cerrar sesión en todas partes?",
-      revokeEverywhereDescription:
-        "Se cerrará la sesión en todos los dispositivos, incluido este.",
       selectSession: "Seleccionar {device}",
       unknownDevice: "Dispositivo desconocido",
       device: "{browser} en {os}",
@@ -532,41 +396,17 @@ export const es: AuthUiMessageBundle = {
     delete: {
       title: "Eliminar cuenta",
       dangerZone: "Zona de peligro",
-      description: "Puedes restaurar tu cuenta durante 30 días iniciando sesión. Después se eliminará definitivamente.",
+      description:
+        "Puedes restaurar tu cuenta durante 30 días iniciando sesión. Después se eliminará definitivamente.",
       warningAccess:
         "Si eliminas tu cuenta, perderás el acceso a ella y a cualquier suscripción que hayas comprado.",
-      warningPermanent:
-        "Después de 30 días no podrás recuperar tu cuenta.",
+      warningPermanent: "Después de 30 días no podrás recuperar tu cuenta.",
       confirmHint: "Para confirmar, escribe {word} en el campo de abajo.",
       confirmLabel: "Confirmación",
       confirmWord: "ELIMINAR",
-      confirmMismatch:
-        "Escribe {word} exactamente como se muestra para confirmar.",
       submit: "Eliminar cuenta",
-      deleting: "Eliminando...",
       success: "Tu cuenta ha sido eliminada.",
-      failed:
-        "No pudimos eliminar tu cuenta. Inténtalo de nuevo o contacta con soporte.",
     },
-  },
-  username: {
-    chooseTitle: "Elige tu nombre de usuario",
-    chooseDescription:
-      "Esta será tu identidad pública. Puedes cambiarlo más tarde en la configuración de tu perfil.",
-    generatedDescription:
-      "Tu nombre de usuario generado se muestra abajo. Puedes conservarlo o elegir uno nuevo.",
-    placeholder: "Ingresa un nombre de usuario",
-    checking: "Comprobando disponibilidad…",
-    available: "Disponible",
-    taken: "Ya está en uso",
-    generate: "Generar nuevo nombre de usuario",
-    suggestions: "Sugerencias",
-    save: "Guardar nombre de usuario",
-    updated: "Nombre de usuario actualizado",
-    updatedDescription:
-      "Tu nombre de usuario ha sido actualizado exitosamente.",
-    updateFailed: "No se pudo actualizar el nombre de usuario",
-    cooldown: "Podrás cambiar tu nombre de usuario de nuevo {when}.",
   },
   challenge: {
     codeSentTo: "Enviamos un código a {destination}.",
@@ -611,21 +451,32 @@ export const es: AuthUiMessageBundle = {
   },
   setup: {
     title: "Configura la cuenta de propietario",
-    description: "Nadie administra este servidor todavía. La cuenta que crees aquí será su propietaria y podrá invitar a los demás.",
-    missingLink: "Abre el enlace de configuración del registro del servidor. Funciona una vez, durante 24 horas; quien opera el servidor puede emitir uno nuevo.",
+    description:
+      "Nadie administra este servidor todavía. La cuenta que crees aquí será su propietaria y podrá invitar a los demás.",
+    missingLink:
+      "Abre el enlace de configuración del registro del servidor. Funciona una vez, durante 24 horas; quien opera el servidor puede emitir uno nuevo.",
     submit: "Crear cuenta de propietario",
-    mfaNote: "A continuación protegerás la cuenta con un segundo paso de inicio de sesión.",
+    mfaNote:
+      "A continuación protegerás la cuenta con un segundo paso de inicio de sesión.",
   },
   invitation: {
     title: "Te han invitado",
-    signUpDescription: "Crea tu cuenta para aceptar la invitación, o inicia sesión si ya tienes una.",
-    signInDescription: "Inicia sesión o crea una cuenta y luego acepta la invitación.",
+    signUpDescription:
+      "Crea tu cuenta para aceptar la invitación, o inicia sesión si ya tienes una.",
+    signInDescription:
+      "Inicia sesión o crea una cuenta y luego acepta la invitación.",
+    contactDescription:
+      "Escribe tu correo o número de teléfono para iniciar sesión o crear tu cuenta. Te enviaremos un código.",
+    useCode: "Continuar con un código por correo o teléfono",
+    usePassword: "Usar una contraseña",
     acceptDescription: "Acepta para unirte con el rol al que te invitaron.",
     accept: "Aceptar invitación",
     accepted: "Invitación aceptada",
     joinedAs: "Te uniste como {role}.",
-    unproven: "{address} aún no está verificada: este servidor no pudo enviarle un código. Puedes verificarla más tarde desde tu cuenta.",
-    missingLink: "Este enlace de invitación está incompleto. Ábrelo de nuevo desde tu correo o pide uno nuevo.",
+    unproven:
+      "{address} aún no está verificada: este servidor no pudo enviarle un código. Puedes verificarla más tarde desde tu cuenta.",
+    missingLink:
+      "Este enlace de invitación está incompleto. Ábrelo de nuevo desde tu correo o pide uno nuevo.",
   },
   callback: {
     completing: "Completando el inicio de sesión…",
@@ -857,7 +708,8 @@ export const es: AuthUiMessageBundle = {
       "Demasiados cambios de nombre de usuario. Inténtalo más tarde.",
     renames_disabled: "Los cambios de nombre de usuario están deshabilitados.",
     session_revoked: "Tu sesión terminó. Inicia sesión de nuevo.",
-    setup_link_invalid: "Este enlace de configuración no es válido, ya se usó o caducó. Pide uno nuevo a quien opera el servidor.",
+    setup_link_invalid:
+      "Este enlace de configuración no es válido, ya se usó o caducó. Pide uno nuevo a quien opera el servidor.",
     single_tenant:
       "Esta implementación tiene un solo tenant. Para tener más se necesita el modo multitenant.",
     sms_delivery_failed:
@@ -897,5 +749,10 @@ export const es: AuthUiMessageBundle = {
     wallet_already_linked: "Esa billetera ya está vinculada a otra cuenta.",
     wallet_change_requires_unlink:
       "Desvincula tu billetera actual antes de conectar otra.",
+    provider_subject_mismatch:
+      "La identidad actual del proveedor difiere de la cuenta esperada. Verifique la cuenta antes de volver a intentarlo.",
+    tenant_mismatch: "Esa cuenta o recurso pertenece a otro inquilino.",
+    tenant_not_found: "No se encontró el inquilino.",
+    tenant_required: "Se debe seleccionar un inquilino.",
   },
 }

@@ -1,12 +1,12 @@
 package authkit
 
 import (
-	"github.com/open-rails/authkit/internal/config"
+	"github.com/open-rails/authkit/config"
 )
 
-// The configuration is defined once, in internal/config; these names are how
-// hosts spell it. go doc prints only the alias: the field docs are on
-// pkg.go.dev/github.com/open-rails/authkit/internal/config and in gopls.
+// The configuration is defined once, in package config; these names are how
+// hosts spell it. Field documentation lives on
+// pkg.go.dev/github.com/open-rails/authkit/config and in gopls.
 
 type (
 	// Config is the host configuration: plain data. Everything that reaches

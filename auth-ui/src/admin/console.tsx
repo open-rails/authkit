@@ -14,7 +14,7 @@ import {
   type RemoteApplicationsAdminProps,
 } from "./remote-applications.tsx"
 import { RolesAdmin, type RolesAdminProps } from "./roles.tsx"
-import { AdminRoot, type AdminProps } from "./root.tsx"
+import { AdminNestedProvider, AdminRoot, type AdminProps } from "./root.tsx"
 import { useRouter } from "./router.ts"
 import { UsersAdmin, type UsersAdminProps } from "./users.tsx"
 
@@ -240,7 +240,9 @@ function Console({
           />
         </div>
       )}
-      <div data-auth-admin-view={selected}>{panel()}</div>
+      <div data-auth-admin-view={selected}>
+        <AdminNestedProvider>{panel()}</AdminNestedProvider>
+      </div>
     </section>
   )
 }

@@ -38,6 +38,10 @@ const (
 	// /me/agreements or Client.AcceptAgreements); accepting it again
 	// records nothing.
 	EventUserAgreementAccepted EventKind = "user.agreement_accepted"
+	// EventUsernameReleased: an operator released a reserved name
+	// (Client.ReleaseNames), Previous as spelled, with their Reason; UserID
+	// is the account it was held for.
+	EventUsernameReleased EventKind = "username.released"
 	// Role events carry GroupID, Persona (RootPersona for root roles), the
 	// subject (UserID or ApplicationID) and the role as Previous → Current.
 	EventRoleGranted EventKind = "role.granted"
@@ -114,7 +118,8 @@ type Event struct {
 	// role's grants, or an agreement's version; "" when none.
 	Previous string `json:"previous"`
 	Current  string `json:"current"`
-	// Reason and Until describe a ban; Until is nil for an indefinite one.
+	// Reason and Until describe a ban, Until nil for an indefinite one;
+	// Reason also says why a name was released.
 	Reason string     `json:"reason"`
 	Until  *time.Time `json:"until"`
 }

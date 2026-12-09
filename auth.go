@@ -3,7 +3,6 @@ package authkit
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -14,35 +13,37 @@ import (
 	"github.com/open-rails/authkit/internal/engine"
 	"github.com/open-rails/authkit/internal/httpapi"
 	"github.com/open-rails/authkit/internal/logx"
-	"github.com/open-rails/authkit/internal/ops"
 	"github.com/open-rails/authkit/internal/testclock"
 	"github.com/open-rails/authkit/verify"
 	riverhelpers "github.com/open-rails/helpers/river"
 	"github.com/riverqueue/river"
 )
 
-// Client is AuthKit embedded in a host: the engine and, when Config.HTTP is
-// set, its HTTP surface. Build it with New, then Start it. Operations are
-// methods, grouped by domain in the auth_*.go files. It is the authority
-// verify's middleware takes: verify.Required(client),
-// verify.RequirePermission(client, perm).
-//
-// Start, Close, RiverJobs, IssueSetupLink, Ready, Probes, EmailAvailable, EmailHealth,
-// SMSAvailable, SMSHealth, TwoFactorMethods, Handler, APIBase, Routes, Mount
-// and the request verification methods (auth_verify.go) are embedding-only:
-// they wire the in-process deployment, and a Client of a remote deployment
-// would not have them. Every other method is an operation a remote
-// deployment could serve.
-type Client struct {
-	ops    ops.Operations
-	engine *engine.Engine
-	http   *httpapi.Service
-	mount  *httpapi.Mount
-	// cfg and deps are what New was given (internal/builtwith).
-	cfg      Config
+// clientScope holds the shared engine, HTTP surface, dependencies and optional
+// tenant selection shared by Client, TenantClient, domain sub-clients and
+// TxClient.
+type clientScope struct {
+	engine   *engine.Engine
+	http     *httpapi.Service
+	mount    *httpapi.Mount
 	deps     Deps
 	tenantID iam.TenantID
-	borrowed bool
+}
+
+// Client is AuthKit embedded in a host: the engine and, when Config.HTTP is
+// set, its HTTP surface. Build it with New, then Start it. Domain operations
+// are grouped on focused sub-clients (Users, Groups, APIKeys, Invitations,
+// OAuth, RemoteApps, Sessions, PersonalTokens, Agreements, Events, Imports,
+// Provisioning, Tenants), and transactional operations run through InTx(tx).
+// ForTenant returns a *TenantClient scoped to a single tenant without
+// deployment lifecycle methods.
+//
+// Client is the authority verify's middleware takes: verify.Required(client),
+// verify.RequirePermission(client, perm), verify.RequireTenantMember(client, id).
+type Client struct {
+	scope clientScope
+	// cfg is what New was given (internal/builtwith).
+	cfg Config
 }
 
 func init() {
@@ -51,12 +52,30 @@ func init() {
 		if !ok || a == nil {
 			return Config{}, Deps{}, false
 		}
-		return a.cfg, a.deps, true
+		return a.cfg, a.scope.deps, true
 	}
-	testclock.Use = func(client any, now func() time.Time) { client.(*Client).engine.SetClock(now) }
+	testclock.Use = func(client any, now func() time.Time) {
+		switch c := client.(type) {
+		case *Client:
+			c.scope.engine.SetClock(now)
+		case *TenantClient:
+			c.scope.engine.SetClock(now)
+		default:
+			panic("authkit: testclock.Use requires *authkit.Client or *authkit.TenantClient")
+		}
+	}
 }
 
-var _ verify.Authority = (*Client)(nil)
+var (
+	_ verify.Authority               = (*Client)(nil)
+	_ verify.Authority               = (*TenantClient)(nil)
+	_ verify.TenantMemberAuthority   = (*Client)(nil)
+	_ verify.TenantMemberAuthority   = (*TenantClient)(nil)
+	_ verify.CredentialChecker       = (*Client)(nil)
+	_ verify.CredentialChecker       = (*TenantClient)(nil)
+	_ verify.DirectPermissionChecker = (*Client)(nil)
+	_ verify.DirectPermissionChecker = (*TenantClient)(nil)
+)
 
 // New builds AuthKit from host configuration and dependencies. It first
 // creates or upgrades AuthKit's and River's tables (Config.Database) through
@@ -78,14 +97,17 @@ func New(ctx context.Context, cfg Config, deps Deps) (_ *Client, err error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Client{ops: e, engine: e, cfg: cfg, deps: deps}
+	a := &Client{
+		scope: clientScope{engine: e, deps: deps},
+		cfg:   cfg,
+	}
 	defer func() {
 		if err != nil {
 			_ = a.Close(context.WithoutCancel(ctx))
 		}
 	}()
 	if e.Config().HTTP != nil {
-		if a.http, a.mount, err = newHTTP(e, deps); err != nil {
+		if a.scope.http, a.scope.mount, err = newHTTP(e, deps); err != nil {
 			return nil, err
 		}
 	}
@@ -113,8 +135,11 @@ func newHTTP(e *engine.Engine, deps Deps) (*httpapi.Service, *httpapi.Mount, err
 type StartOption func(*startOptions)
 
 type startOptions struct {
-	fleet    *river.Client[pgx.Tx]
-	hostOwns bool
+	fleet              *river.Client[pgx.Tx]
+	hostOwns           bool
+	setEntitlements    bool
+	entitlements       func(ctx context.Context, userIDs []string) (map[string][]string, error)
+	entitlementHolders func(ctx context.Context, entitlement string) ([]string, error)
 }
 
 // WithRiverClient runs AuthKit's jobs on the host's River fleet, which
@@ -122,6 +147,20 @@ type startOptions struct {
 // through it and never starts or stops it.
 func WithRiverClient(fleet *river.Client[pgx.Tx]) StartOption {
 	return func(o *startOptions) { o.fleet, o.hostOwns = fleet, true }
+}
+
+// WithEntitlements binds the host's entitlements callbacks at Start instead of
+// Deps, for hosts whose billing layer depends on AuthKit being constructed
+// first. Either callback may be nil to leave that hook unset.
+func WithEntitlements(
+	fn func(ctx context.Context, userIDs []string) (map[string][]string, error),
+	holders func(ctx context.Context, entitlement string) ([]string, error),
+) StartOption {
+	return func(o *startOptions) {
+		o.setEntitlements = true
+		o.entitlements = fn
+		o.entitlementHolders = holders
+	}
 }
 
 // Start starts AuthKit's background work: River (required account cleanup and
@@ -132,22 +171,26 @@ func WithRiverClient(fleet *river.Client[pgx.Tx]) StartOption {
 // no usable account holding a root role, it logs the setup link that creates
 // the owner (IssueSetupLink).
 func (a *Client) Start(ctx context.Context, opts ...StartOption) error {
-	if a.borrowed {
-		return errors.New("authkit: start the owning client, not a tenant view")
-	}
 	var o startOptions
 	for _, opt := range opts {
-		opt(&o)
+		if opt != nil {
+			opt(&o)
+		}
 	}
 	if o.hostOwns && o.fleet == nil {
 		return errors.New("authkit: WithRiverClient requires a River client")
 	}
-	return a.engine.Start(ctx, o.fleet)
+	return a.scope.engine.Start(ctx, engine.StartOptions{
+		Fleet:              o.fleet,
+		SetEntitlements:    o.setEntitlements,
+		Entitlements:       o.entitlements,
+		EntitlementHolders: o.entitlementHolders,
+	})
 }
 
 // RiverJobs contributes AuthKit's jobs to the host's River fleet: compose it
 // with riverhelpers.New, then pass that fleet to Start with WithRiverClient.
-func (a *Client) RiverJobs() riverhelpers.Contribution { return a.engine.RiverJobs() }
+func (a *Client) RiverJobs() riverhelpers.Contribution { return a.scope.engine.RiverJobs() }
 
 // Close stops what Start started and releases AuthKit's own resources; ctx
 // bounds stopping its own River client. The host's pool and River fleet stay
@@ -156,11 +199,8 @@ func (a *Client) Close(ctx context.Context) error {
 	if a == nil {
 		return nil
 	}
-	if a.borrowed {
-		return nil
-	}
-	a.http.Close()
-	return a.engine.Close(ctx)
+	a.scope.http.Close()
+	return a.scope.engine.Close(ctx)
 }
 
 // IssueSetupLink issues a single-use link, valid 24 hours, that creates an
@@ -170,16 +210,16 @@ func (a *Client) Close(ctx context.Context) error {
 // root role. It needs iam.RouteSetup mounted. The link opens
 // Config.FrontendURL's /setup page (auth-ui's OwnerSetup).
 func (a *Client) IssueSetupLink(ctx context.Context) (iam.SetupLink, error) {
-	return a.engine.IssueSetupLink(a.operationContext(ctx))
+	return a.scope.engine.IssueSetupLink(a.scope.operationContext(ctx))
 }
 
 // Logger is what AuthKit logs through: Deps.Logger, or slog.Default() when
 // it was nil. verify's gates over the Client log through it.
-func (a *Client) Logger() *slog.Logger { return a.deps.Logger }
+func (a *Client) Logger() *slog.Logger { return a.scope.logger() }
 
 // EmailAvailable reports whether email flows are offered: Deps.Email is set
 // and its health verdict (EmailHealth) is not a failure.
-func (a *Client) EmailAvailable() bool { return a.engine.EmailAvailable() }
+func (a *Client) EmailAvailable() bool { return a.scope.engine.EmailAvailable() }
 
 // EmailHealth is the Deps.Email health verdict and when the check behind it
 // started; a zero time means no check has run. Start runs CheckHealth every
@@ -187,13 +227,15 @@ func (a *Client) EmailAvailable() bool { return a.engine.EmailAvailable() }
 // real send, following a first failed check or a failed real send. The verdict fails
 // after two failed checks in a row and clears when a check passes; real sends
 // never change it.
-func (a *Client) EmailHealth() (checkedAt time.Time, err error) { return a.engine.EmailHealth() }
+func (a *Client) EmailHealth() (checkedAt time.Time, err error) {
+	return a.scope.engine.EmailHealth()
+}
 
 // SMSAvailable is EmailAvailable for Deps.SMS and phone flows.
-func (a *Client) SMSAvailable() bool { return a.engine.SMSAvailable() }
+func (a *Client) SMSAvailable() bool { return a.scope.engine.SMSAvailable() }
 
 // SMSHealth is EmailHealth for Deps.SMS.
-func (a *Client) SMSHealth() (checkedAt time.Time, err error) { return a.engine.SMSHealth() }
+func (a *Client) SMSHealth() (checkedAt time.Time, err error) { return a.scope.engine.SMSHealth() }
 
 // Probe checks one optional dependency or degraded feature (Client.Probes).
 type Probe = engine.Probe
@@ -202,7 +244,7 @@ type Probe = engine.Probe
 // (AuthKit's own since Start, or the host's fleet bound to RiverJobs), and a
 // signing deployment holds an active key. Optional dependencies never fail
 // it; see Probes.
-func (a *Client) Ready(ctx context.Context) error { return a.engine.Ready(ctx) }
+func (a *Client) Ready(ctx context.Context) error { return a.scope.engine.Ready(ctx) }
 
 // Probes lists AuthKit's optional dependencies and degraded features for the
 // host's dependency supervisor. None fails Ready: while one fails, only the
@@ -216,62 +258,37 @@ func (a *Client) Ready(ctx context.Context) error { return a.engine.Ready(ctx) }
 // load (only its tokens are refused); authkit_provider_<name> fails while
 // that identity provider is disabled by its configuration or its discovery
 // fails (only its sign-ins are refused).
-func (a *Client) Probes() []Probe { return a.engine.Probes() }
+func (a *Client) Probes() []Probe { return a.scope.engine.Probes() }
 
 // TwoFactorMethods are the second factors a user can enroll now, as GET
 // /capabilities lists them: enabled by Config.TwoFactor, with their
 // dependency present (Deps.Email and Deps.SMS while healthy, the TOTP key).
 // Empty when 2FA is disabled.
-func (a *Client) TwoFactorMethods() []iam.TwoFactorMethod { return a.engine.TwoFactorMethods() }
+func (a *Client) TwoFactorMethods() []iam.TwoFactorMethod {
+	return a.scope.engine.TwoFactorMethods()
+}
 
 // Handler serves AuthKit's whole HTTP surface; nil when Config.HTTP is zero.
 // Mount it at the host root: its paths already include the issuer's path.
-func (a *Client) Handler() http.Handler {
-	if a.mount == nil {
-		return nil
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, err := a.requestContext(r)
-		if err != nil {
-			iam.WriteError(w, err)
-			return
-		}
-		a.mount.ServeHTTP(w, r.WithContext(ctx))
-	})
-}
+func (a *Client) Handler() http.Handler { return a.scope.handler() }
 
 // APIBase is the path the JSON API is served at: {BasePath}{APIPath}/v1,
 // "/api/v1" by default. It is "" without Config.HTTP.
-func (a *Client) APIBase() string { return a.mount.APIBase() }
+func (a *Client) APIBase() string { return a.scope.mount.APIBase() }
 
 // PublicAPIBase is APIBase as clients reach it (beneath the Issuer): what
 // DPoP proofs to the API name. "" without HTTP.
 func (a *Client) PublicAPIBase() string {
-	if a.http == nil || a.mount == nil {
+	if a.scope.http == nil || a.scope.mount == nil {
 		return ""
 	}
-	return a.http.PublicURL(a.mount.APIBase())
+	return a.scope.http.PublicURL(a.scope.mount.APIBase())
 }
 
 // Routes returns the mounted route catalog, with a HEAD entry per GET route;
 // Route.Pattern is its net/http ServeMux pattern.
-func (a *Client) Routes() []iam.Route { return a.mount.Routes() }
+func (a *Client) Routes() []iam.Route { return a.scope.mount.Routes() }
 
 // Mount registers every route's pattern on mux (a GET pattern also serves
 // HEAD), all served by Handler.
-func (a *Client) Mount(mux *http.ServeMux) (err error) {
-	if a.mount == nil {
-		return errors.New("authkit: HTTP is not configured; set Config.HTTP")
-	}
-	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("authkit: mount: %v", p)
-		}
-	}()
-	for _, route := range a.mount.Routes() {
-		if route.Method != http.MethodHead {
-			mux.Handle(route.Pattern(), a.Handler())
-		}
-	}
-	return nil
-}
+func (a *Client) Mount(mux *http.ServeMux) error { return a.scope.mountMux(mux) }

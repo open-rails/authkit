@@ -159,7 +159,7 @@ func (c Claims) HasScope(scope string) bool {
 // HasPermission reports whether the claims carry a permission covering perm.
 func (c Claims) HasPermission(perm iam.Perm) bool {
 	for _, p := range c.Permissions {
-		if perm.Matches(ident.Perm(p)) {
+		if ident.Perm(p).Covers(perm) {
 			return true
 		}
 	}

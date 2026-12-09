@@ -27,7 +27,7 @@ func (f *fixture) importRows(t *testing.T, merge bool, rows ...iam.ImportUser) [
 	if merge {
 		o.OnConflict = iam.ImportMerge
 	}
-	res, err := f.auth.ImportUsers(t.Context(), rows, o)
+	res, err := f.auth.Imports().Users(t.Context(), rows, o)
 	noError(t, err)
 	return res.Rows
 }
@@ -47,7 +47,7 @@ func (f *fixture) createdOrder(t *testing.T, desc bool) []string {
 	var ids []string
 	cursor := ""
 	for range 100 {
-		page, err := f.auth.ListUsers(t.Context(), iam.UserQuery{Sort: iam.UserSortCreatedAt, Desc: desc, Page: iam.PageRequest{Limit: 1, Cursor: cursor}})
+		page, err := f.auth.Users().List(t.Context(), iam.UserQuery{Sort: iam.UserSortCreatedAt, Desc: desc, Page: iam.PageRequest{Limit: 1, Cursor: cursor}})
 		noError(t, err)
 		for _, e := range page.Items {
 			ids = append(ids, e.ID)
@@ -63,7 +63,7 @@ func (f *fixture) createdOrder(t *testing.T, desc bool) []string {
 // userEvent is the one event of kind for userID.
 func (f *fixture) userEvent(t *testing.T, kind iam.EventKind, userID string) iam.Event {
 	t.Helper()
-	page, err := f.auth.ListEvents(t.Context(), iam.EventQuery{Limit: 500, Types: []string{string(kind)}})
+	page, err := f.auth.Events().List(t.Context(), iam.EventQuery{Limit: 500, Types: []string{string(kind)}})
 	noError(t, err)
 	var found []iam.Event
 	for _, e := range page.Events {
@@ -93,17 +93,17 @@ func TestCriticalLegacyImport(t *testing.T) {
 			wantRow(t, r, iam.ImportInserted, "")
 		}
 		undated, undatedToo, dated := rows[0].UserID, rows[1].UserID, rows[2].UserID
-		got, err := f.auth.User(t.Context(), iam.UserByID(undated))
+		got, err := f.auth.Users().Get(t.Context(), iam.UserByID(undated))
 		noError(t, err)
 		if got.CreatedAt != nil {
 			t.Fatalf("an unknown creation time was stored as %s", got.CreatedAt)
 		}
-		users, err := f.auth.Users(t.Context(), []string{undated, dated})
+		users, err := f.auth.Users().GetMany(t.Context(), []string{undated, dated})
 		noError(t, err)
 		if users[undated].CreatedAt != nil || users[dated].CreatedAt == nil || !users[dated].CreatedAt.Equal(known) {
 			t.Fatal("Users invented or lost a creation time")
 		}
-		public, err := f.auth.PublicUsers(t.Context(), []string{undated})
+		public, err := f.auth.Users().Public(t.Context(), []string{undated})
 		noError(t, err)
 		if p := public[undated]; p.Deleted || p.Username != "undated" || p.CreatedAt != nil {
 			t.Fatalf("the public projection of an undated account is %+v", p)
@@ -148,13 +148,13 @@ func TestCriticalLegacyImport(t *testing.T) {
 		// A merge without a creation time leaves it unknown, a known one
 		// fills it, and a later one leaves the earlier.
 		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: undated, Username: "undated"})[0], iam.ImportMerged, "")
-		if got, err = f.auth.User(t.Context(), iam.UserByID(undated)); err != nil || got.CreatedAt != nil {
+		if got, err = f.auth.Users().Get(t.Context(), iam.UserByID(undated)); err != nil || got.CreatedAt != nil {
 			t.Fatalf("a merge without a creation time dated the account: %v", err)
 		}
 		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: undated, Username: "undated", CreatedAt: &known})[0], iam.ImportMerged, "")
 		later := known.Add(time.Hour)
 		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: undated, Username: "undated", CreatedAt: &later})[0], iam.ImportMerged, "")
-		if got, err = f.auth.User(t.Context(), iam.UserByID(undated)); err != nil || got.CreatedAt == nil || !got.CreatedAt.Equal(known) {
+		if got, err = f.auth.Users().Get(t.Context(), iam.UserByID(undated)); err != nil || got.CreatedAt == nil || !got.CreatedAt.Equal(known) {
 			t.Fatalf("merged creation time is %v, want %s: %v", got.CreatedAt, known, err)
 		}
 		// SCIM's meta.created is the account's creation; unknown, it is absent.
@@ -164,7 +164,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 			scim := strings.TrimRight(c.Issuer, "/") + "/scim/v2"
 			c.AuthorizationServer.Clients = []authkit.OAuthClientConfig{{ID: "legacy-reader", SecretSHA256: hex.EncodeToString(sum[:]), GrantTypes: []authkit.OAuthGrantType{authkit.GrantClientCredentials}, Resources: []string{scim}}}
 		}))
-		res, err := as.Client.ImportUsers(t.Context(), []iam.ImportUser{{Username: "undatedscim"}}, iam.ImportOptions{})
+		res, err := as.Client.Imports().Users(t.Context(), []iam.ImportUser{{Username: "undatedscim"}}, iam.ImportOptions{})
 		noError(t, err)
 		wantRow(t, res.Rows[0], iam.ImportInserted, "")
 		native := authtest.NewUser(t, as.Client)
@@ -216,10 +216,10 @@ func TestCriticalLegacyImport(t *testing.T) {
 		wantRow(t, rows[0], iam.ImportMerged, "")
 		wantRow(t, rows[1], iam.ImportMerged, "")
 		wantRow(t, rows[2], iam.ImportRejected, iam.ImportLastOwner)
-		if _, err := f.auth.User(t.Context(), iam.UserByID(pending.ID)); !errors.Is(err, iam.ErrUserNotFound) {
+		if _, err := f.auth.Users().Get(t.Context(), iam.UserByID(pending.ID)); !errors.Is(err, iam.ErrUserNotFound) {
 			t.Fatalf("a merged deletion left the account live: %v", err)
 		}
-		got, err := f.auth.User(t.Context(), iam.UserByID(pending.ID), authkit.IncludeDeleted())
+		got, err := f.auth.Users().GetIncludingDeleted(t.Context(), iam.UserByID(pending.ID))
 		noError(t, err)
 		if got.DeletedAt == nil || !got.DeletedAt.Equal(requested) {
 			t.Fatalf("deleted at %v, want the source's %s", got.DeletedAt, requested)
@@ -247,20 +247,20 @@ func TestCriticalLegacyImport(t *testing.T) {
 		}
 		// A replay finds the deletion and keeps it.
 		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: pending.ID, Username: pending.Username, DeletedAt: &expired})[0], iam.ImportSkipped, iam.ImportDeleted)
-		if got, err = f.auth.User(t.Context(), iam.UserByID(pending.ID), authkit.IncludeDeleted()); err != nil || !got.DeletedAt.Equal(requested) {
+		if got, err = f.auth.Users().GetIncludingDeleted(t.Context(), iam.UserByID(pending.ID)); err != nil || !got.DeletedAt.Equal(requested) {
 			t.Fatalf("a replay moved the deletion: %v", err)
 		}
 		// The system deleted it: an operator restores it inside its window.
-		rs, err := f.auth.RestoreUsers(t.Context(), iam.SystemIdentity(), []string{pending.ID})
+		rs, err := f.auth.Users().Restore(t.Context(), iam.SystemIdentity(), []string{pending.ID})
 		goodBatch(t, rs, err)
-		if got, err = f.auth.User(t.Context(), iam.UserByID(pending.ID)); err != nil || got.DeletedAt != nil {
+		if got, err = f.auth.Users().Get(t.Context(), iam.UserByID(pending.ID)); err != nil || got.DeletedAt != nil {
 			t.Fatalf("the restored account is not live: %v", err)
 		}
 		// The group's last owner was left as it was.
-		if _, err := f.auth.User(t.Context(), iam.UserByID(owner.ID)); err != nil {
+		if _, err := f.auth.Users().Get(t.Context(), iam.UserByID(owner.ID)); err != nil {
 			t.Fatalf("the refused owner was deleted: %v", err)
 		}
-		roles, err := f.auth.GroupRoles(t.Context(), iam.GroupByID(group.ID), []iam.Subject{iam.UserSubject(owner.ID)})
+		roles, err := f.auth.Groups().Roles(t.Context(), iam.GroupByID(group.ID), []iam.Subject{iam.UserSubject(owner.ID)})
 		noError(t, err)
 		if roles[iam.UserSubject(owner.ID)] != f.shop.Owner {
 			t.Fatal("the refused owner lost its group")
@@ -275,7 +275,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 		disabled := iam.BanState{At: &began, Reason: &reason}
 		wantBan := func(id string, by *string) {
 			t.Helper()
-			u, err := f.auth.User(t.Context(), iam.UserByID(id))
+			u, err := f.auth.Users().Get(t.Context(), iam.UserByID(id))
 			noError(t, err)
 			if b := u.Ban; b == nil || b.At == nil || !b.At.Equal(began) || b.Until != nil || b.Reason == nil || *b.Reason != reason || !equalPtr(b.By, by) || u.ExpiredBan != nil {
 				t.Fatalf("ban %+v, want the open-ended %q from %s by %v", u.Ban, reason, began, by)
@@ -310,7 +310,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 		over := time.Now().UTC().Add(-time.Hour)
 		lapsed := f.user(t)
 		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: lapsed.ID, Username: lapsed.Username, CreatedAt: &joined, Ban: &iam.BanState{At: &began, Until: &over}})[0], iam.ImportMerged, "")
-		if u, err := f.auth.User(t.Context(), iam.UserByID(lapsed.ID)); err != nil || u.Ban != nil || u.ExpiredBan != nil {
+		if u, err := f.auth.Users().Get(t.Context(), iam.UserByID(lapsed.ID)); err != nil || u.Ban != nil || u.ExpiredBan != nil {
 			t.Fatalf("a lapsed ban was imposed on an existing account: %v", err)
 		}
 		f.signIn(t, lapsed)
@@ -322,7 +322,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 		// The last owner of a group is refused and left as it was.
 		_, owner, _ := f.ownedGroup(t)
 		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: owner.ID, Username: owner.Username, CreatedAt: &joined, Ban: &disabled})[0], iam.ImportRejected, iam.ImportLastOwner)
-		if u, err := f.auth.User(t.Context(), iam.UserByID(owner.ID)); err != nil || u.Ban != nil {
+		if u, err := f.auth.Users().Get(t.Context(), iam.UserByID(owner.ID)); err != nil || u.Ban != nil {
 			t.Fatalf("the group's last owner was banned: %v", err)
 		}
 	})
@@ -346,7 +346,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 		after := time.Now()
 		banned := []string{inserted.UserID, live.ID}
 		for _, id := range banned {
-			u, err := f.auth.User(t.Context(), iam.UserByID(id))
+			u, err := f.auth.Users().Get(t.Context(), iam.UserByID(id))
 			noError(t, err)
 			if b := u.Ban; b == nil || banStart(t, b) != "null" || b.Until != nil || b.Reason == nil || *b.Reason != reason || b.By != nil || u.ExpiredBan != nil {
 				t.Fatalf("ban of %s is %+v, want the open-ended %q of unknown start", id, u.Ban, reason)
@@ -383,7 +383,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 		if !slices.Equal(listed, banned) {
 			t.Fatalf("status=banned lists %v, want %v", listed, banned)
 		}
-		active, err := f.auth.ListUsers(t.Context(), iam.UserQuery{Status: iam.UserStatusActive})
+		active, err := f.auth.Users().List(t.Context(), iam.UserQuery{Status: iam.UserStatusActive})
 		noError(t, err)
 		for _, e := range active.Items {
 			if slices.Contains(banned, e.ID) {
@@ -409,7 +409,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 			t.Fatalf("user.banned is %+v, want reason %q recorded between %s and %s", e, reason, before, after)
 		}
 		// The ban voided proofs issued before it, as a dated one does.
-		noError(t, f.auth.Unban(t.Context(), iam.SystemIdentity(), live.ID))
+		noError(t, f.auth.Users().Unban(t.Context(), iam.SystemIdentity(), live.ID))
 		f.call(t, "POST", "/password/reset/confirm", "", map[string]string{"token": proof, "new_password": "Pre-ban-reset-password-6"}).want(t, http.StatusBadRequest, "invalid_link")
 		f.signIn(t, live)
 	})
@@ -435,7 +435,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 		for _, at := range []time.Time{hourAgo, future} {
 			wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, DeletedAt: &at, PublicMetadata: map[string]any{"refused": true}})[0], iam.ImportRejected, iam.ImportInvalidDeletedAt)
 		}
-		u, err := f.auth.User(t.Context(), iam.UserByID(live.ID))
+		u, err := f.auth.Users().Get(t.Context(), iam.UserByID(live.ID))
 		noError(t, err)
 		if u.DeletedAt != nil || u.PublicMetadata["refused"] != nil {
 			t.Fatalf("a refused merge changed the account: %+v", u)
@@ -445,7 +445,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 		noError(t, f.auth.CheckSession(t.Context(), cl))
 		// The merge compares with the creation it leaves: the row's earlier one.
 		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, CreatedAt: &created, DeletedAt: &hourAgo})[0], iam.ImportMerged, "")
-		got, err := f.auth.User(t.Context(), iam.UserByID(live.ID), authkit.IncludeDeleted())
+		got, err := f.auth.Users().GetIncludingDeleted(t.Context(), iam.UserByID(live.ID))
 		noError(t, err)
 		if got.DeletedAt == nil || !got.DeletedAt.Equal(hourAgo) {
 			t.Fatalf("deleted at %v, want %s", got.DeletedAt, hourAgo)
@@ -456,7 +456,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 		reason := "legacy: deletion requested"
 		wantBan := func(id string, start *time.Time, until *time.Time, reason string) {
 			t.Helper()
-			u, err := f.auth.User(t.Context(), iam.UserByID(id))
+			u, err := f.auth.Users().Get(t.Context(), iam.UserByID(id))
 			noError(t, err)
 			b := u.Ban
 			if b == nil || (b.At == nil) != (start == nil) || b.At != nil && !b.At.Equal(*start) || (b.Until == nil) != (until == nil) || b.Until != nil && !b.Until.Equal(*until) || b.Reason == nil || *b.Reason != reason || b.By != nil {
@@ -466,7 +466,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 		live := f.user(t)
 		token := f.signIn(t, live)
 		before := time.Now()
-		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), live.ID, iam.Ban{Reason: reason, StartUnknown: true}))
+		noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), live.ID, iam.Ban{Reason: reason, StartUnknown: true}))
 		after := time.Now()
 		wantBan(live.ID, nil, nil, reason)
 		cl, err := verifyToken(t, f.auth, token.AccessToken)
@@ -479,7 +479,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 			t.Fatalf("user.banned occurred at %s, want when recorded", e.OccurredAt)
 		}
 		// KeepExisting keeps the ban in force as it is.
-		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), live.ID, iam.Ban{Reason: "another", KeepExisting: true, StartUnknown: true}))
+		noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), live.ID, iam.Ban{Reason: "another", KeepExisting: true, StartUnknown: true}))
 		wantBan(live.ID, nil, nil, reason)
 		// It replaces a dated ban in force, start and all.
 		began := time.Now().UTC().Add(-30 * 24 * time.Hour).Truncate(time.Microsecond)
@@ -489,12 +489,12 @@ func TestCriticalLegacyImport(t *testing.T) {
 		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: dated.ID, Username: dated.Username, CreatedAt: &joined, Ban: &iam.BanState{At: &began, Reason: &old}})[0], iam.ImportMerged, "")
 		wantBan(dated.ID, &began, nil, old)
 		until := time.Now().UTC().Add(7 * 24 * time.Hour).Truncate(time.Microsecond)
-		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), dated.ID, iam.Ban{Reason: reason, Until: &until, StartUnknown: true}))
+		noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), dated.ID, iam.Ban{Reason: reason, Until: &until, StartUnknown: true}))
 		wantBan(dated.ID, nil, &until, reason)
 		// Without it a ban begins now.
 		before = time.Now().UTC().Truncate(time.Microsecond)
-		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), dated.ID, iam.Ban{Reason: reason}))
-		u, err := f.auth.User(t.Context(), iam.UserByID(dated.ID))
+		noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), dated.ID, iam.Ban{Reason: reason}))
+		u, err := f.auth.Users().Get(t.Context(), iam.UserByID(dated.ID))
 		noError(t, err)
 		if b := u.Ban; b == nil || b.At == nil || b.At.Before(before) || b.At.After(time.Now()) {
 			t.Fatalf("a ban without StartUnknown is %+v, want one beginning now", b)
@@ -521,7 +521,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 		token := f.signIn(t, live)
 		hourAgo := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, Ban: ban(hourAgo), PublicMetadata: map[string]any{"refused": true}})[0], iam.ImportRejected, iam.ImportInvalidBan)
-		u, err := f.auth.User(t.Context(), iam.UserByID(live.ID))
+		u, err := f.auth.Users().Get(t.Context(), iam.UserByID(live.ID))
 		noError(t, err)
 		if u.Ban != nil || u.PublicMetadata["refused"] != nil {
 			t.Fatalf("a refused merge changed the account: %+v", u)
@@ -531,7 +531,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 		noError(t, f.auth.CheckSession(t.Context(), cl))
 		// The merge compares with the creation it leaves: the row's earlier one.
 		wantRow(t, f.importRows(t, true, iam.ImportUser{ID: live.ID, Username: live.Username, CreatedAt: &created, Ban: ban(hourAgo)})[0], iam.ImportMerged, "")
-		if u, err = f.auth.User(t.Context(), iam.UserByID(live.ID)); err != nil || u.Ban == nil || u.Ban.At == nil || !u.Ban.At.Equal(hourAgo) {
+		if u, err = f.auth.Users().Get(t.Context(), iam.UserByID(live.ID)); err != nil || u.Ban == nil || u.Ban.At == nil || !u.Ban.At.Equal(hourAgo) {
 			t.Fatalf("merged ban is %+v, want one from %s: %v", u.Ban, hourAgo, err)
 		}
 	})
@@ -545,14 +545,14 @@ func TestCriticalLegacyImport(t *testing.T) {
 		token := f.signIn(t, live)
 		wantBan := func(until *time.Time) {
 			t.Helper()
-			u, err := f.auth.User(t.Context(), iam.UserByID(live.ID))
+			u, err := f.auth.Users().Get(t.Context(), iam.UserByID(live.ID))
 			noError(t, err)
 			b := u.Ban
 			if b == nil || b.At == nil || !b.At.Equal(began) || (b.Until == nil) != (until == nil) || b.Until != nil && !b.Until.Equal(*until) || b.Reason == nil || *b.Reason != reason || b.By != nil {
 				t.Fatalf("ban is %+v, want %q from %s until %v", b, reason, began, until)
 			}
 		}
-		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), live.ID, iam.Ban{Reason: reason, At: &began}))
+		noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), live.ID, iam.Ban{Reason: reason, At: &began}))
 		wantBan(nil)
 		cl, err := verifyToken(t, f.auth, token.AccessToken)
 		noError(t, err)
@@ -565,7 +565,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 		}
 		// Legacy extending the ban: it replaces the one in force, start kept.
 		until := time.Now().UTC().Add(7 * 24 * time.Hour).Truncate(time.Microsecond)
-		noError(t, f.auth.Ban(t.Context(), iam.SystemIdentity(), live.ID, iam.Ban{Reason: reason, At: &began, Until: &until}))
+		noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), live.ID, iam.Ban{Reason: reason, At: &began, Until: &until}))
 		wantBan(&until)
 		// Refused, the ban left as it was: a start in the future, before the
 		// account's creation, beside StartUnknown, or from an administrator.
@@ -583,7 +583,7 @@ func TestCriticalLegacyImport(t *testing.T) {
 			"administrator":               {admin, iam.Ban{Reason: "x", At: &began}, "at"},
 			"administrator unknown start": {admin, iam.Ban{Reason: "x", StartUnknown: true}, "start_unknown"},
 		} {
-			err := f.auth.Ban(t.Context(), c.who, live.ID, c.ban)
+			err := f.auth.Users().Ban(t.Context(), c.who, live.ID, c.ban)
 			if e, ok := iam.AsError(err); !ok || e.Code() != "invalid_request" || e.Param() != c.param {
 				t.Fatalf("%s: Ban answered %v, want invalid_request on %s", name, err, c.param)
 			}

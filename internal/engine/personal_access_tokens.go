@@ -278,8 +278,11 @@ func (s *Engine) ResolvePersonalAccessToken(ctx context.Context, token string) (
 
 func (s *Engine) personalTokenClaims(ctx context.Context, token string) (verify.Claims, error) {
 	p, err := s.ResolvePersonalAccessToken(ctx, token)
-	if err != nil {
+	switch {
+	case errors.Is(err, iam.ErrPersonalAccessTokenInvalid):
 		return verify.Claims{}, err
+	case err != nil:
+		return verify.Claims{}, errmodel.Internal("personal_access_token_lookup", err)
 	}
 	return verify.Claims{Kind: verify.TokenPersonalAccessToken, Issuer: p.Issuer, UserID: p.OwnerUserID, TenantID: p.TenantID.String(), PersonalAccessTokenID: p.ID,
 		Permissions: ident.Strings(p.Permissions), Group: &verify.PermissionScope{GroupID: p.Group.ID, AuthorityIssuer: p.Issuer, Persona: p.Group.Persona}}, nil

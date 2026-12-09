@@ -30,6 +30,7 @@ export function useActions<A extends Actions>(
   }, [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<AuthKitError | null>(null)
+  const inflight = useRef(false)
   const latest = useRef({ actions, done })
   useEffect(() => {
     latest.current = { actions, done }
@@ -62,6 +63,8 @@ export function useActions<A extends Actions>(
       kind: K,
       data: Parameters<A[K]>[0]
     ): Promise<boolean> => {
+      if (inflight.current) return false
+      inflight.current = true
       const { actions } = latest.current
       const action = () => {
         if (!active.current) throw new AuthSessionChangedError()
@@ -81,6 +84,7 @@ export function useActions<A extends Actions>(
           setError(toAuthKitError(err))
         return false
       } finally {
+        inflight.current = false
         if (active.current) setBusy(false)
       }
     },

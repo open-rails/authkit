@@ -12,7 +12,6 @@ export const ja: AuthUiMessageBundle = {
     cancel: "キャンセル",
     back: "戻る",
     close: "閉じる",
-    confirm: "確認",
     save: "保存",
     saving: "保存中...",
     verify: "確認",
@@ -23,13 +22,11 @@ export const ja: AuthUiMessageBundle = {
     resendCode: "コードを再送信",
     resendIn: "{seconds}秒後にコードを再送信",
     or: "または",
-    orContinueWith: "または以下で続行",
     showPassword: "パスワードを表示",
     hidePassword: "パスワードを隠す",
     copy: "コピー",
     copied: "コピーしました",
     download: ".txtとしてダウンロード",
-    tryAgain: "再試行",
     goHome: "ホームページへ",
     verified: "認証済み",
     unverified: "未認証",
@@ -37,44 +34,29 @@ export const ja: AuthUiMessageBundle = {
     disabled: "無効",
   },
   fields: {
-    identifier: "メール／電話番号／ユーザー名",
     emailOrPhone: "メールアドレスまたは電話番号",
     email: "メールアドレス",
     emailPlaceholder: "you@example.com",
     phone: "電話番号",
     phonePlaceholder: "電話番号を入力",
     username: "ユーザー名",
-    usernameOptional: "ユーザー名（任意）",
     password: "パスワード",
     confirmPassword: "パスワード（確認）",
-    currentPassword: "現在のパスワード",
-    currentPasswordPlaceholder: "現在のパスワードを入力",
     newPassword: "新しいパスワード",
     verificationCode: "認証コード",
-    codePlaceholder: "コードを入力",
     generatePassword: "安全なランダムパスワードを生成",
   },
   validation: {
-    identifierRequired:
-      "メールアドレス、電話番号、またはユーザー名を入力してください",
     emailOrPhoneRequired: "メールアドレスまたは電話番号を入力してください",
     emailInvalid: "有効なメールアドレスを入力してください",
     phoneInvalid: "有効な電話番号を入力してください（例: +1234567890）",
     usernameRequired: "ユーザー名を入力してください",
     usernameTooShort: "ユーザー名は{min}文字以上である必要があります。",
     usernameTooLong: "ユーザー名は{max}文字を超えられません。",
-    usernameStartWithLetter: "ユーザー名は英字で始まる必要があります。",
-    usernameCharacters:
-      "ユーザー名には英数字とアンダースコア（_）のみ使用できます。",
     passwordRequired: "パスワードを入力してください",
     passwordMinLength: "パスワードは{min}文字以上で入力してください",
-    passwordNeedsVariety: "パスワードには大文字、小文字、数字を含めてください",
     confirmPasswordRequired: "パスワードを確認してください",
     passwordsDoNotMatch: "パスワードが一致しません",
-    newPasswordMustDiffer:
-      "新しいパスワードは現在のパスワードと異なるものにしてください",
-    codeRequired: "認証コードを入力してください",
-    codeLength: "{length}桁のコードをすべて入力してください",
   },
   signIn: {
     tabsLabel: "ログインまたはアカウント作成",
@@ -86,18 +68,10 @@ export const ja: AuthUiMessageBundle = {
     descriptionSignIn: "続行するにはログインしてください",
     submit: "ログイン",
     forgotPassword: "パスワードをお忘れですか？",
-    noAccount: "アカウントをお持ちでないですか？",
-    createAccount: "アカウントを作成",
     continueWith: "{provider}で続行",
     withPasskey: "パスキーでサインイン",
     connecting: "接続中...",
     success: "ログインしました",
-    signedOut: "ログアウトしました",
-    sessionExpiredTitle: "セッションの有効期限が切れました",
-    sessionExpiredDescription:
-      "ログアウトされました。もう一度ログインしてください。",
-    accountUnavailable:
-      "このアカウントではログインできません。閉鎖または制限されている可能性があります。誤りと思われる場合はサポートまでご連絡ください。",
     mfaReauthentication:
       "お使いのアカウントでは二要素認証が必要になりました。設定を完了するには、もう一度ログインしてください。",
   },
@@ -153,16 +127,11 @@ export const ja: AuthUiMessageBundle = {
     complete: "アカウントの準備ができました。ログインして続行してください。",
     title: "アカウントを作成",
     submit: "新規登録",
-    haveAccount: "すでにアカウントをお持ちですか？",
-    signIn: "ログイン",
     signUpWith: "{provider}で登録",
     legalPrefix: "登録することで、以下に同意したものとみなされます：",
     terms: "利用規約",
     privacy: "プライバシーポリシー",
     and: "と",
-    success: "登録が完了しました！メールをご確認ください。",
-    phoneUnavailable:
-      "現在、電話番号での登録はご利用いただけません。メールアドレスで登録してください。",
   },
   verify: {
     cancelBody:
@@ -180,30 +149,11 @@ export const ja: AuthUiMessageBundle = {
     codeSent: "認証コードを送信しました！メッセージをご確認ください。",
     verifying: "認証中...",
     success: "認証しました！",
-    successDescription: "認証が完了しました！ログインできるようになりました。",
     successSignedIn: "認証してログインしました！",
     errorTitle: "認証エラー",
-    emailAlreadyVerifiedTitle: "メールアドレスは認証済みです",
-    emailAlreadyVerifiedDescription:
-      "アカウントのメールアドレスはすでに認証されています。引き続きアカウントをご利用いただけます。",
-    phoneAlreadyVerifiedTitle: "電話番号は認証済みです",
-    phoneAlreadyVerifiedDescription:
-      "アカウントの電話番号はすでに認証されています。引き続きアカウントをご利用いただけます。",
-    linkExpiredTitle: "認証リンクの有効期限が切れています",
-    emailLinkExpiredDescription:
-      "メール認証リンクの有効期限は60分です。続行するには認証メールを再送信してください。",
-    phoneLinkExpiredDescription:
-      "SMS認証リンクの有効期限は15分です。続行するには認証SMSを再送信してください。",
-    invalidLinkTitle: "無効な認証リンク",
-    invalidLinkDescription:
-      "この認証リンクは無効です。新しいリンクをリクエストしてください。",
-    sendAgain: "再送信",
     cancelRegistration: "登録をキャンセル",
     keepRegistration: "登録を続ける",
     cancelConfirmTitle: "登録をキャンセルしますか？",
-    cancelConfirmDescription:
-      "{identifier} の保留中の登録を完全に削除します。確認のためパスワードを入力してください。",
-    cancelFailed: "登録をキャンセルできませんでした。",
   },
   resetPassword: {
     backToSignIn: "ログインに戻る",
@@ -227,11 +177,8 @@ export const ja: AuthUiMessageBundle = {
     errorTitle: "パスワードリセットエラー",
     invalidLink:
       "このパスワードリセットリンクは無効か期限切れです。新しいリンクをリクエストしてください。",
-    required:
-      "お使いのアカウントは新しいログインシステム以前に作成されたものです。続行するにはパスワードをリセットしてください。",
   },
   twoFactor: {
-    title: "2要素認証",
     challengeTitle: "本人確認",
     codePrompt: "{method}に送信された2FAコードを入力してください。",
     codePromptTotp: "認証アプリの6桁のコードを入力してください。",
@@ -239,7 +186,6 @@ export const ja: AuthUiMessageBundle = {
     backupPlaceholder: "バックアップコードを入力",
     useBackup: "バックアップコードを使用",
     useCode: "認証コードを使用",
-    codeExpires: "コードは{minutes}分後に期限切れになります。",
     enrollmentRequired: "ログインを完了するには二要素認証の設定が必要です。",
     methods: {
       email: "メール",
@@ -250,16 +196,7 @@ export const ja: AuthUiMessageBundle = {
       email: "メールアドレスにコードを送信します。",
       sms: "電話番号にSMSでコードを送信します。",
       totp: "Google Authenticatorなどのアプリでコードを生成します。",
-      smsUnavailable: "SMS送信は現在利用できません。",
     },
-    manageTitle: "2要素認証を管理",
-    manageDescription:
-      "2要素認証の有効化、無効化、またはバックアップコードの再生成ができます。",
-    manage: "管理",
-    status: "ステータス",
-    selectMethod: "確認方法",
-    enable: "2FAを有効にする",
-    disable: "2FAを無効にする",
     scanQr:
       "認証アプリを開いて、このコードをスキャンしてください。Microsoft Authenticator では「+」→「その他のアカウント」を選びます。",
     openInAuthenticator: "認証アプリで開く",
@@ -268,24 +205,13 @@ export const ja: AuthUiMessageBundle = {
     showSetupKey: "手動セットアップキーを表示",
     hideSetupKey: "手動セットアップキーを隠す",
     enterSecretManually: "またはキーを手動で入力",
-    enabledTitle: "2要素認証を有効にしました",
-    enabledDescription: "確認方法が確認され、2FAが有効になりました。",
     backupCodes: "バックアップコード",
     backupCodesDescription:
       "これらのコードは安全な場所に保管してください。認証方法が使えなくなった場合、各コードは1回だけ使用できます。",
-    regenerateCodes: "バックアップコードを再生成",
-    errors: {
-      fetch: "2FAのステータスを取得できませんでした。",
-      enable: "2FAを有効にできませんでした。",
-      disable: "2FAを無効にできませんでした。",
-      regenerate: "バックアップコードを再生成できませんでした。",
-      verify: "確認に失敗しました。もう一度お試しください。",
-    },
   },
   stepUp: {
     title: "本人確認",
     description: "このアカウント変更を保存する前に、もう一度認証してください。",
-    withPassword: "パスワードを使用",
     withProvider: "{provider}を使用",
     withPasskey: "パスキーを使用",
     withWallet: "ウォレットを使用",
@@ -307,14 +233,7 @@ export const ja: AuthUiMessageBundle = {
   },
   account: {
     logout: "ログアウト",
-    security: {
-      title: "ログインとセキュリティ",
-      description: "アカウントにログインする方法",
-    },
     contact: {
-      title: "連絡先",
-      description:
-        "ログイン、アカウントの復旧、セキュリティ通知に使用されます。",
       change: "変更",
       add: "追加",
       verify: "確認",
@@ -324,32 +243,15 @@ export const ja: AuthUiMessageBundle = {
       sendNewCode: "新しいコードを送信",
       phoneHint: "国番号を含めて入力してください（例: +81 90 1234 5678）。",
       noneSet: "未設定",
-      pending: "{value} の認証待ちです。",
-      resendVerification: "認証メールを再送信",
-      verificationSent: "認証を送信しました。",
-      verificationFailed: "認証を送信できませんでした。",
     },
     email: {
       title: "メールアドレス",
-      add: "メールアドレスを追加",
-      changeTitle: "メールアドレスを更新",
-      verifyTitle: "新しいメールアドレスを認証",
       changeDescription:
         "新しいメールアドレスを入力してください。確認用のコードをお送りします。",
-      codeSentDescription:
-        "{email}に6桁のコードを送信しました。変更を完了するには、以下に入力してください。",
       newEmail: "新しいメールアドレス",
-      newEmailPlaceholder: "新しいメールアドレスを入力",
-      changeWarning:
-        "新しいメールアドレスに認証コードが送信されます。変更を完了するには認証が必要です。",
-      codeExpiresInfo:
-        "コードの有効期限は24時間です。届かない場合は迷惑メールフォルダをご確認ください。",
       confirmChange: "変更を確定",
-      codeSent: "認証コードを送信しました！新しいメールをご確認ください。",
-      codeResent: "認証コードを再送信しました！",
       changed: "メールアドレスを変更しました！",
       unchanged: "新しいメールアドレスが現在のアドレスと同じです",
-      noPendingChange: "保留中のメールアドレス変更が見つかりません",
     },
     phone: {
       title: "電話番号",
@@ -357,30 +259,13 @@ export const ja: AuthUiMessageBundle = {
       removeTitle: "電話番号を削除しますか？",
       removeDescription:
         "{value} ではサインイン、コードの受信、このアカウントの復旧ができなくなります。",
-      none: "電話番号が設定されていません",
-      add: "電話番号を追加",
-      change: "電話番号を変更",
       verify: "電話番号を認証",
-      changeTitle: "電話番号を更新",
-      verifyTitle: "電話番号を認証",
-      changeDescription:
-        "新しい電話番号を入力してください。確認用のコードをSMSでお送りします。",
-      changeWarning: "新しい電話番号にSMSで認証コードが送信されます。",
-      codeSent: "お使いの電話に認証コードを送信しました。",
       verified: "電話番号を認証しました！",
       unchanged: "新しい電話番号が現在の番号と同じです。",
-      noPendingChange:
-        "この番号の保留中の変更は見つかりませんでした。最初からやり直してください。",
-      smsUnavailable:
-        "現在SMSを送信できないため、電話番号の変更は一時的に無効になっています。",
     },
     password: {
       none: "なし",
       title: "パスワード",
-      isSet: "設定済み",
-      notSet: "未設定",
-      setHint:
-        "パスワードを設定すると、メールアドレスや電話番号でもログインできます。",
       changeTitle: "パスワードを変更",
       setTitle: "パスワードを設定",
       changeDescription:
@@ -390,7 +275,6 @@ export const ja: AuthUiMessageBundle = {
       submit: "パスワードを更新",
       changed: "パスワードを更新しました！",
       set: "パスワードを設定しました！",
-      currentIncorrect: "現在のパスワードが正しくありません",
     },
     providers: {
       title: "連携ログインオプション",
@@ -398,16 +282,12 @@ export const ja: AuthUiMessageBundle = {
       available: "アカウントに連携するログイン方法を選択してください。",
       allLinked: "利用可能なソーシャルログインはすべて連携済みです。",
       noneLinked: "連携済みのソーシャルログインはまだありません。",
-      description:
-        "ソーシャルアカウントを連携すると、ログインが簡単になり、アクセスの復旧にも役立ちます。",
       linkWith: "{provider}と連携",
       linked: "連携済み",
       notLinked: "未連携",
-      link: "連携",
       linking: "連携中...",
       unlink: "連携解除",
       unlinking: "解除中...",
-      unlinked: "アカウントの連携を解除しました",
       unlinkConfirmTitle: "{provider} の連携を解除しますか？",
       unlinkConfirmDescription:
         "再度連携するまで {provider} でログインできなくなります。",
@@ -417,11 +297,9 @@ export const ja: AuthUiMessageBundle = {
     wallet: {
       title: "Solanaウォレット",
       notLinked: "ウォレットは連携されていません",
-      connected: "接続中：{address}",
       linked: "連携済み：{address}",
       verificationRequired:
         "インポート済み: {address}。このウォレットを使用するには所有権を確認してください。",
-      select: "ウォレットを選択",
       link: "ウォレットを連携",
       linking: "連携中...",
       verify: "ウォレットを確認",
@@ -429,9 +307,6 @@ export const ja: AuthUiMessageBundle = {
       unlink: "ウォレット連携を解除",
       unlinking: "解除中...",
       unlinkConfirm: "このウォレットとアカウントの連携を解除しますか？",
-      linkedSuccess: "ウォレットを連携しました",
-      verifiedSuccess: "ウォレットを確認しました",
-      unlinkedSuccess: "ウォレット連携を解除しました",
       notConnected: "まずウォレットを接続してください。",
       unsupported: "このウォレットはメッセージに署名できません。",
     },
@@ -483,12 +358,7 @@ export const ja: AuthUiMessageBundle = {
       lastActive: "最終アクティブ {time}",
       revoke: "ログアウト",
       revokeAll: "他のすべてのセッションからログアウト",
-      revoked: "セッションからログアウトしました",
       revokeSelected: "選択したセッションからログアウト（{count}）",
-      revokeEverywhere: "すべての端末からログアウト",
-      revokeEverywhereTitle: "すべての端末からログアウトしますか？",
-      revokeEverywhereDescription:
-        "この端末を含むすべての端末からログアウトします。",
       selectSession: "{device} を選択",
       unknownDevice: "不明なデバイス",
       device: "{os} の {browser}",
@@ -515,39 +385,17 @@ export const ja: AuthUiMessageBundle = {
     delete: {
       title: "アカウントを削除",
       dangerZone: "危険な操作",
-      description: "30日以内にログインすればアカウントを復元できます。その後は完全に削除されます。",
+      description:
+        "30日以内にログインすればアカウントを復元できます。その後は完全に削除されます。",
       warningAccess:
         "アカウントを削除すると、アカウントおよび購入したすべてのサブスクリプションにアクセスできなくなります。",
-      warningPermanent:
-        "30日を過ぎると、アカウントは復元できません。",
+      warningPermanent: "30日を過ぎると、アカウントは復元できません。",
       confirmHint: "確認のため、下の欄に {word} と入力してください。",
       confirmLabel: "確認",
       confirmWord: "DELETE",
-      confirmMismatch: "確認するには {word} と表示どおりに入力してください。",
       submit: "アカウントを削除",
-      deleting: "削除中...",
       success: "アカウントが削除されました。",
-      failed:
-        "アカウントを削除できませんでした。再度お試しいただくか、サポートにお問い合わせください。",
     },
-  },
-  username: {
-    chooseTitle: "ユーザー名を選択",
-    chooseDescription:
-      "これがあなたの公開IDになります。後でプロフィール設定から変更できます。",
-    generatedDescription:
-      "生成されたユーザー名は以下に表示されます。保持するか新しく選べます。",
-    placeholder: "ユーザー名を入力",
-    checking: "利用可能か確認中…",
-    available: "利用可能",
-    taken: "既に使用されています",
-    generate: "新しいユーザー名を生成",
-    suggestions: "候補",
-    save: "ユーザー名を保存",
-    updated: "ユーザー名を更新しました",
-    updatedDescription: "ユーザー名が正常に更新されました。",
-    updateFailed: "ユーザー名の更新に失敗しました",
-    cooldown: "ユーザー名は{when}に再度変更できます。",
   },
   challenge: {
     codeSentTo: "{destination} にコードを送信しました。",
@@ -590,21 +438,31 @@ export const ja: AuthUiMessageBundle = {
   },
   setup: {
     title: "オーナーアカウントを設定",
-    description: "このサーバーにはまだ管理者がいません。ここで作成するアカウントがオーナーとなり、他のメンバーを招待できます。",
-    missingLink: "サーバーのログにあるセットアップリンクを開いてください。リンクは24時間、1回だけ使えます。サーバーの運用者は新しいリンクを発行できます。",
+    description:
+      "このサーバーにはまだ管理者がいません。ここで作成するアカウントがオーナーとなり、他のメンバーを招待できます。",
+    missingLink:
+      "サーバーのログにあるセットアップリンクを開いてください。リンクは24時間、1回だけ使えます。サーバーの運用者は新しいリンクを発行できます。",
     submit: "オーナーアカウントを作成",
     mfaNote: "次に、2段階目のログイン手順でアカウントを保護します。",
   },
   invitation: {
     title: "招待されています",
-    signUpDescription: "アカウントを作成して招待を受け入れるか、すでにお持ちの場合はログインしてください。",
-    signInDescription: "ログインするかアカウントを作成してから、招待を受け入れてください。",
+    signUpDescription:
+      "アカウントを作成して招待を受け入れるか、すでにお持ちの場合はログインしてください。",
+    signInDescription:
+      "ログインするかアカウントを作成してから、招待を受け入れてください。",
+    contactDescription:
+      "ログインまたはアカウント作成のため、メールアドレスまたは電話番号を入力してください。コードをお送りします。",
+    useCode: "メールまたは電話番号のコードで続行",
+    usePassword: "代わりにパスワードを使う",
     acceptDescription: "受け入れると、招待されたロールで参加します。",
     accept: "招待を受け入れる",
     accepted: "招待を受け入れました",
     joinedAs: "{role} として参加しました。",
-    unproven: "{address} はまだ確認されていません。このサーバーは確認コードを送信できませんでした。後でアカウントから確認できます。",
-    missingLink: "この招待リンクは不完全です。メールからもう一度開くか、新しいリンクを依頼してください。",
+    unproven:
+      "{address} はまだ確認されていません。このサーバーは確認コードを送信できませんでした。後でアカウントから確認できます。",
+    missingLink:
+      "この招待リンクは不完全です。メールからもう一度開くか、新しいリンクを依頼してください。",
   },
   callback: {
     completing: "ログインを完了しています…",
@@ -612,7 +470,8 @@ export const ja: AuthUiMessageBundle = {
   },
   oauth: {
     framedTitle: "新しいウィンドウで{client}に進む",
-    framed: "安全のため、ログインとアクセスの許可は他のサイトの中ではなく、専用のウィンドウで行います。",
+    framed:
+      "安全のため、ログインとアクセスの許可は他のサイトの中ではなく、専用のウィンドウで行います。",
     openWindow: "新しいウィンドウで続ける",
     signInTo: "{client} に進むにはログインしてください",
     continuing: "{client} に移動しています…",
@@ -632,9 +491,12 @@ export const ja: AuthUiMessageBundle = {
     deletion_refused: "このアカウントはまだ削除できません。",
     consent_revocation_refused: "このアプリはまだ連携を解除できません。",
     phone_country_not_allowed: "この国の番号にはSMSを送信できません。",
-    phone_number_not_allowed: "この番号にはSMSを送信できません。携帯電話番号かメールアドレスを使用してください。",
-    captcha_failed: "ロボットでないことの確認を完了してから、もう一度お試しください。",
-    captcha_unavailable: "ロボットでないことの確認は現在利用できません。しばらくしてからもう一度お試しください。",
+    phone_number_not_allowed:
+      "この番号にはSMSを送信できません。携帯電話番号かメールアドレスを使用してください。",
+    captcha_failed:
+      "ロボットでないことの確認を完了してから、もう一度お試しください。",
+    captcha_unavailable:
+      "ロボットでないことの確認は現在利用できません。しばらくしてからもう一度お試しください。",
     authorization_request_not_found:
       "このログインリクエストは期限切れです。アプリに戻ってもう一度お試しください。",
     network_error:
@@ -832,7 +694,8 @@ export const ja: AuthUiMessageBundle = {
       "ユーザー名の変更回数が多すぎます。しばらくしてからもう一度お試しください。",
     renames_disabled: "ユーザー名の変更は無効になっています。",
     session_revoked: "セッションが終了しました。もう一度ログインしてください。",
-    setup_link_invalid: "このセットアップリンクは無効、使用済み、または期限切れです。サーバーの運用者に新しいリンクを依頼してください。",
+    setup_link_invalid:
+      "このセットアップリンクは無効、使用済み、または期限切れです。サーバーの運用者に新しいリンクを依頼してください。",
     single_tenant:
       "このデプロイのテナントは1つです。追加するにはマルチテナントモードが必要です。",
     sms_delivery_failed:
@@ -870,5 +733,11 @@ export const ja: AuthUiMessageBundle = {
       "そのウォレットはすでに別のアカウントに連携されています。",
     wallet_change_requires_unlink:
       "別のウォレットを接続する前に、現在のウォレットの連携を解除してください。",
+    provider_subject_mismatch:
+      "現在のプロバイダーのアカウントが想定されたものと一致しません。アカウントを確認してからもう一度お試しください。",
+    tenant_mismatch:
+      "そのアカウントまたはリソースは別のテナントに属しています。",
+    tenant_not_found: "テナントが見つかりませんでした。",
+    tenant_required: "テナントを選択する必要があります。",
   },
 }

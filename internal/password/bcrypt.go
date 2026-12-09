@@ -8,10 +8,15 @@ import (
 )
 
 // VerifyBcrypt compares a bcrypt hash with a plaintext password, or fails with
-// ErrBusy (see work.go).
+// ErrBusy (see work.go). Passwords longer than 72 bytes are rejected rather
+// than relying on bcrypt's 72-byte truncation, so a wrong suffix can never
+// authenticate a legacy hash and trigger a password-hash upgrade.
 func VerifyBcrypt(ctx context.Context, hash, password string) (bool, error) {
 	if err := validateBcrypt(hash); err != nil {
 		return false, err
+	}
+	if len(password) > 72 {
+		return false, nil
 	}
 	var err error
 	if werr := work.run(ctx, DefaultParams().Memory, func() { err = bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) }); werr != nil {

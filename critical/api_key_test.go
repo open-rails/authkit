@@ -26,9 +26,9 @@ func (f *fixture) key(t *testing.T) (iam.APIKeyCreated, iam.Group, auth.Identity
 	token := f.signIn(t, u)
 	who := f.identity(t, token.AccessToken)
 	subject := iam.UserSubject(u.ID)
-	g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: f.shop.Persona, Owner: &subject})
+	g, err := f.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: f.shop.Persona, Owner: &subject})
 	noError(t, err)
-	k, err := f.auth.CreateAPIKey(t.Context(), who, iam.GroupByID(g.ID), iam.NewAPIKey{Name: "critical worker", Role: f.reader})
+	k, err := f.auth.APIKeys().Create(t.Context(), who, iam.GroupByID(g.ID), iam.NewAPIKey{Name: "critical worker", Role: f.reader})
 	noError(t, err)
 	return k, g, who
 }
@@ -68,7 +68,7 @@ func TestCriticalAPIKeyAuthority(t *testing.T) {
 		if allowed {
 			t.Fatal("read-only key acquired a write grant")
 		}
-		page, err := f.auth.ListAPIKeys(t.Context(), iam.GroupByID(group.ID), iam.PageRequest{})
+		page, err := f.auth.APIKeys().List(t.Context(), iam.GroupByID(group.ID), iam.PageRequest{})
 		noError(t, err)
 		if len(page.Items) != 1 || page.Items[0].ID != key.APIKey.ID {
 			t.Fatal("key metadata did not read back")
@@ -85,13 +85,13 @@ func TestCriticalAPIKeyAuthority(t *testing.T) {
 		if !errors.Is(err, auth.ErrUnauthenticated) || auth.Refuse(nil, err).Status != http.StatusUnauthorized || errors.Is(err, auth.ErrUnavailable) {
 			t.Fatalf("unknown key classification=%v", err)
 		}
-		noError(t, f.auth.RevokeAPIKey(t.Context(), who, iam.GroupByID(group.ID), key.APIKey.ID))
+		noError(t, f.auth.APIKeys().Revoke(t.Context(), who, iam.GroupByID(group.ID), key.APIKey.ID))
 		_, err = f.authenticate(t, key.Secret)
 		if !errors.Is(err, auth.ErrRevoked) || auth.Refuse(nil, err).Status != http.StatusUnauthorized {
 			t.Fatalf("revoked key classification=%v", err)
 		}
 		soon := time.Now().Add(1500 * time.Millisecond)
-		expired, err := f.auth.CreateAPIKey(t.Context(), who, iam.GroupByID(group.ID), iam.NewAPIKey{Name: "expiring worker", Role: f.reader, ExpiresAt: &soon})
+		expired, err := f.auth.APIKeys().Create(t.Context(), who, iam.GroupByID(group.ID), iam.NewAPIKey{Name: "expiring worker", Role: f.reader, ExpiresAt: &soon})
 		noError(t, err)
 		eventually(t, "the key's expiry", func() bool { return time.Now().After(soon) })
 		_, err = f.authenticate(t, expired.Secret)
@@ -163,17 +163,17 @@ func TestCriticalAPIKeyAuthority(t *testing.T) {
 		group, _, owner := f.ownedGroup(t)
 		ref := iam.GroupByID(group.ID)
 		issuer := f.user(t)
-		role, err := f.auth.CreateGroupRole(t.Context(), owner, ref, iam.NewGroupRole{Name: "keyissuer", Permissions: []iam.Perm{f.read, f.shop.Credentials.Read, f.shop.Credentials.Manage}})
+		role, err := f.auth.Groups().CreateRole(t.Context(), owner, ref, iam.NewGroupRole{Name: "keyissuer", Permissions: []iam.Perm{f.read, f.shop.Credentials.Read, f.shop.Credentials.Manage}})
 		noError(t, err)
 		f.grant(t, group, issuer, role.Name)
 		who := f.identity(t, f.signIn(t, issuer).AccessToken)
-		_, err = f.auth.CreateAPIKey(t.Context(), who, ref, iam.NewAPIKey{Name: "allowed read", Role: f.reader})
+		_, err = f.auth.APIKeys().Create(t.Context(), who, ref, iam.NewAPIKey{Name: "allowed read", Role: f.reader})
 		noError(t, err)
-		_, err = f.auth.CreateAPIKey(t.Context(), who, ref, iam.NewAPIKey{Name: "forbidden owner", Role: f.shop.Owner})
+		_, err = f.auth.APIKeys().Create(t.Context(), who, ref, iam.NewAPIKey{Name: "forbidden owner", Role: f.shop.Owner})
 		if !errors.Is(err, iam.ErrRoleAssignmentEscalation) {
 			t.Fatalf("key issuer widened its authority: %v", err)
 		}
-		keys, err := f.auth.ListAPIKeys(t.Context(), ref, iam.PageRequest{})
+		keys, err := f.auth.APIKeys().List(t.Context(), ref, iam.PageRequest{})
 		noError(t, err)
 		if len(keys.Items) != 1 || keys.Items[0].Role != f.reader {
 			t.Fatal("refused key issuance left a stronger credential behind")
@@ -186,22 +186,22 @@ func TestCriticalAPIKeyAuthority(t *testing.T) {
 		ref := iam.GroupByID(group.ID)
 		replacement := f.user(t)
 		f.grant(t, group, replacement, f.shop.Owner)
-		noError(t, f.auth.RemoveGroupMember(t.Context(), iam.SystemIdentity(), ref, iam.UserSubject(creator.Subject)))
+		noError(t, f.auth.Groups().RemoveMember(t.Context(), iam.SystemIdentity(), ref, iam.UserSubject(creator.Subject)))
 		_, err := f.authenticate(t, key.Secret)
 		noError(t, err)
-		deleted, err := f.auth.DeleteUsers(t.Context(), iam.SystemIdentity(), []string{creator.Subject})
+		deleted, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{creator.Subject})
 		noError(t, err)
 		if len(deleted) != 1 || deleted[0].Err != nil {
 			t.Fatalf("creator deletion: %+v", deleted)
 		}
 		_, err = f.authenticate(t, key.Secret)
 		noError(t, err)
-		role, err := f.auth.CreateGroupRole(t.Context(), iam.SystemIdentity(), ref, iam.NewGroupRole{Name: "retirable", Permissions: []iam.Perm{f.read}})
+		role, err := f.auth.Groups().CreateRole(t.Context(), iam.SystemIdentity(), ref, iam.NewGroupRole{Name: "retirable", Permissions: []iam.Perm{f.read}})
 		noError(t, err)
-		retired, err := f.auth.CreateAPIKey(t.Context(), iam.SystemIdentity(), ref, iam.NewAPIKey{Name: "role lifecycle", Role: role.Name})
+		retired, err := f.auth.APIKeys().Create(t.Context(), iam.SystemIdentity(), ref, iam.NewAPIKey{Name: "role lifecycle", Role: role.Name})
 		noError(t, err)
-		noError(t, f.auth.DeleteGroupRole(t.Context(), iam.SystemIdentity(), ref, role.Name))
-		_, err = f.auth.CreateGroupRole(t.Context(), iam.SystemIdentity(), ref, iam.NewGroupRole{Name: "retirable", Permissions: []iam.Perm{f.read}})
+		noError(t, f.auth.Groups().DeleteRole(t.Context(), iam.SystemIdentity(), ref, role.Name))
+		_, err = f.auth.Groups().CreateRole(t.Context(), iam.SystemIdentity(), ref, iam.NewGroupRole{Name: "retirable", Permissions: []iam.Perm{f.read}})
 		noError(t, err)
 		_, err = f.authenticate(t, retired.Secret)
 		if !errors.Is(err, auth.ErrRevoked) {
@@ -211,7 +211,7 @@ func TestCriticalAPIKeyAuthority(t *testing.T) {
 	t.Run("AK-J16-C05_key_secret_is_not_read_back_and_revoke_is_repeatable", func(t *testing.T) {
 		f := newFixture(t)
 		key, group, owner := f.key(t)
-		token, err := f.auth.MintAccessToken(t.Context(), owner.Subject, iam.AccessTokenOptions{SessionID: owner.Credential.ID})
+		token, err := f.auth.Sessions().MintAccessToken(t.Context(), owner.Subject, iam.AccessTokenOptions{SessionID: owner.Credential.ID})
 		noError(t, err)
 		path := "/groups/" + group.ID + "/api-keys"
 		r := f.call(t, "GET", path, token.Value, nil)

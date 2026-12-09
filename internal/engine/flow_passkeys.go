@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -305,10 +306,37 @@ func (s *Engine) acceptAssertion(ctx context.Context, userID string, parsed *pro
 	if !parsed.Response.AuthenticatorData.Flags.UserVerified() {
 		return "", errmodel.ErrPasskeyUserVerificationRequired
 	}
-	if cred.Authenticator.CloneWarning && cred.Authenticator.SignCount > 0 {
+	if cred.Authenticator.CloneWarning {
+		s.recordPasskeyCloneWarning(ctx, userID, cred)
 		return "", errmodel.ErrPasskeyCloneDetected
 	}
 	return s.updatePasskeyAfterUse(ctx, userID, cred)
+}
+
+// recordPasskeyCloneWarning persists clone_warning = true on the first clone
+// detection without advancing the stored sign_count or flags, so subsequent
+// assertions with higher counters remain refused.
+func (s *Engine) recordPasskeyCloneWarning(ctx context.Context, userID string, cred *webauthn.Credential) {
+	rows, err := s.q.PasskeysByUser(ctx, db.PasskeysByUserParams{UserID: userID, Rpid: s.passkeys.ID})
+	if err != nil {
+		s.log.ErrorContext(ctx, "authkit: load passkey for clone warning failed", "user_id", userID, "error", err)
+		return
+	}
+	for _, p := range rows {
+		if !bytes.Equal(p.CredentialID, cred.ID) {
+			continue
+		}
+		if p.CloneWarning {
+			return
+		}
+		if _, err := s.q.PasskeyRecordUse(ctx, db.PasskeyRecordUseParams{
+			SignCount: p.SignCount, CloneWarning: true, Flags: p.Flags,
+			UserID: userID, Rpid: s.passkeys.ID, CredentialID: cred.ID,
+		}); err != nil {
+			s.log.ErrorContext(ctx, "authkit: persist passkey clone warning failed", "user_id", userID, "error", err)
+		}
+		return
+	}
 }
 
 func (s *Engine) ListPasskeys(ctx context.Context, userID string) ([]iam.Passkey, error) {
@@ -345,11 +373,17 @@ func (s *Engine) DeletePasskey(ctx context.Context, userID, id string) error {
 	if !isUUID(strings.TrimSpace(id)) {
 		return errmodel.ErrPasskeyNotFound
 	}
-	tx, err := s.pg.Begin(ctx)
+	if err := s.requirePG(); err != nil {
+		return err
+	}
+	tx, err := s.beginAuthorityTransaction(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := s.lockAuthority(ctx, tx); err != nil {
+		return err
+	}
 	q := s.qtx(tx)
 	if _, err := q.MFALockUser(ctx, userID); err != nil {
 		return err

@@ -55,6 +55,9 @@ func (n *StoredNonces) Issue(ctx context.Context) string {
 		if last.value != "" && now.Sub(last.at) < nonceRotation {
 			return last.value
 		}
+		if ctx.Err() != nil {
+			return ""
+		}
 		next := storedNonce{value: secret.Token(16), at: now}
 		if _, ok := redisfallback.Run(ctx, n.gate, func(ctx context.Context) (bool, error) {
 			return true, n.rdb.Set(ctx, noncePrefix+next.value, next.at.Unix(), NonceLifetime).Err()
@@ -63,6 +66,11 @@ func (n *StoredNonces) Issue(ctx context.Context) string {
 			n.last = next
 			n.mu.Unlock()
 			return next.value
+		}
+		// An aborted caller must not mint a process-local fallback nonce while
+		// Redis is healthy.
+		if ctx.Err() != nil {
+			return ""
 		}
 	}
 	return local.issue(now)
@@ -86,7 +94,10 @@ func (n *StoredNonces) Issued(ctx context.Context, nonce string) (time.Time, boo
 		}
 		return unix, err
 	})
-	if ok && unix > 0 {
+	if !ok {
+		return time.Time{}, false
+	}
+	if unix > 0 {
 		return time.Unix(unix, 0), true
 	}
 	// A nonce Redis no longer holds is handed out no more.

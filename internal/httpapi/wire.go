@@ -318,6 +318,23 @@ type UserMetricsQuery struct {
 	To   string `query:"to"`
 }
 
+// NameReservationListQuery is GET /admin/usernames/reservations: one name
+// (compared by key) and holds (hold repeats; none is every hold).
+type NameReservationListQuery struct {
+	PageQuery
+	Name  string   `query:"name"`
+	Holds []string `query:"hold"`
+}
+
+// NameReleaseRequest is POST /admin/usernames/reservations/release: the
+// reservations of a name, of holds, or both, and why.
+type NameReleaseRequest struct {
+	Name   string         `json:"name"`
+	Holds  []iam.NameHold `json:"holds"`
+	Reason string         `json:"reason"`
+	DryRun bool           `json:"dry_run"`
+}
+
 // BanRequest is the ban to put in force; a null until bans indefinitely.
 type BanRequest struct {
 	Reason *string    `json:"reason"`
@@ -347,12 +364,13 @@ type AdminUserUpdateRequest struct {
 	MFARequired       *bool   `json:"mfa_required"`
 }
 
-// MemberListQuery filters a group's members; kind and role repeat, and
-// expand=user adds each user member's PublicUser.
+// MemberListQuery filters a group's members; kind and role repeat, user_id
+// selects one user member, and expand=user adds each user member's PublicUser.
 type MemberListQuery struct {
 	PageQuery
 	Kind   []string `query:"kind"`
 	Role   []string `query:"role"`
+	UserID string   `query:"user_id"`
 	Expand []string `query:"expand"`
 }
 
@@ -411,6 +429,14 @@ type GroupQuery struct {
 type PermissionsQuery struct {
 	GroupID string `query:"group_id"`
 	Direct  bool   `query:"direct"`
+}
+
+// PermissionsBatchQuery asks for the caller's role and permissions in up to 20
+// groups at once (?group_id=root&group_id=<uuid>); direct excludes inherited
+// authority.
+type PermissionsBatchQuery struct {
+	GroupID []string `query:"group_id"`
+	Direct  bool     `query:"direct"`
 }
 
 type OIDCLoginStartRequest struct {
@@ -763,6 +789,12 @@ type PermissionSet struct {
 	Persona     string     `json:"persona"`
 	Role        *iam.Role  `json:"role"`
 	Permissions []iam.Perm `json:"permissions"`
+}
+
+// PermissionBatch is GET /me/permissions/batch: one PermissionSet per
+// requested group_id.
+type PermissionBatch struct {
+	Groups map[string]PermissionSet `json:"groups"`
 }
 
 // UserProfile is GET /me: the account and its sign-in and naming state.

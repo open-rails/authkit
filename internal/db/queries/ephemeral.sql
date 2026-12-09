@@ -43,12 +43,18 @@ WHERE key IN (
   ORDER BY e.expires_at LIMIT sqlc.arg(batch_size) FOR UPDATE SKIP LOCKED
 ) AND expires_at <= now();
 
--- name: EphemeralSwap :execrows
--- Writes value only while key still holds expected (an empty expected: while
--- key is absent or expired), so concurrent read-modify-writes of one record
--- never lose an update. No row means another writer came first.
+-- name: EphemeralCreateIfAbsent :execrows
+-- Writes value only while key is absent or expired. No row means another writer
+-- already holds a live value.
 INSERT INTO ephemeral_kv AS kv (key, value, expires_at)
 VALUES (sqlc.arg(key), sqlc.arg(value), now() + sqlc.arg(ttl_us)::bigint * interval '1 microsecond')
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at
-WHERE (kv.expires_at > now() AND kv.value = sqlc.arg(expected))
-   OR (kv.expires_at <= now() AND octet_length(sqlc.arg(expected)) = 0);
+WHERE kv.expires_at <= now();
+
+-- name: EphemeralSwap :execrows
+-- Writes value only while key exists, is unexpired, and still holds expected,
+-- so concurrent read-modify-writes never lose an update or resurrect a deleted
+-- key. No row means another writer came first or the key is gone.
+UPDATE ephemeral_kv
+SET value = sqlc.arg(value), expires_at = now() + sqlc.arg(ttl_us)::bigint * interval '1 microsecond'
+WHERE key = sqlc.arg(key) AND expires_at > now() AND value = sqlc.arg(expected);

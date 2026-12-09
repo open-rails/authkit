@@ -79,6 +79,7 @@ export function SolanaLinkRow({
       if (!rejected && !cancelled) setError(err)
     } finally {
       setBusy(null)
+      setAwaiting(false)
     }
   }
 
@@ -100,15 +101,33 @@ export function SolanaLinkRow({
     )
   }
 
-  // Resume the link that asked for a wallet once one connects.
+  // Resume the link that asked for a wallet once one connects; clear awaiting
+  // if the connection attempt finishes without connecting or times out.
   const latestLink = useRef(link)
   useEffect(() => {
     latestLink.current = link
   })
   const ready = !!(wallet?.connected && wallet.publicKey)
+  const connecting = !!wallet?.connecting
+  const wasConnecting = useRef(false)
   useEffect(() => {
-    if (ready && awaiting) latestLink.current()
-  }, [ready, awaiting])
+    if (!awaiting) {
+      wasConnecting.current = connecting
+      return
+    }
+    if (ready) {
+      latestLink.current()
+      return
+    }
+    if (wasConnecting.current && !connecting) {
+      wasConnecting.current = false
+      const id = setTimeout(() => setAwaiting(false), 0)
+      return () => clearTimeout(id)
+    }
+    wasConnecting.current = connecting
+    const timer = setTimeout(() => setAwaiting(false), 60_000)
+    return () => clearTimeout(timer)
+  }, [ready, awaiting, connecting])
 
   const walletError =
     isSolanaWalletError(error) && error.reason === "not_connected"

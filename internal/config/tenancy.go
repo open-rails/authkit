@@ -34,7 +34,7 @@ func singleTenantNamesNone(c Config) error {
 
 // tenantPending reports a single-tenant deployment whose tenant New reads
 // from the database: settings that name no tenant get it then.
-func (c *Config) tenantPending() bool {
+func tenantPending(c Config) bool {
 	return c.Tenancy == TenancySingle && c.DefaultTenantID.IsZero()
 }
 

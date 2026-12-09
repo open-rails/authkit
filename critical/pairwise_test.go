@@ -54,12 +54,12 @@ func TestCriticalPairwiseSubjects(t *testing.T) {
 
 		merchant := func() iam.Group {
 			owner := iam.UserSubject(f.user(t).ID)
-			g, err := f.auth.CreateGroup(t.Context(), iam.NewGroup{Persona: persona, Owner: &owner})
+			g, err := f.auth.Groups().Create(t.Context(), iam.NewGroup{Persona: persona, Owner: &owner})
 			noError(t, err)
 			return g
 		}
 		client := func(g iam.Group) iam.OAuthClientCreated {
-			c, err := f.auth.CreateGroupOAuthClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.NewOAuthClient{ClientName: "Shop",
+			c, err := f.auth.OAuth().CreateClient(t.Context(), iam.SystemIdentity(), iam.GroupByID(g.ID), iam.NewOAuthClient{ClientName: "Shop",
 				RedirectURIs: []string{redirect}, TokenEndpointAuthMethod: iam.OAuthClientSecretBasic, Scope: "openid email customer:self"})
 			noError(t, err)
 			return c

@@ -14,7 +14,6 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/errmodel"
-	"github.com/open-rails/authkit/internal/httpapi"
 	"github.com/open-rails/authkit/internal/ratelimit"
 )
 
@@ -113,15 +112,15 @@ func (s *Engine) admitSMS(ctx context.Context, number string, n note, region str
 		}
 	}
 	limits := []struct{ bucket, key string }{
-		{httpapi.RLSMSNumber, number},
-		{httpapi.RLSMSAccount, n.userID},
-		{httpapi.RLSMSAddress, authflow.ClientAddressFrom(ctx)},
-		{httpapi.RLSMSCountry, region},
+		{ratelimit.RLSMSNumber, number},
+		{ratelimit.RLSMSAccount, n.userID},
+		{ratelimit.RLSMSAddress, authflow.ClientAddressFrom(ctx)},
+		{ratelimit.RLSMSCountry, region},
 	}
 	if n.kind == iam.MessageVerification {
 		limits = append(limits,
-			struct{ bucket, key string }{httpapi.RLSMSRange, smsRange(number)},
-			struct{ bucket, key string }{httpapi.RLSMSClient, authflow.RequestClientFrom(ctx)})
+			struct{ bucket, key string }{ratelimit.RLSMSRange, smsRange(number)},
+			struct{ bucket, key string }{ratelimit.RLSMSClient, authflow.RequestClientFrom(ctx)})
 	}
 	for _, l := range limits {
 		if l.key == "" {
@@ -132,13 +131,13 @@ func (s *Engine) admitSMS(ctx context.Context, number string, n note, region str
 		if !res.Allowed {
 			// A refused text spends no budget that counts unconfirmed ones.
 			refund()
-			err := httpapi.RateLimitError(l.bucket, res)
-			if l.bucket == httpapi.RLSMSNumber || l.bucket == httpapi.RLSMSAccount {
+			err := ratelimit.RateLimitError(l.bucket, res)
+			if l.bucket == ratelimit.RLSMSNumber || l.bucket == ratelimit.RLSMSAccount {
 				return quotaSpent{err}
 			}
 			return err
 		}
-		if l.bucket == httpapi.RLSMSRange || l.bucket == httpapi.RLSMSClient {
+		if l.bucket == ratelimit.RLSMSRange || l.bucket == ratelimit.RLSMSClient {
 			spent = append(spent, smsSpend{Bucket: l.bucket, Key: key, Entry: res.Entry})
 		}
 	}

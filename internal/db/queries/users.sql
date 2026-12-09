@@ -2,24 +2,21 @@
 -- db.User: the engine's one user type.
 
 -- name: UserByID :one
-SELECT * FROM users WHERE id = $1;
+SELECT * FROM users_with_login_state() WHERE id = sqlc.arg(id)::uuid;
 
 -- name: UserByEmail :one
-SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND email = lower(sqlc.arg(email)::text)::public.citext;
+SELECT * FROM users_with_login_state() WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND email = lower(sqlc.arg(email)::text)::public.citext;
 
 -- name: UserByPhone :one
-SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND phone_number = sqlc.narg(phone)::text;
+SELECT * FROM users_with_login_state() WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND phone_number = sqlc.narg(phone)::text;
 
 -- name: UserByUsername :one
 -- The account whose name has key, deleted or not.
-SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND id = (
+SELECT * FROM users_with_login_state() WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND id = (
   SELECT owner_id FROM name_claims WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND key = sqlc.arg(key)::text AND canonical);
 
 -- name: TenantUserByID :one
-SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND id=sqlc.arg(id)::uuid;
-
--- name: UsersByIDs :many
-SELECT * FROM users WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+SELECT * FROM users_with_login_state() WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND id=sqlc.arg(id)::uuid;
 
 -- name: UserSetPhoneVerifiedByIDAndPhone :exec
 UPDATE users
@@ -83,7 +80,10 @@ INSERT INTO user_passwords (user_id, password_hash, hash_algo)
 VALUES ($1, $2, 'argon2id');
 
 -- name: UserSetLastLogin :exec
-UPDATE users SET last_login = $2, updated_at = NOW() WHERE id = $1;
+INSERT INTO user_login_state (user_id, tenant_id, last_login)
+SELECT id, tenant_id, GREATEST(last_login, sqlc.arg(last_login)::timestamptz) FROM users WHERE id = sqlc.arg(id)::uuid
+ON CONFLICT (user_id) DO UPDATE
+SET last_login = GREATEST(user_login_state.last_login, EXCLUDED.last_login);
 
 -- name: UserClearBan :exec
 UPDATE users SET banned = false, banned_at = NULL, banned_until = NULL, ban_reason = NULL, banned_by = NULL, updated_at = NOW() WHERE id = $1;
@@ -205,4 +205,4 @@ WHERE user_id = $1 AND state = 'deleted'
 RETURNING *;
 
 -- name: TenantUsersByIDs :many
-SELECT * FROM users WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND id=ANY(sqlc.arg(ids)::uuid[]);
+SELECT * FROM users_with_login_state() WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND id=ANY(sqlc.arg(ids)::uuid[]);

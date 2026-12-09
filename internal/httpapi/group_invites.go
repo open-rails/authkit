@@ -12,6 +12,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/ratelimit"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -29,7 +30,7 @@ func (s *Service) groupInvitationCreate(w http.ResponseWriter, r *http.Request, 
 		s.fail(w, errmodel.CodeInvalidRequest)
 		return
 	}
-	if s.rateLimitedByCaller(w, r, RLInviteCreateAccount, who) {
+	if s.rateLimitedByCaller(w, r, ratelimit.RLInviteCreateAccount, who) {
 		return
 	}
 	n := iam.NewInvitation{ExpiresAt: body.ExpiresAt}
@@ -59,7 +60,7 @@ func (s *Service) groupInvitationCreate(w http.ResponseWriter, r *http.Request, 
 		s.writeError(w, err)
 		return
 	}
-	if s.rateLimitedByIdentifier(w, r, RLInviteCreateIdentifier, n.Email) {
+	if s.rateLimitedByIdentifier(w, r, ratelimit.RLInviteCreateIdentifier, n.Email) {
 		return
 	}
 	created, err := s.svc.CreateInvitation(r.Context(), who, iam.GroupByID(g.ID), n)

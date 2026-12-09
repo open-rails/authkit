@@ -42,7 +42,6 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/builtwith"
 	"github.com/open-rails/authkit/internal/config"
-	"github.com/open-rails/authkit/internal/testdb"
 	"github.com/open-rails/authkit/internal/testkeys"
 	"github.com/open-rails/authkit/keys"
 )
@@ -112,7 +111,7 @@ func New(t testing.TB, opts ...Option) (*authkit.Client, *Outbox) {
 	}
 	ctx := context.Background()
 	if deps.Postgres == nil {
-		pool, err := pgxpool.New(ctx, testdb.URL(t))
+		pool, err := pgxpool.New(ctx, testDBURL(t))
 		if err != nil {
 			t.Fatalf("authtest: connect: %v", err)
 		}
@@ -205,7 +204,7 @@ func StaleSession(t testing.TB, auth *authkit.Client, accessToken string) string
 	if err != nil || tag.RowsAffected() != 1 {
 		t.Fatalf("authtest: stale session %s: %v", claims.SessionID, err)
 	}
-	token, err := auth.MintAccessToken(ctx, claims.UserID, iam.AccessTokenOptions{SessionID: claims.SessionID})
+	token, err := auth.Sessions().MintAccessToken(ctx, claims.UserID, iam.AccessTokenOptions{SessionID: claims.SessionID})
 	if err != nil {
 		t.Fatalf("authtest: stale session %s: %v", claims.SessionID, err)
 	}

@@ -25,7 +25,6 @@ import (
 	"github.com/open-rails/authkit/devicekey"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/httpapi"
-	"github.com/open-rails/authkit/internal/testoutbox"
 )
 
 // Password is the password NewUser gives every account.
@@ -44,7 +43,7 @@ type User struct {
 }
 
 // NewUser creates an account with a verified email, a username and Password,
-// as the host's own code would (Client.CreateUser). The username (user plus
+// as the host's own code would (Client.Users().Create). The username (user plus
 // 16 random hex digits) and email are random, so test processes sharing one
 // schema never collide.
 func NewUser(t testing.TB, auth *authkit.Client) User {
@@ -52,7 +51,7 @@ func NewUser(t testing.TB, auth *authkit.Client) User {
 	suffix := make([]byte, 8)
 	_, _ = rand.Read(suffix)
 	name := "user" + hex.EncodeToString(suffix)
-	u, err := auth.CreateUser(context.Background(), iam.NewUser{Email: name + "@example.com", Username: name, Password: Password, EmailVerified: true})
+	u, err := auth.Users().Create(context.Background(), iam.NewUser{Email: name + "@example.com", Username: name, Password: Password, EmailVerified: true})
 	if err != nil {
 		t.Fatalf("authtest: create user: %v", err)
 	}
@@ -135,7 +134,7 @@ func signInCall(t testing.TB, auth *authkit.Client, identifier, path string, key
 // requires MFA makes the account finish enrollment at its next SignIn.
 func GrantRole(t testing.TB, auth *authkit.Client, group iam.GroupRef, subject iam.Subject, role iam.Role) {
 	t.Helper()
-	if _, err := auth.SetGroupRole(context.Background(), iam.SystemIdentity(), group, subject, role); err != nil {
+	if _, err := auth.Groups().SetRole(context.Background(), iam.SystemIdentity(), group, subject, role); err != nil {
 		t.Fatalf("authtest: grant %v to %s: %v", role, subject.ID, err)
 	}
 }
@@ -143,7 +142,7 @@ func GrantRole(t testing.TB, auth *authkit.Client, group iam.GroupRef, subject i
 // RevokeRole takes role in group from subject with system authority.
 func RevokeRole(t testing.TB, auth *authkit.Client, group iam.GroupRef, subject iam.Subject, role iam.Role) {
 	t.Helper()
-	if err := auth.RemoveGroupMember(context.Background(), iam.SystemIdentity(), group, subject, authkit.IfRole(role)); err != nil {
+	if err := auth.Groups().RemoveMemberIfRole(context.Background(), iam.SystemIdentity(), group, subject, role); err != nil {
 		t.Fatalf("authtest: revoke %v from %s: %v", role, subject.ID, err)
 	}
 }
@@ -397,7 +396,7 @@ func deviceCode(t testing.TB, auth *authkit.Client, userID, email string) string
 	t.Helper()
 	_, deps := builtWith(t, auth)
 	for _, sender := range []any{deps.SMS, deps.Email} {
-		o := testoutbox.Of(sender)
+		o := outboxOf(sender)
 		if o == nil {
 			continue
 		}

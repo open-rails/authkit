@@ -3,8 +3,9 @@ SELECT epoch,
        coalesce((SELECT position FROM event_log_scopes WHERE scope=sqlc.arg(scope)), 0)::bigint AS head,
        greatest(
          coalesce((SELECT retained_after FROM event_log_scopes WHERE scope=sqlc.arg(scope)), 0),
-         coalesce((SELECT min(position)-1 FROM event_log WHERE scope=sqlc.arg(scope)
-                   AND recorded_at >= sqlc.arg(cutoff)),
+         coalesce((SELECT position - 1 FROM event_log WHERE scope=sqlc.arg(scope)
+                   AND recorded_at >= sqlc.arg(cutoff)
+                   ORDER BY recorded_at ASC, position ASC LIMIT 1),
                   (SELECT position FROM event_log_scopes WHERE scope=sqlc.arg(scope)), 0)
        )::bigint AS retained_after
 FROM event_log_instance WHERE singleton;
