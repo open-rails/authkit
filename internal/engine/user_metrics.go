@@ -26,11 +26,24 @@ const activityRetention = iam.UserMetricsMaxDays * oneDay
 
 const activityPruneBatchSize int64 = 5000
 
+// maxActivitySeen caps the intra-day in-process deduplication set so bot churn
+// cannot grow process memory unbounded within one UTC day. Past the cap,
+// additional accounts still write idempotently to user_activity_days.
+const maxActivitySeen = 250_000
+
 // activitySeen is the accounts this process recorded active on one UTC day.
 type activitySeen struct {
 	mu   sync.RWMutex
 	day  time.Time
 	seen map[string]struct{}
+	cap  int
+}
+
+func (a *activitySeen) limit() int {
+	if a.cap > 0 {
+		return a.cap
+	}
+	return maxActivitySeen
 }
 
 func (a *activitySeen) has(day time.Time, userID string) bool {
@@ -48,7 +61,7 @@ func (a *activitySeen) add(day time.Time, userID string) {
 	if day.After(a.day) {
 		a.day, a.seen = day, map[string]struct{}{}
 	}
-	if day.Equal(a.day) {
+	if day.Equal(a.day) && len(a.seen) < a.limit() {
 		a.seen[userID] = struct{}{}
 	}
 }

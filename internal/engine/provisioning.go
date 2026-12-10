@@ -622,7 +622,10 @@ func getWellKnown(ctx context.Context, c *http.Client, id, name string, out any)
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		_ = res.Body.Close()
+	}()
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: HTTP %d", u, res.StatusCode)
 	}

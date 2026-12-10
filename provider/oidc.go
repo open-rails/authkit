@@ -40,12 +40,22 @@ type discovery struct {
 
 type oidcProvider struct {
 	base
-	opts cache.Options
-	disc *cache.Cache[string, *discovery]
+	opts      cache.Options
+	disc      *cache.Cache[string, *discovery]
+	closeOnce sync.Once
 
 	mu        sync.Mutex
 	fetchedAt time.Time
 	lastErr   error
+}
+
+// Close stops the discovery cache's background goroutines. Idempotent.
+func (p *oidcProvider) Close() {
+	p.closeOnce.Do(func() {
+		if p.disc != nil {
+			p.disc.Close()
+		}
+	})
 }
 
 func (p *oidcProvider) useCache(o cache.Options) {

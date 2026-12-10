@@ -91,9 +91,52 @@ func (s *Service) handleSolanaLoginPOST(w http.ResponseWriter, r *http.Request) 
 	}
 
 	if out.Created && out.Kind == authflow.LoginSessionIssued {
-		go s.svc.SendWelcome(context.Background(), out.UserID)
+		s.sendWelcomeAsync(out.UserID)
 	}
 	s.writeAuthResult(w, r, out, authExtras{})
+}
+
+const (
+	welcomeMaxInflight = 16
+	welcomeTimeout     = 15 * time.Second
+)
+
+func (s *Service) sendWelcomeAsync(userID string) bool {
+	if s == nil || s.svc == nil || strings.TrimSpace(userID) == "" {
+		return false
+	}
+	return s.dispatchWelcomeAsync(func(ctx context.Context) {
+		s.svc.SendWelcome(ctx, userID)
+	})
+}
+
+func (s *Service) dispatchWelcomeAsync(fn func(context.Context)) bool {
+	s.welcomeMu.Lock()
+	limit := s.welcomeMax
+	if limit <= 0 {
+		limit = welcomeMaxInflight
+	}
+	timeout := s.welcomeTimeout
+	if timeout <= 0 {
+		timeout = welcomeTimeout
+	}
+	if s.welcomeInflight >= limit {
+		s.welcomeMu.Unlock()
+		return false
+	}
+	s.welcomeInflight++
+	s.welcomeMu.Unlock()
+	go func() {
+		defer func() {
+			s.welcomeMu.Lock()
+			s.welcomeInflight--
+			s.welcomeMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		fn(ctx)
+	}()
+	return true
 }
 
 // handleMeSolanaWalletPUT links the wallet a SIWS output proves, a new way to

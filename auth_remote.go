@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -72,7 +73,10 @@ func (r *remoteEventReader) read(ctx context.Context, q iam.EventQuery) (iam.Eve
 	if err != nil {
 		return iam.EventPage{}, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return iam.EventPage{}, iam.DecodeError(resp)
 	}
