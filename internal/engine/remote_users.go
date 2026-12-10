@@ -376,7 +376,7 @@ func (s *Engine) RemoteUserInfo(ctx context.Context, groupID, issuer string, sub
 	if bindingErr != nil {
 		return nil, bindingErr
 	}
-	return remoteUserInfoFrom(ctx, s.q, groupID, issuer, subjects)
+	return remoteUserInfoFrom(ctx, s.readQueries(), groupID, issuer, subjects)
 }
 
 func remoteUserInfoFrom(ctx context.Context, q *db.Queries, groupID, issuer string, subjects []string) (map[string]userinfo.User, error) {
@@ -410,7 +410,7 @@ func (s *Engine) SearchRemoteUserInfo(ctx context.Context, groupID, issuer, quer
 	if err := s.requirePG(); err != nil {
 		return out, err
 	}
-	rows, err := s.q.RemoteUsersSearch(ctx, db.RemoteUsersSearchParams{
+	rows, err := s.readQueries().RemoteUsersSearch(ctx, db.RemoteUsersSearchParams{
 		GroupID: groupID, Issuer: issuer, Pattern: "%" + likeEscaper.Replace(strings.ToLower(query)) + "%", MaxRows: int64(min(limit, 1000)),
 	})
 	if err != nil {

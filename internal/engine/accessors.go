@@ -75,6 +75,9 @@ func (s *Engine) close(ctx context.Context) error {
 	// be starting. pgxpool safely rejects work after Close; clearing the
 	// handles instead races readers and can turn that error into a panic.
 	pools := []*pgxpool.Pool{riverPool, s.pg}
+	if s.readPG != nil && s.readPG != s.pg {
+		pools = append(pools, s.readPG)
+	}
 	if s.ephemeral != nil {
 		pools = append(pools, s.ephemeral.pool)
 	}
@@ -107,4 +110,20 @@ func (s *Engine) dbSchema() string {
 // namespace through that connection's search_path.
 func (s *Engine) qtx(tx pgx.Tx) *db.Queries {
 	return db.New(tx)
+}
+
+// readPool returns the read-replica pool when configured, else the primary pool.
+func (s *Engine) readPool() *pgxpool.Pool {
+	if s.readPG != nil {
+		return s.readPG
+	}
+	return s.pg
+}
+
+// readQueries returns Queries bound to readPool.
+func (s *Engine) readQueries() *db.Queries {
+	if s.readQ != nil {
+		return s.readQ
+	}
+	return s.q
 }

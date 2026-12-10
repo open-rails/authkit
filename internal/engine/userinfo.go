@@ -24,7 +24,7 @@ func accountUserInfo(u db.User) userinfo.User {
 // UserInfo returns the live accounts among ids, keyed by id; a deleted,
 // purged, unknown or malformed id is absent.
 func (s *Engine) UserInfo(ctx context.Context, ids []string) (map[string]userinfo.User, error) {
-	return s.userInfo(ctx, s.q, ids)
+	return s.userInfo(ctx, s.readQueries(), ids)
 }
 
 func (s *Engine) userInfo(ctx context.Context, q *db.Queries, ids []string) (map[string]userinfo.User, error) {
@@ -69,7 +69,7 @@ func (s *Engine) SearchUserInfo(ctx context.Context, query string, limit int) ([
 	if err := s.requirePG(); err != nil {
 		return out, err
 	}
-	users, err := s.q.UserInfoSearch(ctx, db.UserInfoSearchParams{TenantID: s.tenantKey(ctx), Pattern: "%" + likeEscaper.Replace(strings.ToLower(query)) + "%", MaxRows: int64(min(limit, 1000))})
+	users, err := s.readQueries().UserInfoSearch(ctx, db.UserInfoSearchParams{TenantID: s.tenantKey(ctx), Pattern: "%" + likeEscaper.Replace(strings.ToLower(query)) + "%", MaxRows: int64(min(limit, 1000))})
 	if err != nil {
 		return nil, err
 	}

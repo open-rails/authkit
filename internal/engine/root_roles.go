@@ -11,12 +11,15 @@ import (
 // rootRoles returns the root role of each account among ids that holds one.
 // A stored role no longer defined confers nothing and is absent.
 func (s *Engine) rootRoles(ctx context.Context, ids []string) (map[string]iam.Role, error) {
+	return s.rootRolesFrom(ctx, s.groupStore(), ids)
+}
+
+func (s *Engine) rootRolesFrom(ctx context.Context, st *permissionGroupStore, ids []string) (map[string]iam.Role, error) {
 	out := make(map[string]iam.Role, len(ids))
 	ids = uuidsOnly(ids)
 	if len(ids) == 0 || s.pg == nil {
 		return out, nil
 	}
-	st := s.groupStore()
 	gid, err := s.rootGroup(ctx, st)
 	if err != nil {
 		return nil, err
@@ -35,7 +38,7 @@ func (s *Engine) rootRoles(ctx context.Context, ids []string) (map[string]iam.Ro
 	return out, nil
 }
 
-func (s *Engine) tenantRoles(ctx context.Context, ids []string) (map[string]iam.Role, error) {
+func (s *Engine) tenantRolesFrom(ctx context.Context, q *db.Queries, ids []string) (map[string]iam.Role, error) {
 	out := make(map[string]iam.Role, len(ids))
 	if len(ids) == 0 || s.pg == nil {
 		return out, nil
@@ -44,7 +47,7 @@ func (s *Engine) tenantRoles(ctx context.Context, ids []string) (map[string]iam.
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q.GroupUserRolesForUsers(ctx, db.GroupUserRolesForUsersParams{GroupID: tenant.String(), UserIds: ids})
+	rows, err := q.GroupUserRolesForUsers(ctx, db.GroupUserRolesForUsersParams{GroupID: tenant.String(), UserIds: ids})
 	if err != nil {
 		return nil, err
 	}

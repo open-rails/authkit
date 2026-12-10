@@ -66,7 +66,7 @@ func (s *Engine) SCIMUser(ctx context.Context, id string) (scim.User, error) {
 	if !ok {
 		return scim.User{}, iam.ErrUserNotFound
 	}
-	u, err := s.q.TenantUserByID(ctx, db.TenantUserByIDParams{TenantID: s.tenantKey(ctx), ID: id})
+	u, err := s.readQueries().TenantUserByID(ctx, db.TenantUserByIDParams{TenantID: s.tenantKey(ctx), ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return scim.User{}, iam.ErrUserNotFound
 	}
@@ -84,15 +84,16 @@ func (s *Engine) SCIMUsers(ctx context.Context, filter string, startIndex, count
 		return out, err
 	}
 	count = min(max(count, 0), scim.MaxResults)
+	rq := s.readQueries()
 	var rows []db.User
 	if strings.TrimSpace(filter) == "" {
-		total, err := s.q.SCIMUsersCount(ctx, s.tenantKey(ctx))
+		total, err := rq.SCIMUsersCount(ctx, s.tenantKey(ctx))
 		if err != nil {
 			return out, err
 		}
 		out.TotalResults = int(total)
 		if count > 0 {
-			if rows, err = s.q.SCIMUsersPage(ctx, db.SCIMUsersPageParams{TenantID: s.tenantKey(ctx), PageSize: int64(count), Skip: int64(out.StartIndex - 1)}); err != nil {
+			if rows, err = rq.SCIMUsersPage(ctx, db.SCIMUsersPageParams{TenantID: s.tenantKey(ctx), PageSize: int64(count), Skip: int64(out.StartIndex - 1)}); err != nil {
 				return out, err
 			}
 		}
@@ -111,7 +112,7 @@ func (s *Engine) SCIMUsers(ctx context.Context, filter string, startIndex, count
 		for _, name := range f.UserNames {
 			keys = append(keys, naming.Key(name))
 		}
-		matched, err := s.q.SCIMUsersMatching(ctx, db.SCIMUsersMatchingParams{TenantID: s.tenantKey(ctx), Ids: ids, UsernameKeys: keys, Emails: nonNil(f.Emails)})
+		matched, err := rq.SCIMUsersMatching(ctx, db.SCIMUsersMatchingParams{TenantID: s.tenantKey(ctx), Ids: ids, UsernameKeys: keys, Emails: nonNil(f.Emails)})
 		if err != nil {
 			return out, err
 		}

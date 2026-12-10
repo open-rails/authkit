@@ -87,7 +87,7 @@ func (s *Engine) ListGroups(ctx context.Context, q iam.GroupQuery) (iam.ListPage
 		}
 	}
 	limit := q.Page.PageLimit()
-	rows, err := s.q.PermissionGroupsPage(ctx, db.PermissionGroupsPageParams{
+	rows, err := s.readQueries().PermissionGroupsPage(ctx, db.PermissionGroupsPageParams{
 		Persona: persona.String(), IncludeDeleted: q.IncludeDeleted, Ownerless: q.Ownerless,
 		After: after[0], MfaPersonas: mfaPersonas, TenantID: viewTenantText(ctx), PageLimit: int64(limit + 1),
 	})
@@ -116,7 +116,7 @@ func (s *Engine) ListGroupMembers(ctx context.Context, ref iam.GroupRef, q iam.M
 		return out, err
 	}
 	if host == nil {
-		return s.listGroupMembers(ctx, s.groupStore(), s.q, ref, q)
+		return s.listGroupMembers(ctx, s.readGroupStore(), s.readQueries(), ref, q)
 	}
 	tx, err := s.joinHostTransaction(ctx, host)
 	if err != nil {
@@ -247,12 +247,13 @@ func (s *Engine) ListMemberships(ctx context.Context, subject iam.Subject, p iam
 	}
 	limit := p.PageLimit()
 	arg := db.GroupsOfUserPageParams{SubjectID: subject.ID, AfterPersona: after[0], AfterID: after[1], TenantID: viewTenantText(ctx), PageLimit: int64(limit + 1)}
+	rq := s.readQueries()
 	var rows []db.GroupsOfUserPageRow
 	if subject.Kind == iam.SubjectKindUser {
-		rows, err = s.q.GroupsOfUserPage(ctx, arg)
+		rows, err = rq.GroupsOfUserPage(ctx, arg)
 	} else {
 		var apps []db.GroupsOfApplicationPageRow
-		apps, err = s.q.GroupsOfApplicationPage(ctx, db.GroupsOfApplicationPageParams(arg))
+		apps, err = rq.GroupsOfApplicationPage(ctx, db.GroupsOfApplicationPageParams(arg))
 		for _, r := range apps {
 			rows = append(rows, db.GroupsOfUserPageRow(r))
 		}

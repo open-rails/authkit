@@ -27,7 +27,8 @@ const sessionEventsPruneBatchSize = 5000
 // SessionEvents pages an account's session history, newest first.
 func (s *Engine) ListSessionEvents(ctx context.Context, userID string, q iam.SessionEventQuery) (iam.ListPage[iam.SessionEvent], error) {
 	out := iam.ListPage[iam.SessionEvent]{Items: []iam.SessionEvent{}}
-	if err := s.requireTenantUser(ctx, s.q, userID); err != nil {
+	rq := s.readQueries()
+	if err := s.requireTenantUser(ctx, rq, userID); err != nil {
 		return out, err
 	}
 	userID, ok := canonicalUUID(userID)
@@ -56,7 +57,7 @@ func (s *Engine) ListSessionEvents(ctx context.Context, userID string, q iam.Ses
 		kinds = append(kinds, string(k))
 	}
 	limit := q.Page.PageLimit()
-	rows, err := s.q.SessionEventsByUser(ctx, db.SessionEventsByUserParams{UserID: userID, Kinds: kinds, AfterAt: at, AfterID: id, PageLimit: int64(limit) + 1})
+	rows, err := rq.SessionEventsByUser(ctx, db.SessionEventsByUserParams{UserID: userID, Kinds: kinds, AfterAt: at, AfterID: id, PageLimit: int64(limit) + 1})
 	if err != nil {
 		return out, err
 	}

@@ -134,7 +134,8 @@ func (s *Engine) UserMetrics(ctx context.Context, q iam.UserMetricsQuery) (iam.U
 		return nil
 	}
 	id, since, until := tenant.String(), first, last.Add(oneDay)
-	active, err := s.q.UserMetricsActive(ctx, db.UserMetricsActiveParams{TenantID: id, First: pgDate(first), Last: pgDate(last)})
+	rq := s.readQueries()
+	active, err := rq.UserMetricsActive(ctx, db.UserMetricsActiveParams{TenantID: id, First: pgDate(first), Last: pgDate(last)})
 	if err != nil {
 		return iam.UserMetrics{}, err
 	}
@@ -143,7 +144,7 @@ func (s *Engine) UserMetrics(ctx context.Context, q iam.UserMetricsQuery) (iam.U
 			d.Active = r.Accounts
 		}
 	}
-	registered, err := s.q.UserMetricsRegistered(ctx, db.UserMetricsRegisteredParams{TenantID: id, Since: since, Until: until})
+	registered, err := rq.UserMetricsRegistered(ctx, db.UserMetricsRegisteredParams{TenantID: id, Since: since, Until: until})
 	if err != nil {
 		return iam.UserMetrics{}, err
 	}
@@ -152,7 +153,7 @@ func (s *Engine) UserMetrics(ctx context.Context, q iam.UserMetricsQuery) (iam.U
 			d.Registered = r.Accounts
 		}
 	}
-	imported, err := s.q.UserMetricsImported(ctx, db.UserMetricsImportedParams{TenantID: id, Since: since, Until: until})
+	imported, err := rq.UserMetricsImported(ctx, db.UserMetricsImportedParams{TenantID: id, Since: since, Until: until})
 	if err != nil {
 		return iam.UserMetrics{}, err
 	}
@@ -161,7 +162,7 @@ func (s *Engine) UserMetrics(ctx context.Context, q iam.UserMetricsQuery) (iam.U
 			d.Imported = r.Accounts
 		}
 	}
-	signedIn, err := s.q.UserMetricsSignedIn(ctx, db.UserMetricsSignedInParams{TenantID: id, Since: since, Until: until})
+	signedIn, err := rq.UserMetricsSignedIn(ctx, db.UserMetricsSignedInParams{TenantID: id, Since: since, Until: until})
 	if err != nil {
 		return iam.UserMetrics{}, err
 	}
@@ -170,11 +171,11 @@ func (s *Engine) UserMetrics(ctx context.Context, q iam.UserMetricsQuery) (iam.U
 			d.SignedIn = r.Accounts
 		}
 	}
-	week, err := s.q.UserMetricsActiveWindow(ctx, db.UserMetricsActiveWindowParams{TenantID: id, First: pgDate(last.AddDate(0, 0, -6)), Last: pgDate(last)})
+	week, err := rq.UserMetricsActiveWindow(ctx, db.UserMetricsActiveWindowParams{TenantID: id, First: pgDate(last.AddDate(0, 0, -6)), Last: pgDate(last)})
 	if err != nil {
 		return iam.UserMetrics{}, err
 	}
-	month, err := s.q.UserMetricsActiveWindow(ctx, db.UserMetricsActiveWindowParams{TenantID: id, First: pgDate(last.AddDate(0, 0, -29)), Last: pgDate(last)})
+	month, err := rq.UserMetricsActiveWindow(ctx, db.UserMetricsActiveWindowParams{TenantID: id, First: pgDate(last.AddDate(0, 0, -29)), Last: pgDate(last)})
 	if err != nil {
 		return iam.UserMetrics{}, err
 	}
