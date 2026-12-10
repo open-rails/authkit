@@ -73,6 +73,16 @@ func (a ResourceAccess) Group() string {
 	return a.ExchangedGroup
 }
 
+const (
+	registeredIssuerIdleTTL = 24 * time.Hour
+	maxRegisteredIssuers    = 4096
+)
+
+type registeredIssuer struct {
+	updatedAt  time.Time
+	lastUsedAt time.Time
+}
+
 type resourceServer struct {
 	s *Engine
 	v *verify.Verifier
@@ -89,8 +99,8 @@ type resourceServer struct {
 
 	mu sync.Mutex
 	// registered is when each trusted issuer's keys were last given to v:
-	// its application's UpdatedAt.
-	registered map[string]time.Time
+	// its application's UpdatedAt and last verification use time.
+	registered map[string]registeredIssuer
 	// private fetches for the issuers the host declared (privateIssuers).
 	private        *http.Client
 	privateIssuers map[string]bool
@@ -121,7 +131,7 @@ func (s *Engine) newResourceServer() (*resourceServer, error) {
 		metadata:       client,
 		private:        private,
 		privateIssuers: map[string]bool{},
-		registered:     map[string]time.Time{},
+		registered:     map[string]registeredIssuer{},
 	}
 	rs.jwksURIs = cachepolicy.New(cachepolicy.IssuerMetadata(), s.log, rs.discoverAll)
 	if err := rs.v.AddIssuer(s.cfg.Issuer, []string{rc.ID}, verify.IssuerOptions{KeySource: s.keys, IsLocal: true}); err != nil {
@@ -216,7 +226,10 @@ func (rs *resourceServer) trusted(ctx context.Context, iss string) (*iam.RemoteA
 	}
 	app, err := rs.s.GetRemoteApplication(ctx, iss)
 	switch {
-	case errors.Is(err, iam.ErrRemoteApplicationNotFound), errors.Is(err, iam.ErrInvalidRemoteApplication):
+	case errors.Is(err, iam.ErrRemoteApplicationNotFound), errors.Is(err, iam.ErrInvalidRemoteApplication), errors.Is(err, iam.ErrGroupNotFound):
+		if rs.hasRegistered(iss) {
+			rs.s.evictIssuerKeys(iss)
+		}
 		return nil, errmodel.E(errmodel.CodeBadIssuer)
 	case err != nil:
 		return nil, errmodel.Internal("resource_issuer", err)
@@ -227,15 +240,50 @@ func (rs *resourceServer) trusted(ctx context.Context, iss string) (*iam.RemoteA
 	return app, nil
 }
 
+func (rs *resourceServer) hasRegistered(issuer string) bool {
+	rs.mu.Lock()
+	_, ok := rs.registered[strings.TrimSpace(issuer)]
+	rs.mu.Unlock()
+	return ok
+}
+
+func (rs *resourceServer) registeredIssuers() []string {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	out := make([]string, 0, len(rs.registered))
+	for iss := range rs.registered {
+		out = append(out, iss)
+	}
+	return out
+}
+
+func (rs *resourceServer) evictIdle(now time.Time) {
+	var stale []string
+	rs.mu.Lock()
+	for iss, rec := range rs.registered {
+		if !rec.lastUsedAt.IsZero() && now.Sub(rec.lastUsedAt) > registeredIssuerIdleTTL {
+			stale = append(stale, iss)
+		}
+	}
+	rs.mu.Unlock()
+	for _, iss := range stale {
+		rs.s.evictIssuerKeys(iss)
+	}
+}
+
 // register gives the verifier app's current keys: its static keys, its
 // jwks_uri, or the jwks_uri of its RFC 8414 metadata.
 func (rs *resourceServer) register(ctx context.Context, app iam.RemoteApplication) error {
+	now := rs.s.nowTime()
 	rs.mu.Lock()
-	at, done := rs.registered[app.Issuer]
-	rs.mu.Unlock()
-	if done && at.Equal(app.UpdatedAt) {
+	rec, done := rs.registered[app.Issuer]
+	if done && rec.updatedAt.Equal(app.UpdatedAt) {
+		rec.lastUsedAt = now
+		rs.registered[app.Issuer] = rec
+		rs.mu.Unlock()
 		return nil
 	}
+	rs.mu.Unlock()
 	keys := verify.IssuerOptions{Keys: app.PublicKeys}
 	rs.mu.Lock()
 	rs.privateIssuers[app.Issuer] = app.PrivateNetwork
@@ -262,9 +310,38 @@ func (rs *resourceServer) register(ctx context.Context, app iam.RemoteApplicatio
 			return errmodel.Internal("resource_issuer_keys", err)
 		}
 	}
+	var evict []string
 	rs.mu.Lock()
-	rs.registered[app.Issuer] = app.UpdatedAt
+	if _, exists := rs.registered[app.Issuer]; !exists && len(rs.registered) >= maxRegisteredIssuers {
+		for iss, r := range rs.registered {
+			if !r.lastUsedAt.IsZero() && now.Sub(r.lastUsedAt) > registeredIssuerIdleTTL {
+				evict = append(evict, iss)
+			}
+		}
+		if len(rs.registered)-len(evict) >= maxRegisteredIssuers {
+			var oldestIss string
+			var oldestAt time.Time
+			for iss, r := range rs.registered {
+				if oldestIss == "" || r.lastUsedAt.Before(oldestAt) {
+					oldestIss, oldestAt = iss, r.lastUsedAt
+				}
+			}
+			if oldestIss != "" {
+				evict = append(evict, oldestIss)
+			}
+		}
+		for _, iss := range evict {
+			delete(rs.registered, iss)
+			delete(rs.privateIssuers, iss)
+		}
+	}
+	rs.registered[app.Issuer] = registeredIssuer{updatedAt: app.UpdatedAt, lastUsedAt: now}
 	rs.mu.Unlock()
+	for _, iss := range evict {
+		rs.v.RemoveIssuer(iss)
+		rs.assertions.RemoveIssuer(iss)
+		rs.jwksURIs.Invalidate(iss)
+	}
 	return nil
 }
 
@@ -323,7 +400,10 @@ func (rs *resourceServer) jwksURI(ctx context.Context, issuer, metadata string) 
 	if err != nil {
 		return "", err
 	}
-	defer res.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		_ = res.Body.Close()
+	}()
 	if res.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("%s: HTTP %d", metadata, res.StatusCode)
 	}

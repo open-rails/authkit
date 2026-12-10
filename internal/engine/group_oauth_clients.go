@@ -433,6 +433,9 @@ func (s *Engine) OAuthClient(ctx context.Context, clientID string) (authflow.OAu
 	}
 	row, err := s.q.GroupOAuthClientLive(ctx, clientID)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if s.hasClientAssertion(clientID) {
+			s.evictClientAssertion(clientID)
+		}
 		return authflow.OAuthClient{}, false, nil
 	}
 	if err != nil {

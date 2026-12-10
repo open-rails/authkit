@@ -47,8 +47,8 @@ type Engine struct {
 	passkeyTopOrigin func(context.Context, string) (bool, error)
 	// clientAssertions verifies group clients' RFC 7523 client assertions
 	// against their jwks_uri.
-	clientAssertions     *clientAssertionVerifier
-	clientAssertionsOnce sync.Once
+	clientAssertionsMu sync.Mutex
+	clientAssertions   *clientAssertionVerifier
 	// fleetProducers route credential and protocol work to another issuer's fleet.
 	fleetProducers sync.Map
 
@@ -101,7 +101,9 @@ type Engine struct {
 	// now is the engine clock for TTL/grace decisions (SetClock).
 	now func() time.Time
 	// activity is the accounts this process recorded active today.
-	activity  activitySeen
+	activity activitySeen
+	// touch bounds and deduplicates async API-key / PAT last_used_at updates.
+	touch     credentialToucher
 	ephemeral *ephemeralKV          // nil without Postgres
 	redis     redis.UniversalClient // Deps.Redis: DPoP proofs, else memory
 	// sendLimiter spends send quotas and text messages' limits

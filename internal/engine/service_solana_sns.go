@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,7 +21,9 @@ import (
 
 const (
 	defaultSolanaSNSLookupTimeout = 3 * time.Second
+	defaultSolanaSNSMergeTimeout  = 5 * time.Second
 	defaultSolanaSNSCacheTTL      = 24 * time.Hour
+	defaultSolanaSNSMaxInflight   = 16
 
 	solanaSNSStatusPending  = "pending"
 	solanaSNSStatusResolved = "resolved"
@@ -66,7 +69,10 @@ func (r defaultSolanaSNSResolver) ResolvePrimaryName(ctx context.Context, addres
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("sns proxy status %d", resp.StatusCode)
 	}
@@ -78,7 +84,7 @@ func (r defaultSolanaSNSResolver) ResolvePrimaryName(ctx context.Context, addres
 			Stale   bool   `json:"stale"`
 		} `json:"result"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
 		return "", err
 	}
 	if body.Status != "ok" {
@@ -113,7 +119,8 @@ type solanaSNSProfile struct {
 // cache TTL, fixed in production and settable by tests to force staleness,
 // and the users whose resolution is running (one background lookup per user).
 type solanaSNS struct {
-	cacheTTL time.Duration
+	cacheTTL    time.Duration
+	maxInflight int
 
 	mu       sync.Mutex
 	inflight map[string]bool
@@ -124,6 +131,32 @@ func (c *solanaSNS) ttl() time.Duration {
 		return c.cacheTTL
 	}
 	return defaultSolanaSNSCacheTTL
+}
+
+func (c *solanaSNS) limit() int {
+	if c.maxInflight > 0 {
+		return c.maxInflight
+	}
+	return defaultSolanaSNSMaxInflight
+}
+
+func (c *solanaSNS) tryStart(userID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.inflight[userID] || len(c.inflight) >= c.limit() {
+		return false
+	}
+	if c.inflight == nil {
+		c.inflight = map[string]bool{}
+	}
+	c.inflight[userID] = true
+	return true
+}
+
+func (c *solanaSNS) finish(userID string) {
+	c.mu.Lock()
+	delete(c.inflight, userID)
+	c.mu.Unlock()
 }
 
 func (s *Engine) solanaSNSCacheTTL() time.Duration {
@@ -151,22 +184,11 @@ func (s *Engine) maybeResolveSolanaSNSAfterLink(ctx context.Context, userID, add
 	if s.pg == nil {
 		return
 	}
-	s.sns.mu.Lock()
-	if s.sns.inflight[userID] {
-		s.sns.mu.Unlock()
+	if !s.sns.tryStart(userID) {
 		return
 	}
-	if s.sns.inflight == nil {
-		s.sns.inflight = map[string]bool{}
-	}
-	s.sns.inflight[userID] = true
-	s.sns.mu.Unlock()
 	go func() {
-		defer func() {
-			s.sns.mu.Lock()
-			delete(s.sns.inflight, userID)
-			s.sns.mu.Unlock()
-		}()
+		defer s.sns.finish(userID)
 		_, _ = s.resolveAndStoreSolanaSNS(context.WithoutCancel(ctx), userID, address)
 	}()
 }
@@ -225,7 +247,9 @@ func (s *Engine) resolveAndStoreSolanaSNS(ctx context.Context, userID, address s
 	if err != nil {
 		return account, err
 	}
-	err = s.q.UserProviderMergeProfile(ctx, db.UserProviderMergeProfileParams{UserID: userID, Issuer: s.solanaIssuer(), Subject: address, Patch: body})
+	mergeCtx, mergeCancel := context.WithTimeout(ctx, defaultSolanaSNSMergeTimeout)
+	defer mergeCancel()
+	err = s.q.UserProviderMergeProfile(mergeCtx, db.UserProviderMergeProfileParams{UserID: userID, Issuer: s.solanaIssuer(), Subject: address, Patch: body})
 	return account, err
 }
 

@@ -126,6 +126,7 @@ func (s *Engine) declareRemoteApplications(ctx context.Context, host pgx.Tx, ref
 			s.degrade(problem)
 		}
 		for _, issuer := range disabled {
+			s.evictIssuerKeys(issuer)
 			s.log.InfoContext(ctx, "authkit: disabled a remote application "+source+" no longer declares", "issuer", issuer)
 		}
 	}

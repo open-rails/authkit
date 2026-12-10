@@ -34,12 +34,19 @@ type Issuer struct {
 	Client *http.Client
 }
 
+const (
+	defaultIdleTTL    = 24 * time.Hour
+	defaultMaxEntries = 4096
+)
+
 // Cache holds fetched keys per issuer. Every count in it is bounded by the
 // issuers its owner registered, never by request traffic.
 type Cache struct {
-	client *http.Client
-	opts   cache.Options
-	keys   *cache.Cache[Issuer, map[string]keys.PublicKey]
+	client     *http.Client
+	opts       cache.Options
+	keys       *cache.Cache[Issuer, map[string]keys.PublicKey]
+	idleTTL    time.Duration
+	maxEntries int
 
 	mu     sync.Mutex
 	health map[string]*health
@@ -50,6 +57,7 @@ type health struct {
 	is                   Issuer
 	keys                 int
 	fetchedAt, checkedAt time.Time
+	lastUsedAt           time.Time
 	failures             int
 	lastErr              error
 
@@ -79,13 +87,83 @@ func New(client *http.Client, o cache.Options, log *slog.Logger) *Cache {
 func (c *Cache) Register(is Issuer) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now := c.now()
 	if h := c.health[is.Issuer]; h != nil {
 		if h.is == is {
+			h.lastUsedAt = now
 			return
 		}
 		c.keys.Invalidate(h.is)
+	} else {
+		c.evictForInsertLocked(now)
 	}
-	c.health[is.Issuer] = &health{is: is}
+	c.health[is.Issuer] = &health{is: is, lastUsedAt: now}
+}
+
+func (c *Cache) idleTTLOrDefault() time.Duration {
+	if c.idleTTL > 0 {
+		return c.idleTTL
+	}
+	return max(defaultIdleTTL, 2*c.opts.MaxStale)
+}
+
+func (c *Cache) maxEntriesOrDefault() int {
+	if c.maxEntries > 0 {
+		return c.maxEntries
+	}
+	return defaultMaxEntries
+}
+
+func (c *Cache) evictIdleLocked(now time.Time) {
+	ttl := c.idleTTLOrDefault()
+	for iss, h := range c.health {
+		if h.refetch == nil && !h.lastUsedAt.IsZero() && now.Sub(h.lastUsedAt) > ttl {
+			c.keys.Invalidate(h.is)
+			delete(c.health, iss)
+		}
+	}
+}
+
+func (c *Cache) evictForInsertLocked(now time.Time) {
+	limit := c.maxEntriesOrDefault()
+	if len(c.health) < limit {
+		return
+	}
+	c.evictIdleLocked(now)
+	if len(c.health) < limit {
+		return
+	}
+	var oldestIss string
+	var oldest *health
+	for iss, h := range c.health {
+		if h.refetch != nil {
+			continue
+		}
+		if oldest == nil || h.lastUsedAt.Before(oldest.lastUsedAt) {
+			oldestIss, oldest = iss, h
+		}
+	}
+	if oldest != nil {
+		c.keys.Invalidate(oldest.is)
+		delete(c.health, oldestIss)
+	}
+}
+
+func (c *Cache) touch(is Issuer) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	if h := c.health[is.Issuer]; h != nil {
+		if h.is != is {
+			c.keys.Invalidate(h.is)
+			h = &health{is: is}
+			c.health[is.Issuer] = h
+		}
+		h.lastUsedAt = now
+		return
+	}
+	c.evictForInsertLocked(now)
+	c.health[is.Issuer] = &health{is: is, lastUsedAt: now}
 }
 
 // Close stops the cache's background work; it keeps serving.
@@ -105,6 +183,7 @@ func (c *Cache) Drop(iss string) {
 // issuer has no usable keys, and then for at most one bounded load; an
 // unknown kid on a healthy issuer forces one throttled refetch (rotation).
 func (c *Cache) Key(ctx context.Context, is Issuer, kid string) (keys.PublicKey, error) {
+	c.touch(is)
 	m, err := c.keys.Get(ctx, []Issuer{is})
 	set, ok := m[is]
 	if !ok {
@@ -167,6 +246,7 @@ func (c *Cache) refetch(ctx context.Context, is Issuer) (map[string]keys.PublicK
 		c.mu.Unlock()
 		return nil, false
 	case h.refetch != nil:
+		h.lastUsedAt = c.now()
 		f := h.refetch
 		c.mu.Unlock()
 		select {
@@ -176,9 +256,11 @@ func (c *Cache) refetch(ctx context.Context, is Issuer) (map[string]keys.PublicK
 			return nil, false
 		}
 	case !h.refetchAt.IsZero() && c.now().Sub(h.refetchAt) < cachepolicy.IssuerKeysRefetchMin:
+		h.lastUsedAt = c.now()
 		c.mu.Unlock()
 		return nil, false
 	}
+	h.lastUsedAt = c.now()
 	f := &flight{done: make(chan struct{})}
 	h.refetch = f
 	c.mu.Unlock()
@@ -252,7 +334,10 @@ func (c *Cache) get(ctx context.Context, is Issuer) (map[string]keys.PublicKey, 
 	if err != nil {
 		return nil, false, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return nil, false, fmt.Errorf("jwks_http_%d", resp.StatusCode)
 	}
@@ -347,6 +432,7 @@ func (c *Cache) Statuses() []Status {
 // failed, with the age of its keys and whether they are past MaxStale.
 func (c *Cache) Check(ctx context.Context) error {
 	c.mu.Lock()
+	c.evictIdleLocked(c.now())
 	var used []Issuer
 	for _, h := range c.health {
 		if !h.checkedAt.IsZero() {

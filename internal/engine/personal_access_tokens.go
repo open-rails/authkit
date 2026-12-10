@@ -267,13 +267,15 @@ func (s *Engine) ResolvePersonalAccessToken(ctx context.Context, token string) (
 	if err != nil {
 		return out, err
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = s.q.PersonalTokenTouch(ctx, row.ID)
-	}()
+	s.touchPersonalTokenAsync(row.ID)
 	return iam.ResolvedPersonalAccessToken{ID: row.ID, OwnerUserID: row.OwnerUserID, TenantID: tenant,
 		Group: iam.Group{ID: group.ID, Persona: group.Persona, CreatedAt: row.GroupCreatedAt}, Issuer: s.cfg.Issuer, Permissions: ident.Perms(authority.grants)}, nil
+}
+
+func (s *Engine) touchPersonalTokenAsync(id string) {
+	s.touch.touch(s.nowTime(), "pat:"+id, func(ctx context.Context) {
+		_ = s.q.PersonalTokenTouch(ctx, id)
+	})
 }
 
 func (s *Engine) personalTokenClaims(ctx context.Context, token string) (verify.Claims, error) {

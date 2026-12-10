@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/provider"
 )
 
@@ -115,12 +117,41 @@ func (s *Engine) Probes() []Probe {
 // load: remote applications' (Config.Resource) and private_key_jwt clients'.
 // Only those issuers' tokens are refused meanwhile.
 func (s *Engine) checkIssuerKeys(ctx context.Context) error {
+	s.pruneStaleIssuers(ctx)
 	var errs []error
 	if s.resource != nil {
 		errs = append(errs, s.resource.v.CheckIssuerKeys(ctx), s.resource.assertions.CheckIssuerKeys(ctx))
 	}
-	errs = append(errs, s.clientAssertionVerifier().v.CheckIssuerKeys(ctx))
+	if cv := s.existingClientAssertionVerifier(); cv != nil {
+		errs = append(errs, cv.v.CheckIssuerKeys(ctx))
+	}
 	return errors.Join(errs...)
+}
+
+// pruneStaleIssuers evicts idle or remotely deleted issuers/clients before
+// health probes run, preventing zombie JWKS probes across replicas.
+func (s *Engine) pruneStaleIssuers(ctx context.Context) {
+	now := s.nowTime()
+	if rs := s.resource; rs != nil {
+		rs.evictIdle(now)
+		if s.pg != nil {
+			for _, iss := range rs.registeredIssuers() {
+				if _, err := s.GetRemoteApplication(ctx, iss); errors.Is(err, iam.ErrRemoteApplicationNotFound) || errors.Is(err, iam.ErrInvalidRemoteApplication) || errors.Is(err, iam.ErrGroupNotFound) {
+					s.evictIssuerKeys(iss)
+				}
+			}
+		}
+	}
+	if cv := s.existingClientAssertionVerifier(); cv != nil {
+		cv.evictIdle(now)
+		if s.pg != nil {
+			for _, cid := range cv.registeredIDs() {
+				if _, err := s.q.GroupOAuthClientLive(ctx, cid); errors.Is(err, pgx.ErrNoRows) {
+					s.evictClientAssertion(cid)
+				}
+			}
+		}
+	}
 }
 
 // applyProviders keeps the usable identity providers. A misconfigured one is
