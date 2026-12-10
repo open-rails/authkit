@@ -285,29 +285,38 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 	if q.Desc {
 		cmp, dir = "<", "DESC"
 	}
+	var cursorVal *userCursor
+	var cursorTS time.Time
 	if q.Page.Cursor != "" {
 		var c userCursor
 		if err := cursor.Decode(q.Page.Cursor, &c); err != nil || c.Sort != q.Sort || c.Desc != q.Desc || !isUUID(c.ID) {
 			return page, cursor.Invalid()
 		}
-		id := arg(c.ID) + "::uuid"
-		if c.Value == nil {
-			where = append(where, "("+col+" IS NULL AND u.id "+cmp+" "+id+")")
-		} else {
-			var v string
+		if c.Value != nil {
 			if cast == "timestamptz" {
 				ts, ok := parseCursorTimestamp(*c.Value)
 				if !ok {
 					return page, cursor.Invalid()
 				}
-				v = arg(ts) + "::timestamptz"
-			} else {
-				if !utf8.ValidString(*c.Value) || strings.ContainsRune(*c.Value, 0) {
-					return page, cursor.Invalid()
-				}
-				v = arg(*c.Value) + "::" + cast
+				cursorTS = ts
+			} else if !utf8.ValidString(*c.Value) || strings.ContainsRune(*c.Value, 0) {
+				return page, cursor.Invalid()
 			}
-			where = append(where, "("+col+" "+cmp+" "+v+" OR ("+col+" = "+v+" AND u.id "+cmp+" "+id+") OR "+col+" IS NULL)")
+		}
+		cursorVal = &c
+		if q.Sort != iam.UserSortLastLogin {
+			id := arg(c.ID) + "::uuid"
+			if c.Value == nil {
+				where = append(where, "("+col+" IS NULL AND u.id "+cmp+" "+id+")")
+			} else {
+				var v string
+				if cast == "timestamptz" {
+					v = arg(cursorTS) + "::timestamptz"
+				} else {
+					v = arg(*c.Value) + "::" + cast
+				}
+				where = append(where, "("+col+" "+cmp+" "+v+" OR ("+col+" = "+v+" AND u.id "+cmp+" "+id+") OR "+col+" IS NULL)")
+			}
 		}
 	}
 	if q.Total {
@@ -321,42 +330,45 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 	limit := q.Page.PageLimit()
 	// The filters, sort column and keyset are built at runtime, so this query
 	// only pages ids; the rows come from TenantUsersByIDs, the one user projection.
-	from := "users u"
-	if q.Sort == iam.UserSortLastLogin {
-		from = "users u LEFT JOIN user_login_state ls ON ls.user_id = u.id"
-	}
-	selectVal := col + "::text"
-	if cast == "timestamptz" {
-		selectVal = col
-	}
-	sql := `SELECT u.id::text, ` + selectVal + ` FROM ` + from + ` WHERE ` + strings.Join(append([]string{"TRUE"}, where...), " AND ") +
-		` ORDER BY ` + col + ` ` + dir + ` NULLS LAST, u.id ` + dir + ` LIMIT ` + arg(limit+1)
-	rows, err := s.pg.Query(ctx, sql, args...)
-	if err != nil {
-		return page, err
-	}
 	var keys []userCursor
-	for rows.Next() {
-		c := userCursor{Sort: q.Sort, Desc: q.Desc}
+	if q.Sort == iam.UserSortLastLogin {
+		keys, err = s.listUsersByLastLogin(ctx, where[:filters], args[:filterArgs], cursorVal, cursorTS, cmp, dir, q.Desc, limit)
+		if err != nil {
+			return page, err
+		}
+	} else {
+		selectVal := col + "::text"
 		if cast == "timestamptz" {
-			var ts *time.Time
-			if err := rows.Scan(&c.ID, &ts); err != nil {
+			selectVal = col
+		}
+		sql := `SELECT u.id::text, ` + selectVal + ` FROM users u WHERE ` + strings.Join(append([]string{"TRUE"}, where...), " AND ") +
+			` ORDER BY ` + col + ` ` + dir + ` NULLS LAST, u.id ` + dir + ` LIMIT ` + arg(limit+1)
+		rows, err := s.pg.Query(ctx, sql, args...)
+		if err != nil {
+			return page, err
+		}
+		for rows.Next() {
+			c := userCursor{Sort: q.Sort, Desc: q.Desc}
+			if cast == "timestamptz" {
+				var ts *time.Time
+				if err := rows.Scan(&c.ID, &ts); err != nil {
+					rows.Close()
+					return page, err
+				}
+				if ts != nil {
+					v := ts.UTC().Format(time.RFC3339Nano)
+					c.Value = &v
+				}
+			} else if err := rows.Scan(&c.ID, &c.Value); err != nil {
 				rows.Close()
 				return page, err
 			}
-			if ts != nil {
-				v := ts.UTC().Format(time.RFC3339Nano)
-				c.Value = &v
-			}
-		} else if err := rows.Scan(&c.ID, &c.Value); err != nil {
-			rows.Close()
+			keys = append(keys, c)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
 			return page, err
 		}
-		keys = append(keys, c)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return page, err
 	}
 	if len(keys) > limit {
 		keys = keys[:limit]
@@ -479,6 +491,80 @@ func (s *Engine) userEntries(ctx context.Context, users []iam.User, withEntitlem
 		}
 	}
 	return out, nil
+}
+
+// listUsersByLastLogin drives sort=last_login from user_login_state's
+// (tenant_id, last_login DESC, user_id DESC) index and appends users without a
+// user_login_state row (NULLS LAST) only once the signed-in prefix is exhausted.
+func (s *Engine) listUsersByLastLogin(ctx context.Context, baseWhere []string, baseArgs []any, cur *userCursor, cursorTS time.Time, cmp, dir string, desc bool, limit int) ([]userCursor, error) {
+	var keys []userCursor
+	need := limit + 1
+	if cur == nil || cur.Value != nil {
+		w := append([]string{"ls.tenant_id = $1::uuid"}, baseWhere...)
+		a := append([]any(nil), baseArgs...)
+		arg := func(v any) string {
+			a = append(a, v)
+			return fmt.Sprintf("$%d", len(a))
+		}
+		if cur != nil && cur.Value != nil {
+			v := arg(cursorTS) + "::timestamptz"
+			id := arg(cur.ID) + "::uuid"
+			w = append(w, "((ls.last_login, ls.user_id) "+cmp+" ("+v+", "+id+"))")
+		}
+		sql := `SELECT u.id::text, ls.last_login FROM user_login_state ls JOIN users u ON u.id = ls.user_id WHERE ` +
+			strings.Join(w, " AND ") + ` ORDER BY ls.last_login ` + dir + `, ls.user_id ` + dir + ` LIMIT ` + arg(need)
+		rows, err := s.pg.Query(ctx, sql, a...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			var ts time.Time
+			if err := rows.Scan(&id, &ts); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			v := ts.UTC().Format(time.RFC3339Nano)
+			keys = append(keys, userCursor{Sort: iam.UserSortLastLogin, Desc: desc, ID: id, Value: &v})
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if len(keys) >= need {
+		return keys, nil
+	}
+	rem := need - len(keys)
+	w := append([]string(nil), baseWhere...)
+	w = append(w, `NOT EXISTS (SELECT 1 FROM user_login_state ls WHERE ls.user_id = u.id)`)
+	a := append([]any(nil), baseArgs...)
+	arg := func(v any) string {
+		a = append(a, v)
+		return fmt.Sprintf("$%d", len(a))
+	}
+	if cur != nil && cur.Value == nil {
+		w = append(w, "u.id "+cmp+" "+arg(cur.ID)+"::uuid")
+	}
+	sql := `SELECT u.id::text FROM users u WHERE ` + strings.Join(w, " AND ") +
+		` ORDER BY u.id ` + dir + ` LIMIT ` + arg(rem)
+	rows, err := s.pg.Query(ctx, sql, a...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		keys = append(keys, userCursor{Sort: iam.UserSortLastLogin, Desc: desc, ID: id})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return keys, nil
 }
 
 // countUsers counts the accounts matching where, a conjunction over args.
