@@ -11,37 +11,45 @@ import (
 )
 
 const nameReservations = `-- name: NameReservations :many
-SELECT c.key, c.name, c.owner_id::text AS owner_id, c.expires_at, u.deleted_at,
-       (CASE
-         WHEN c.canonical THEN 'deleted'
-         WHEN u.id IS NOT NULL THEN 'former'
-         WHEN c.expires_at <= $1::timestamptz THEN 'pending'
-         ELSE 'purged'
-       END)::text AS hold
-FROM name_claims c LEFT JOIN users u ON u.id = c.owner_id AND u.tenant_id = c.tenant_id
-WHERE c.tenant_id = $2::uuid
-  AND (c.canonical OR c.expires_at IS NULL OR c.expires_at > $3::timestamptz)
-  AND (NOT c.canonical OR u.deleted_at IS NOT NULL)
-  AND ($4::text IS NULL OR c.key = $4::text)
-  AND c.key > $5::text
-  AND (CASE
-         WHEN c.canonical THEN 'deleted'
-         WHEN u.id IS NOT NULL THEN 'former'
-         WHEN c.expires_at <= $1::timestamptz THEN 'pending'
-         ELSE 'purged'
-       END) = ANY($6::text[])
-ORDER BY c.key
-LIMIT $7::bigint
+WITH candidates AS (
+  SELECT c.key, c.name, c.owner_id::text AS owner_id, c.expires_at, u.deleted_at,
+         (CASE
+           WHEN u.id IS NOT NULL THEN 'former'
+           WHEN c.expires_at <= $3::timestamptz THEN 'pending'
+           ELSE 'purged'
+         END)::text AS hold
+  FROM name_claims c
+  LEFT JOIN users u ON u.id = c.owner_id AND u.tenant_id = c.tenant_id
+  WHERE c.tenant_id = $4::uuid
+    AND NOT c.canonical
+    AND (c.expires_at IS NULL OR c.expires_at > $5::timestamptz)
+    AND ($6::text IS NULL OR c.key = $6::text)
+    AND c.key > $7::text
+  UNION ALL
+  SELECT c.key, c.name, c.owner_id::text AS owner_id, c.expires_at, u.deleted_at,
+         'deleted'::text AS hold
+  FROM users u
+  JOIN name_claims c ON c.tenant_id = u.tenant_id AND c.owner_id = u.id AND c.canonical
+  WHERE u.tenant_id = $4::uuid
+    AND u.deleted_at IS NOT NULL
+    AND ($6::text IS NULL OR c.key = $6::text)
+    AND c.key > $7::text
+)
+SELECT key, name, owner_id, expires_at, deleted_at, hold
+FROM candidates
+WHERE hold = ANY($1::text[])
+ORDER BY key
+LIMIT $2::bigint
 `
 
 type NameReservationsParams struct {
+	Holds        []string
+	PageLimit    int64
 	PendingUntil time.Time
 	TenantID     string
 	Now          time.Time
 	Key          *string
 	After        string
-	Holds        []string
-	PageLimit    int64
 }
 
 type NameReservationsRow struct {
@@ -58,13 +66,13 @@ type NameReservationsRow struct {
 // it). A live account's current name is none of them.
 func (q *Queries) NameReservations(ctx context.Context, arg NameReservationsParams) ([]NameReservationsRow, error) {
 	rows, err := q.db.Query(ctx, nameReservations,
+		arg.Holds,
+		arg.PageLimit,
 		arg.PendingUntil,
 		arg.TenantID,
 		arg.Now,
 		arg.Key,
 		arg.After,
-		arg.Holds,
-		arg.PageLimit,
 	)
 	if err != nil {
 		return nil, err
