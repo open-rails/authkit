@@ -43,6 +43,14 @@ func (s *Engine) groupStore() *permissionGroupStore {
 	return s.groupStoreFor(s.pg)
 }
 
+// readGroupStore binds a read-only PermissionGroupStore to the read pool.
+// It carries no event emitter so mutations through it fail loudly.
+func (s *Engine) readGroupStore() *permissionGroupStore {
+	st := newPermissionGroupStore(s.readPool())
+	st.now = s.namingNow
+	return st
+}
+
 // groupStoreFor is a store over q that records its events in q, the change's
 // transaction; set identity to the one making the change.
 func (s *Engine) groupStoreFor(q db.DBTX) *permissionGroupStore {

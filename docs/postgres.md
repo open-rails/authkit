@@ -17,6 +17,7 @@ Without `PostgresSession` nothing changes: everything runs through `Postgres`, w
 | Work | Connection | Why |
 |---|---|---|
 | Requests, jobs, short-lived auth state, River's queries | `Postgres` | Every lock it takes is transaction-scoped (`pg_advisory_xact_lock`, `FOR UPDATE`), and every transaction ends before its connection returns. |
+| Pure read-only directory, search, public lookup and analytics queries (`ListUsers`, `UserMetrics`, `NameReservations`, `PublicUsers`, `ResolveUsername`, `UserInfo`, `SCIMUsers`, `ListGroups`, `ListGroupMembers`, `ListMemberships`, `ListSessionEvents`) | `PostgresRead` (falls back to `Postgres` when nil) | Offloads read-only scans and listings to a read replica while keeping writes, post-write reads and auth-critical checks (sessions, tokens, MFA, revocations, login) strictly on `Postgres`. AuthKit clones its configuration to bind `search_path` and never closes the host's pool. |
 | Migrations (`New`, `Migrate`) | a pool dialed from `PostgresSession`, closed when they finish | The migrators serialize replicas on session advisory locks. `authkit.Migrate` and `riverhelpers.ApplyMigrations` called on their own take a direct pool. |
 | River's `LISTEN` | one connection from `PostgresSession` | A notification goes to the server connection that listened, which PgBouncer has since handed to another client. |
 | Provisioning's `LISTEN` (`Config.Provisioning`) | one connection from `PostgresSession` | As River's. |

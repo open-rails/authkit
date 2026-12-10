@@ -41,7 +41,7 @@ func (s *Engine) remoteLookupContext(ctx context.Context, groupID string) (conte
 	if err := s.requirePG(); err != nil {
 		return nil, iam.TenantID{}, err
 	}
-	group, err := s.resolveGroup(ctx, s.groupStore(), iam.GroupByID(groupID))
+	group, err := s.resolveGroup(ctx, s.readGroupStore(), iam.GroupByID(groupID))
 	if err != nil {
 		return nil, iam.TenantID{}, err
 	}

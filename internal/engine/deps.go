@@ -23,6 +23,16 @@ func (s *Engine) applyDeps(d config.Deps) error {
 		}
 		s.pg = pool
 		s.q = db.New(pool)
+		s.readPG = pool
+		s.readQ = s.q
+		if d.PostgresRead != nil {
+			readPool, err := schemaPool(d.PostgresRead, s.dbSchema())
+			if err != nil {
+				return err
+			}
+			s.readPG = readPool
+			s.readQ = db.New(readPool)
+		}
 		// Flows read and claim ephemeral state while holding a transaction's
 		// connection. A separate small pool keeps those single statements from
 		// waiting on connections held by the transactions waiting on them.
@@ -32,7 +42,6 @@ func (s *Engine) applyDeps(d config.Deps) error {
 			c.MaxConnIdleTime = time.Minute
 		})
 		if err != nil {
-			pool.Close()
 			return err
 		}
 		s.ephemeral = &ephemeralKV{pool: ephemeralPool, q: db.New(ephemeralPool), tenant: s.tenantID}

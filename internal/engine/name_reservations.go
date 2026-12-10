@@ -85,7 +85,7 @@ func (s *Engine) NameReservations(ctx context.Context, q iam.NameReservationQuer
 		return iam.ListPage[iam.NameReservation]{}, err
 	}
 	limit := q.Page.PageLimit()
-	rows, err := s.q.NameReservations(ctx, db.NameReservationsParams{PendingUntil: s.pendingHoldEnd(), TenantID: tenant.String(), Now: s.namingNow(),
+	rows, err := s.readQueries().NameReservations(ctx, db.NameReservationsParams{PendingUntil: s.pendingHoldEnd(), TenantID: tenant.String(), Now: s.namingNow(),
 		Key: reservationKey(q.Name), After: keys[0], Holds: holds, PageLimit: int64(limit) + 1})
 	if err != nil {
 		return iam.ListPage[iam.NameReservation]{}, err

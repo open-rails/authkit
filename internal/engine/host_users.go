@@ -80,7 +80,7 @@ func (s *Engine) getUserByUsername(ctx context.Context, username string) (*db.Us
 	if s.pg == nil {
 		return nil, nil
 	}
-	resolution, err := s.resolveUsername(ctx, username)
+	resolution, err := s.resolveUsername(ctx, s.q, username)
 	if err != nil {
 		return nil, err
 	}

@@ -96,17 +96,17 @@ func (s *Engine) releaseDeletedNames(ctx context.Context, q db.DBTX, id, name st
 }
 
 // resolveUsername resolves current names and unexpired aliases directly to UUID.
-func (s *Engine) resolveUsername(ctx context.Context, name string) (iam.NameResolution, error) {
+func (s *Engine) resolveUsername(ctx context.Context, q *db.Queries, name string) (iam.NameResolution, error) {
 	if err := s.requirePG(); err != nil {
 		return iam.NameResolution{}, err
 	}
-	row, err := s.q.ResolveUsername(ctx, db.ResolveUsernameParams{TenantID: s.tenantKey(ctx), Key: naming.Key(name), AtTime: s.namingNow()})
+	row, err := q.ResolveUsername(ctx, db.ResolveUsernameParams{TenantID: s.tenantKey(ctx), Key: naming.Key(name), AtTime: s.namingNow()})
 	return iam.NameResolution{ID: row.ID, CanonicalName: row.CanonicalName, IsAlias: row.IsAlias, AliasExpiresAt: row.ExpiresAt}, err
 }
 
 // ResolveUsername resolves a current username or live alias of a live account.
 func (s *Engine) ResolveUsername(ctx context.Context, name string) (iam.NameResolution, error) {
-	r, err := s.resolveUsername(ctx, name)
+	r, err := s.resolveUsername(ctx, s.readQueries(), name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return iam.NameResolution{}, iam.ErrUserNotFound
 	}

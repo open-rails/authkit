@@ -31,6 +31,16 @@ type Deps struct {
 	// exec or simple_protocol, and the pooler must keep each client's startup
 	// search_path, which New checks (docs/postgres.md).
 	Postgres *pgxpool.Pool
+	// PostgresRead is an optional read-only replica pool for pure read-only
+	// directory, search, public lookup and analytics queries (such as
+	// ListUsers, UserMetrics, NameReservations, PublicUsers, ResolveUsername,
+	// UserInfo, SCIMUsers, ListGroups, ListGroupMembers, ListMemberships and
+	// ListSessionEvents). Nil falls back to Postgres. AuthKit clones its
+	// configuration to bind search_path and never closes the host's pool.
+	// Migrations, River, short-lived auth state, sessions,
+	// auth/token/MFA/revocation checks, writes and post-write reads always stay
+	// on Postgres.
+	PostgresRead *pgxpool.Pool
 	// PostgresSession is a direct configuration of Postgres's database and
 	// role, without the pooler, for what needs a session of its own:
 	// migrations, River's and provisioning's LISTEN and session advisory

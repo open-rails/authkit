@@ -105,7 +105,7 @@ func (s *Engine) Users(ctx context.Context, ids []string) (map[string]iam.User, 
 // tombstone; a banned one is returned normally (a ban is an access decision,
 // not a visibility one); unknown ids are absent.
 func (s *Engine) PublicUsers(ctx context.Context, ids []string) (map[string]iam.PublicUser, error) {
-	return s.publicUsers(ctx, s.q, ids)
+	return s.publicUsers(ctx, s.readQueries(), ids)
 }
 
 func (s *Engine) publicUsers(ctx context.Context, queries *db.Queries, ids []string) (map[string]iam.PublicUser, error) {
@@ -343,7 +343,7 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 		}
 		sql := `SELECT u.id::text, ` + selectVal + ` FROM users u WHERE ` + strings.Join(append([]string{"TRUE"}, where...), " AND ") +
 			` ORDER BY ` + col + ` ` + dir + ` NULLS LAST, u.id ` + dir + ` LIMIT ` + arg(limit+1)
-		rows, err := s.pg.Query(ctx, sql, args...)
+		rows, err := s.readPool().Query(ctx, sql, args...)
 		if err != nil {
 			return page, err
 		}
@@ -381,7 +381,7 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 	for i, k := range keys {
 		ids[i] = k.ID
 	}
-	found, err := s.q.TenantUsersByIDs(ctx, db.TenantUsersByIDsParams{TenantID: tenant.String(), Ids: ids})
+	found, err := s.readQueries().TenantUsersByIDs(ctx, db.TenantUsersByIDsParams{TenantID: tenant.String(), Ids: ids})
 	if err != nil {
 		return page, err
 	}
@@ -396,7 +396,7 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 			users = append(users, publicUser(u, now))
 		}
 	}
-	page.Items, err = s.userEntries(ctx, users, q.WithEntitlements)
+	page.Items, err = s.userEntries(ctx, s.readGroupStore(), s.readQueries(), users, q.WithEntitlements)
 	return page, err
 }
 
@@ -450,7 +450,7 @@ func (s *Engine) UserEntry(ctx context.Context, userID string) (iam.UserEntry, e
 	if err != nil {
 		return iam.UserEntry{}, err
 	}
-	out, err := s.userEntries(ctx, []iam.User{u}, true)
+	out, err := s.userEntries(ctx, s.groupStore(), s.q, []iam.User{u}, true)
 	if err != nil {
 		return iam.UserEntry{}, err
 	}
@@ -458,16 +458,16 @@ func (s *Engine) UserEntry(ctx context.Context, userID string) (iam.UserEntry, e
 }
 
 // userEntries adds each account's root role and, when asked, entitlements.
-func (s *Engine) userEntries(ctx context.Context, users []iam.User, withEntitlements bool) ([]iam.UserEntry, error) {
+func (s *Engine) userEntries(ctx context.Context, st *permissionGroupStore, q *db.Queries, users []iam.User, withEntitlements bool) ([]iam.UserEntry, error) {
 	ids := make([]string, len(users))
 	for i, u := range users {
 		ids[i] = u.ID
 	}
-	roles, err := s.rootRoles(ctx, ids)
+	roles, err := s.rootRolesFrom(ctx, st, ids)
 	if err != nil {
 		return nil, err
 	}
-	tenantRoles, err := s.tenantRoles(ctx, ids)
+	tenantRoles, err := s.tenantRolesFrom(ctx, q, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -513,7 +513,7 @@ func (s *Engine) listUsersByLastLogin(ctx context.Context, baseWhere []string, b
 		}
 		sql := `SELECT u.id::text, ls.last_login FROM user_login_state ls JOIN users u ON u.id = ls.user_id WHERE ` +
 			strings.Join(w, " AND ") + ` ORDER BY ls.last_login ` + dir + `, ls.user_id ` + dir + ` LIMIT ` + arg(need)
-		rows, err := s.pg.Query(ctx, sql, a...)
+		rows, err := s.readPool().Query(ctx, sql, a...)
 		if err != nil {
 			return nil, err
 		}
@@ -548,7 +548,7 @@ func (s *Engine) listUsersByLastLogin(ctx context.Context, baseWhere []string, b
 	}
 	sql := `SELECT u.id::text FROM users u WHERE ` + strings.Join(w, " AND ") +
 		` ORDER BY u.id ` + dir + ` LIMIT ` + arg(rem)
-	rows, err := s.pg.Query(ctx, sql, a...)
+	rows, err := s.readPool().Query(ctx, sql, a...)
 	if err != nil {
 		return nil, err
 	}
@@ -570,7 +570,7 @@ func (s *Engine) listUsersByLastLogin(ctx context.Context, baseWhere []string, b
 // countUsers counts the accounts matching where, a conjunction over args.
 func (s *Engine) countUsers(ctx context.Context, where []string, args []any) (int, error) {
 	var n int
-	err := s.pg.QueryRow(ctx, `SELECT count(*) FROM users u WHERE `+strings.Join(append([]string{"TRUE"}, where...), " AND "), args...).Scan(&n)
+	err := s.readPool().QueryRow(ctx, `SELECT count(*) FROM users u WHERE `+strings.Join(append([]string{"TRUE"}, where...), " AND "), args...).Scan(&n)
 	return n, err
 }
 
