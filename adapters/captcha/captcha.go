@@ -126,7 +126,10 @@ func (v *Verifier) Verify(ctx context.Context, token, remoteIP string) error {
 	if err != nil {
 		return fmt.Errorf("captcha: %s siteverify: %w", v.provider, err)
 	}
-	defer res.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		_ = res.Body.Close()
+	}()
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("captcha: %s siteverify: HTTP %d", v.provider, res.StatusCode)
 	}

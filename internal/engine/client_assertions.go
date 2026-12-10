@@ -21,28 +21,71 @@ import (
 type clientAssertionVerifier struct {
 	v          *verify.Verifier
 	mu         sync.Mutex
-	registered map[string]time.Time // client id -> its keys' version
+	registered map[string]registeredIssuer // client id -> its keys' version and last use
 }
 
 func (s *Engine) clientAssertionVerifier() *clientAssertionVerifier {
-	s.clientAssertionsOnce.Do(func() {
+	s.clientAssertionsMu.Lock()
+	defer s.clientAssertionsMu.Unlock()
+	if s.clientAssertions == nil {
 		s.clientAssertions = &clientAssertionVerifier{
 			v: verify.NewVerifier(
 				verify.WithSkew(authflow.AssertionSkew),
 				verify.WithHTTPClient(netguard.Client(netguard.DefaultTimeout, config.Tuned(s.cfg).PrivateNetworkJWKS)),
 				verify.WithLogger(s.log),
 			),
-			registered: map[string]time.Time{},
+			registered: map[string]registeredIssuer{},
 		}
-	})
+	}
 	return s.clientAssertions
+}
+
+func (s *Engine) existingClientAssertionVerifier() *clientAssertionVerifier {
+	s.clientAssertionsMu.Lock()
+	defer s.clientAssertionsMu.Unlock()
+	return s.clientAssertions
+}
+
+func (s *Engine) hasClientAssertion(clientID string) bool {
+	cv := s.existingClientAssertionVerifier()
+	if cv == nil {
+		return false
+	}
+	cv.mu.Lock()
+	_, ok := cv.registered[clientID]
+	cv.mu.Unlock()
+	return ok
+}
+
+func (cv *clientAssertionVerifier) registeredIDs() []string {
+	cv.mu.Lock()
+	defer cv.mu.Unlock()
+	out := make([]string, 0, len(cv.registered))
+	for id := range cv.registered {
+		out = append(out, id)
+	}
+	return out
+}
+
+func (cv *clientAssertionVerifier) evictIdle(now time.Time) {
+	cv.mu.Lock()
+	defer cv.mu.Unlock()
+	for id, rec := range cv.registered {
+		if !rec.lastUsedAt.IsZero() && now.Sub(rec.lastUsedAt) > registeredIssuerIdleTTL {
+			delete(cv.registered, id)
+			cv.v.RemoveIssuer(id)
+		}
+	}
 }
 
 func (s *Engine) evictClientAssertion(clientID string) {
 	if clientID == "" {
 		return
 	}
-	cv := s.clientAssertionVerifier()
+	cv := s.existingClientAssertionVerifier()
+	if cv == nil {
+		return
+	}
 	cv.mu.Lock()
 	delete(cv.registered, clientID)
 	cv.v.RemoveIssuer(clientID)
@@ -57,9 +100,10 @@ func (s *Engine) AuthenticateClientAssertion(ctx context.Context, client authflo
 	if client.Group == nil || client.Group.AuthMethod != iam.OAuthClientPrivateKeyJWT || assertion == "" || len(assertion) > 16<<10 {
 		return invalid
 	}
+	now := s.nowTime()
 	cv := s.clientAssertionVerifier()
 	cv.mu.Lock()
-	if at, ok := cv.registered[client.ID]; !ok || !at.Equal(client.Group.UpdatedAt) {
+	if rec, ok := cv.registered[client.ID]; !ok || !rec.updatedAt.Equal(client.Group.UpdatedAt) {
 		audiences := []string{s.cfg.Issuer}
 		if endpoint := s.oauthTokenEndpoint(); endpoint != "" {
 			audiences = append(audiences, endpoint)
@@ -68,14 +112,37 @@ func (s *Engine) AuthenticateClientAssertion(ctx context.Context, client authflo
 			cv.mu.Unlock()
 			return invalid
 		}
-		cv.registered[client.ID] = client.Group.UpdatedAt
+		if !ok && len(cv.registered) >= maxRegisteredIssuers {
+			for id, r := range cv.registered {
+				if !r.lastUsedAt.IsZero() && now.Sub(r.lastUsedAt) > registeredIssuerIdleTTL {
+					delete(cv.registered, id)
+					cv.v.RemoveIssuer(id)
+				}
+			}
+			if len(cv.registered) >= maxRegisteredIssuers {
+				var oldestID string
+				var oldestAt time.Time
+				for id, r := range cv.registered {
+					if oldestID == "" || r.lastUsedAt.Before(oldestAt) {
+						oldestID, oldestAt = id, r.lastUsedAt
+					}
+				}
+				if oldestID != "" {
+					delete(cv.registered, oldestID)
+					cv.v.RemoveIssuer(oldestID)
+				}
+			}
+		}
+		cv.registered[client.ID] = registeredIssuer{updatedAt: client.Group.UpdatedAt, lastUsedAt: now}
+	} else {
+		rec.lastUsedAt = now
+		cv.registered[client.ID] = rec
 	}
 	cv.mu.Unlock()
 	claims, err := cv.v.VerifyClaims(ctx, assertion)
 	if err != nil {
 		return invalid
 	}
-	now := s.nowTime()
 	exp, ok := jose.Time(claims, "exp")
 	jti := jose.String(claims, "jti")
 	switch {

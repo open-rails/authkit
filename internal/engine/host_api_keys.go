@@ -223,16 +223,13 @@ func (s *Engine) ResolveAPIKey(ctx context.Context, token string) (iam.ResolvedA
 }
 
 // touchAccessTokenAsync updates last_used_at without blocking the request. A
-// failure here is non-critical (auth already succeeded). The write is throttled
-// in-query to at most once per 5 minutes per key (the WHERE clause no-ops when
-// last_used_at is recent), avoiding a row write on every request without adding
-// a read round-trip.
+// failure here is non-critical (auth already succeeded). Writes are
+// deduplicated per key in-process and bounded in concurrency, in addition to
+// the 5-minute in-query throttle.
 func (s *Engine) touchAccessTokenAsync(id string) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+	s.touch.touch(s.nowTime(), "api_key:"+id, func(ctx context.Context) {
 		_ = s.q.APIKeyTouch(ctx, id)
-	}()
+	})
 }
 
 // loadAPIKeyPermissions fills each key's Permissions with its role resolved

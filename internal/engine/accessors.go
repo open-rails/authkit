@@ -53,7 +53,14 @@ func (s *Engine) close(ctx context.Context) error {
 		s.unguardKeys()
 	}
 	s.stopSenderHealth()
-	s.clientAssertionVerifier().v.Close()
+	for _, p := range s.configuredProviders {
+		if c, ok := p.(interface{ Close() }); ok {
+			c.Close()
+		}
+	}
+	if cv := s.existingClientAssertionVerifier(); cv != nil {
+		cv.v.Close()
+	}
 	if s.resource != nil {
 		s.resource.v.Close()
 		s.resource.assertions.Close()

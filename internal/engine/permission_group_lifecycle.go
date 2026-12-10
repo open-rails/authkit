@@ -127,6 +127,50 @@ func (s *Engine) requireLiveOwner(ctx context.Context, st *permissionGroupStore,
 	return err
 }
 
+// groupCredentialIdentifiers collects all remote application issuers and group
+// OAuth client IDs owned by gid so callers can evict cached verification keys
+// once the group deletion or purge commits.
+func groupCredentialIdentifiers(ctx context.Context, q db.DBTX, gid string) (issuers, clientIDs []string, err error) {
+	queries := db.New(q)
+	const pageSize int64 = 1000
+	var after *string
+	for {
+		apps, err := queries.RemoteApplicationsByGroup(ctx, db.RemoteApplicationsByGroupParams{
+			PermissionGroupID: gid,
+			AfterID:           after,
+			MaxRows:           pageSize,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, app := range apps {
+			issuers = append(issuers, app.Issuer)
+		}
+		if int64(len(apps)) < pageSize {
+			break
+		}
+		last := apps[len(apps)-1].ID
+		after = &last
+	}
+	clients, err := queries.GroupOAuthClientsByGroup(ctx, gid)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, c := range clients {
+		clientIDs = append(clientIDs, c.ClientID)
+	}
+	return issuers, clientIDs, nil
+}
+
+func (s *Engine) evictGroupCredentials(issuers, clientIDs []string) {
+	for _, iss := range issuers {
+		s.evictIssuerKeys(iss)
+	}
+	for _, cid := range clientIDs {
+		s.evictClientAssertion(cid)
+	}
+}
+
 // DeleteGroup soft-deletes a group: it stops resolving and granting, while
 // its rows stay until PurgeGroup. Deleting a deleted group is a no-op; the
 // root group cannot be deleted. In a tenant view, another tenant's group is
@@ -136,7 +180,8 @@ func (s *Engine) DeleteGroup(ctx context.Context, ref iam.GroupRef, opts ...ops.
 	if err != nil {
 		return err
 	}
-	return s.withAuthorityMutationIn(ctx, iam.SystemIdentity(), host, func(st *permissionGroupStore) error {
+	var issuers, clientIDs []string
+	err = s.withAuthorityMutationIn(ctx, iam.SystemIdentity(), host, func(st *permissionGroupStore) error {
 		if ref.IsRoot() {
 			return fmt.Errorf("the root group cannot be deleted: %w", iam.ErrUnknownGroupPersona)
 		}
@@ -156,6 +201,10 @@ func (s *Engine) DeleteGroup(ctx context.Context, ref iam.GroupRef, opts ...ops.
 			return fmt.Errorf("the root group cannot be deleted: %w", iam.ErrUnknownGroupPersona)
 		}
 		gid := strings.ToLower(ref.ID())
+		issuers, clientIDs, err = groupCredentialIdentifiers(ctx, st.q, gid)
+		if err != nil {
+			return err
+		}
 		surviving, err := outsideApplicationOwnerGroups(ctx, st, gid)
 		if err != nil {
 			return err
@@ -173,6 +222,10 @@ func (s *Engine) DeleteGroup(ctx context.Context, ref iam.GroupRef, opts ...ops.
 		}
 		return nil
 	})
+	if err == nil {
+		s.evictGroupCredentials(issuers, clientIDs)
+	}
+	return err
 }
 
 // PurgeGroup permanently deletes a group, live or soft-deleted, with every
@@ -184,6 +237,7 @@ func (s *Engine) PurgeGroup(ctx context.Context, ref iam.GroupRef, opts ...ops.O
 		return err
 	}
 	outside := false
+	var issuers, clientIDs []string
 	err = s.withAuthorityMutationIn(ctx, iam.SystemIdentity(), host, func(st *permissionGroupStore) error {
 		if ref.IsRoot() {
 			return fmt.Errorf("the root group cannot be deleted: %w", iam.ErrUnknownGroupPersona)
@@ -202,10 +256,18 @@ func (s *Engine) PurgeGroup(ctx context.Context, ref iam.GroupRef, opts ...ops.O
 				return err
 			}
 		}
+		var err error
+		issuers, clientIDs, err = groupCredentialIdentifiers(ctx, st.q, gid)
+		if err != nil {
+			return err
+		}
 		return s.deleteGroupTx(ctx, st, gid)
 	})
 	if errors.Is(err, iam.ErrGroupNotFound) && !outside {
 		return nil
+	}
+	if err == nil {
+		s.evictGroupCredentials(issuers, clientIDs)
 	}
 	return err
 }

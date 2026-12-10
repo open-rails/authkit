@@ -41,6 +41,11 @@ type Service struct {
 	smsSender           bool                         // Deps.SMS set: phone-only accounts' devices are recognized
 	captcha             config.CaptchaVerifier       // Deps.Captcha: code starts prove a human
 	requestClient       func(*http.Request) string   // Deps.RequestClient: sms_client's key
+
+	welcomeMu       sync.Mutex
+	welcomeInflight int
+	welcomeMax      int
+	welcomeTimeout  time.Duration
 }
 
 // rateLimited spends one request of bucket's budget for the client address
