@@ -48,7 +48,7 @@ func (s *Engine) UserProfile(ctx context.Context, in authflow.ProfileInput) (aut
 	}
 	// A naming lookup failure leaves the zero state rather than failing the
 	// profile.
-	namingState, _ := s.UserNamingState(ctx, u.ID)
+	namingState, _ := s.userNamingState(ctx, u.ID, u.LastRenamedAt)
 	return authflow.UserProfile{
 		User:         user,
 		RootRole:     rootRole,

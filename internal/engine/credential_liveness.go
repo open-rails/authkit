@@ -18,7 +18,7 @@ func (s *Engine) CheckCredential(ctx context.Context, cl verify.Claims) error {
 	if cl.Kind != verify.TokenUser {
 		return errmodel.E(errmodel.CodeForbidden)
 	}
-	if err := s.CheckSession(ctx, cl); err != nil {
+	if err := s.checkSession(ctx, cl, nil); err != nil {
 		return err
 	}
 	if cl.Group != nil {

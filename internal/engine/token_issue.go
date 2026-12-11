@@ -161,6 +161,8 @@ type accessTokenAssurance struct {
 	AMR         []string
 	ACR         string
 	DeviceKeyID string
+	HasRootRole bool
+	RootRole    string
 }
 
 func (s *Engine) mintAccessTokenForUserWithAssurance(ctx context.Context, q *db.Queries, u *db.User, mfa *authflow.MFAStatus, extra map[string]any, ttl time.Duration, assurance *accessTokenAssurance) (token string, expiresAt time.Time, err error) {
@@ -200,7 +202,11 @@ func (s *Engine) mintAccessTokenForUserWithAssuranceAndMode(ctx context.Context,
 	if len(ents) > 0 {
 		claims["entitlements"] = ents
 	}
-	if role := s.displayRootRole(ctx, q, userID); role != "" {
+	if assurance != nil && assurance.HasRootRole {
+		if assurance.RootRole != "" {
+			claims["root_role"] = assurance.RootRole
+		}
+	} else if role := s.displayRootRole(ctx, q, userID); role != "" {
 		claims["root_role"] = role
 	}
 	if assurance != nil {

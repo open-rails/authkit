@@ -9,6 +9,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/engine"
 	"github.com/open-rails/authkit/internal/ident"
+	"github.com/open-rails/authkit/internal/reqmemo"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -138,7 +139,11 @@ func (a authenticator) Authenticate(r *http.Request) (auth.Verified, error) {
 	if a.resource && a.scope.engine.ResourceEnabled() && engine.IsResourceTokenRequest(r) {
 		return a.scope.engine.AuthenticateResource(r)
 	}
-	v, err := verify.AuthenticateSession(r.Context(), a.authority, r)
+	m := reqmemo.From(r.Context())
+	if m == nil {
+		m = reqmemo.New()
+	}
+	v, err := verify.AuthenticateSession(reqmemo.With(r.Context(), m), a.authority, r)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +151,12 @@ func (a authenticator) Authenticate(r *http.Request) (auth.Verified, error) {
 	if id.SubjectKind != auth.SubjectUser || !id.SelfInvoked() || id.Email != "" || id.Username != "" {
 		return v, nil
 	}
-	if u, err := a.scope.engine.User(a.scope.operationContext(r.Context()), iam.UserByID(id.Subject)); err == nil {
+	if email, emailVerified, username, ok := m.Contact(id.Subject); ok {
+		id.Username, id.EmailVerified = username, emailVerified
+		if email != nil {
+			id.Email = *email
+		}
+	} else if u, err := a.scope.engine.User(a.scope.operationContext(r.Context()), iam.UserByID(id.Subject)); err == nil {
 		id.Username, id.EmailVerified = u.Username, u.EmailVerified
 		if u.Email != nil {
 			id.Email = *u.Email

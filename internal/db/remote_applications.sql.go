@@ -137,6 +137,35 @@ func (q *Queries) RemoteApplicationDelete(ctx context.Context, issuer string) (i
 	return result.RowsAffected(), nil
 }
 
+const remoteApplicationLiveIssuers = `-- name: RemoteApplicationLiveIssuers :many
+SELECT a.issuer
+FROM remote_applications a
+JOIN permission_groups g ON g.id = a.permission_group_id
+WHERE a.issuer = ANY($1::text[])
+  AND a.enabled AND g.deleted_at IS NULL
+`
+
+// Enabled remote applications in live groups among issuers.
+func (q *Queries) RemoteApplicationLiveIssuers(ctx context.Context, issuers []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, remoteApplicationLiveIssuers, issuers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var issuer string
+		if err := rows.Scan(&issuer); err != nil {
+			return nil, err
+		}
+		items = append(items, issuer)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const remoteApplicationSetPrivateNetwork = `-- name: RemoteApplicationSetPrivateNetwork :exec
 UPDATE remote_applications SET private_network = true WHERE id = $1::uuid AND NOT private_network
 `

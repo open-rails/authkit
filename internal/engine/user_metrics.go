@@ -75,7 +75,7 @@ func pgDate(t time.Time) pgtype.Date { return pgtype.Date{Time: t, Valid: true} 
 
 // markActive records userID active today, once per process and day. A
 // failure is logged, never the request's: the next request tries again.
-func (s *Engine) markActive(ctx context.Context, userID string) {
+func (s *Engine) markActive(ctx context.Context, tenantID, userID string) {
 	if s.pg == nil {
 		return
 	}
@@ -83,7 +83,13 @@ func (s *Engine) markActive(ctx context.Context, userID string) {
 	if s.activity.has(today, userID) {
 		return
 	}
-	if err := s.q.UserActivityMark(ctx, db.UserActivityMarkParams{Day: pgDate(today), UserID: userID}); err != nil {
+	if tenantID == "" {
+		tenantID = s.tenantKey(ctx)
+	}
+	if !isUUID(tenantID) {
+		return
+	}
+	if err := s.q.UserActivityMark(ctx, db.UserActivityMarkParams{TenantID: tenantID, Day: pgDate(today), UserID: userID}); err != nil {
 		s.log.WarnContext(ctx, "authkit: recording account activity failed", "user_id", userID, "error", err)
 		return
 	}
@@ -135,31 +141,34 @@ func (s *Engine) UserMetrics(ctx context.Context, q iam.UserMetricsQuery) (iam.U
 	}
 	id, since, until := tenant.String(), first, last.Add(oneDay)
 	rq := s.readQueries()
-	active, err := rq.UserMetricsActive(ctx, db.UserMetricsActiveParams{TenantID: id, First: pgDate(first), Last: pgDate(last)})
+	activity, err := rq.UserMetricsActivity(ctx, db.UserMetricsActivityParams{
+		TenantID:   id,
+		First:      pgDate(first),
+		MonthFirst: pgDate(last.AddDate(0, 0, -29)),
+		Last:       pgDate(last),
+		WeekFirst:  pgDate(last.AddDate(0, 0, -6)),
+	})
 	if err != nil {
 		return iam.UserMetrics{}, err
 	}
-	for _, r := range active {
+	var monthAccountDays int64
+	for _, r := range activity {
+		if !r.Day.Valid {
+			out.WeeklyActive, out.MonthlyActive, monthAccountDays = r.WeeklyActive, r.MonthlyActive, r.MonthlyAccountDays
+			continue
+		}
 		if d := at(r.Day); d != nil {
 			d.Active = r.Accounts
 		}
 	}
-	registered, err := rq.UserMetricsRegistered(ctx, db.UserMetricsRegisteredParams{TenantID: id, Since: since, Until: until})
+	accounts, err := rq.UserMetricsAccounts(ctx, db.UserMetricsAccountsParams{TenantID: id, Since: since, Until: until})
 	if err != nil {
 		return iam.UserMetrics{}, err
 	}
-	for _, r := range registered {
+	for _, r := range accounts {
 		if d := at(r.Day); d != nil {
-			d.Registered = r.Accounts
-		}
-	}
-	imported, err := rq.UserMetricsImported(ctx, db.UserMetricsImportedParams{TenantID: id, Since: since, Until: until})
-	if err != nil {
-		return iam.UserMetrics{}, err
-	}
-	for _, r := range imported {
-		if d := at(r.Day); d != nil {
-			d.Imported = r.Accounts
+			d.Registered = r.Registered
+			d.Imported = r.Imported
 		}
 	}
 	signedIn, err := rq.UserMetricsSignedIn(ctx, db.UserMetricsSignedInParams{TenantID: id, Since: since, Until: until})
@@ -171,17 +180,8 @@ func (s *Engine) UserMetrics(ctx context.Context, q iam.UserMetricsQuery) (iam.U
 			d.SignedIn = r.Accounts
 		}
 	}
-	week, err := rq.UserMetricsActiveWindow(ctx, db.UserMetricsActiveWindowParams{TenantID: id, First: pgDate(last.AddDate(0, 0, -6)), Last: pgDate(last)})
-	if err != nil {
-		return iam.UserMetrics{}, err
-	}
-	month, err := rq.UserMetricsActiveWindow(ctx, db.UserMetricsActiveWindowParams{TenantID: id, First: pgDate(last.AddDate(0, 0, -29)), Last: pgDate(last)})
-	if err != nil {
-		return iam.UserMetrics{}, err
-	}
-	out.WeeklyActive, out.MonthlyActive = week.Accounts, month.Accounts
-	if month.Accounts > 0 {
-		out.Stickiness = math.Round(float64(month.AccountDays)/30/float64(month.Accounts)*1e4) / 1e4
+	if out.MonthlyActive > 0 {
+		out.Stickiness = math.Round(float64(monthAccountDays)/30/float64(out.MonthlyActive)*1e4) / 1e4
 	}
 	return out, nil
 }

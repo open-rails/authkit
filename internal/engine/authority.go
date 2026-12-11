@@ -200,7 +200,15 @@ func (s *Engine) userAuthority(ctx context.Context, st *permissionGroupStore, ou
 	var err error
 	if !state.TenantID().IsZero() || !session.IsZero() {
 		var owner string
-		owner, usable, signedIn, err = accountLive(ctx, st.q, userID, session)
+		if check, ok := st.memo.Session(userID, session.SessionID, session.DeviceKeyID); ok {
+			owner, usable, signedIn = check.TenantID, check.Usable, check.SignedIn
+		} else {
+			check, err = accountLiveCheck(ctx, st.q, userID, session)
+			if err == nil {
+				owner, usable, signedIn = check.TenantID, check.Usable, check.SignedIn
+				st.memo.SetSession(check)
+			}
+		}
 		if err == nil {
 			_, err = s.ownedTenant(owner, state.TenantID().String())
 		}
@@ -226,7 +234,7 @@ func (s *Engine) userAuthority(ctx context.Context, st *permissionGroupStore, ou
 	}
 	out.grants, err = s.subjectGrants(ctx, st, iam.UserSubject(userID), g.ID)
 	if err == nil {
-		err = s.requireUserMFAEnrollment(ctx, st.q, userID, out.grants)
+		err = s.requireUserMFAEnrollmentMemo(ctx, st.q, st.memo, userID, out.grants)
 	}
 	return out, err
 }

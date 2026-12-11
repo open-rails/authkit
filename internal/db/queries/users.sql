@@ -44,9 +44,6 @@ SELECT COALESCE(preferred_language, '')::text AS language
 FROM users
 WHERE id = sqlc.arg(id)::uuid;
 
--- name: UserMFARequirement :one
-SELECT mfa_required FROM users WHERE id = sqlc.arg(id)::uuid;
-
 -- name: UserSetMFARequirement :exec
 UPDATE users SET mfa_required = sqlc.arg(mfa_required), updated_at = now()
 WHERE id = sqlc.arg(id)::uuid;
@@ -206,3 +203,19 @@ RETURNING *;
 
 -- name: TenantUsersByIDs :many
 SELECT * FROM users_with_login_state() WHERE tenant_id=NULLIF(sqlc.arg(tenant_id)::text,'')::uuid AND id=ANY(sqlc.arg(ids)::uuid[]);
+
+-- name: TenantUserInfoByIDs :many
+-- Narrow lookup for UserInfo without joining user_login_state.
+SELECT id, username, email, email_verified
+FROM users
+WHERE tenant_id = NULLIF(sqlc.arg(tenant_id)::text, '')::uuid
+  AND id = ANY(sqlc.arg(ids)::uuid[])
+  AND deleted_at IS NULL;
+
+-- name: TenantRecipientsByIDs :many
+-- Narrow lookup for Contacts/Recipients without joining user_login_state.
+SELECT id, username, email, email_verified, phone_number, phone_verified
+FROM users
+WHERE tenant_id = NULLIF(sqlc.arg(tenant_id)::text, '')::uuid
+  AND id = ANY(sqlc.arg(ids)::uuid[])
+  AND deleted_at IS NULL;

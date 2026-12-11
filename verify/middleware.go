@@ -14,6 +14,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/logx"
+	"github.com/open-rails/authkit/internal/reqmemo"
 )
 
 // Authenticator authenticates requests: a *Verifier, or an *authkit.Client,
@@ -97,6 +98,9 @@ func Required(a Authenticator) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if _, ok := verifiedBy(r.Context(), r, a); !ok {
+				if reqmemo.From(r.Context()) == nil {
+					r = r.WithContext(reqmemo.With(r.Context(), reqmemo.New()))
+				}
 				cl, err := a.VerifyRequest(r)
 				if err != nil {
 					writeAuthError(w, r, err)

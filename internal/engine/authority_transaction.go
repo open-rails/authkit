@@ -12,6 +12,7 @@ import (
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/ident"
 	"github.com/open-rails/authkit/internal/rbac"
+	"github.com/open-rails/authkit/internal/reqmemo"
 )
 
 // lockAuthority precedes every group, account, MFA and session row lock in an
@@ -541,20 +542,38 @@ func malformedSession(r iam.SessionRef) bool {
 // lookup it always queries; userLive's answers for an id or sign-in that is
 // not a hyphenated uuid stand, though PostgreSQL would read other spellings.
 func accountLive(ctx context.Context, q db.DBTX, userID string, r iam.SessionRef) (tenant string, usable, signedIn bool, err error) {
+	check, err := accountLiveCheck(ctx, q, userID, r)
+	return check.TenantID, check.Usable, check.SignedIn, err
+}
+
+func accountLiveCheck(ctx context.Context, q db.DBTX, userID string, r iam.SessionRef) (reqmemo.SessionCheck, error) {
 	account, malformed := isUUID(userID), malformedSession(r)
+	orig := r
 	if !account || malformed {
 		r = iam.SessionRef{}
 	}
 	live, err := db.New(q).AccountSessionLive(ctx, db.AccountSessionLiveParams{UserID: userID, SessionID: r.SessionID, DeviceKeyID: r.DeviceKeyID})
-	switch {
-	case err != nil:
-		return "", false, false, err
-	case !account:
-		return live.TenantID, false, true, nil
-	case malformed:
-		return live.TenantID, true, false, nil
+	if err != nil {
+		return reqmemo.SessionCheck{}, err
 	}
-	return live.TenantID, live.Usable, live.SignedIn, nil
+	check := reqmemo.SessionCheck{
+		UserID:        userID,
+		SessionID:     orig.SessionID,
+		DeviceKeyID:   orig.DeviceKeyID,
+		TenantID:      live.TenantID,
+		Usable:        live.Usable,
+		SignedIn:      live.SignedIn,
+		Email:         live.Email,
+		EmailVerified: live.EmailVerified,
+		Username:      live.Username,
+	}
+	switch {
+	case !account:
+		check.Usable, check.SignedIn = false, true
+	case malformed:
+		check.Usable, check.SignedIn = true, false
+	}
+	return check, nil
 }
 
 func subjectUsable(ctx context.Context, q db.DBTX, subject iam.Subject) (bool, error) {

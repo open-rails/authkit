@@ -11,6 +11,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/ident"
+	"github.com/open-rails/authkit/internal/reqmemo"
 )
 
 // AuthenticateRequest is r's authkit/auth Verified request, identity only: a
@@ -28,11 +29,12 @@ func (v *Verifier) AuthenticateRequest(ctx context.Context, r *http.Request) (au
 // live, the session included; otherwise it is identity only. Either way its
 // Entitlements() []string is the token's entitlements claim.
 func AuthenticateRequest(ctx context.Context, a Authenticator, r *http.Request) (auth.Verified, error) {
-	cl, err := authenticate(ctx, a, r)
+	m := memoForRequest(ctx, r)
+	cl, err := authenticate(reqmemo.With(ctx, m), a, r)
 	if err != nil {
 		return nil, err
 	}
-	return verifiedOf(a, cl)
+	return verifiedOf(a, cl, m)
 }
 
 // AuthenticateSession is AuthenticateRequest plus RequireSession's session
@@ -43,11 +45,13 @@ func AuthenticateRequest(ctx context.Context, a Authenticator, r *http.Request) 
 // checks its authority live. Admitting only some kinds is the caller's policy
 // (Verified.Identity()).
 func AuthenticateSession(ctx context.Context, a Authority, r *http.Request) (auth.Verified, error) {
-	cl, err := authenticate(ctx, a, r)
+	m := memoForRequest(ctx, r)
+	mctx := reqmemo.With(ctx, m)
+	cl, err := authenticate(mctx, a, r)
 	if err != nil {
 		return nil, err
 	}
-	switch err := a.CheckSession(ctx, cl); {
+	switch err := a.CheckSession(mctx, cl); {
 	case err == nil, errmodel.CodeOf(err) == errmodel.CodeForbidden:
 	case errors.Is(err, iam.ErrTokenExpired):
 		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrExpired, err)
@@ -56,7 +60,19 @@ func AuthenticateSession(ctx context.Context, a Authority, r *http.Request) (aut
 	default:
 		return nil, errors.Join(auth.ErrUnavailable, err)
 	}
-	return verifiedOf(a, cl)
+	return verifiedOf(a, cl, m)
+}
+
+func memoForRequest(ctx context.Context, r *http.Request) *reqmemo.Memo {
+	if m := reqmemo.From(ctx); m != nil {
+		return m
+	}
+	if r != nil {
+		if m := reqmemo.From(r.Context()); m != nil {
+			return m
+		}
+	}
+	return reqmemo.New()
 }
 
 // authenticate is the claims a gate over a stored for r's credential, in ctx
@@ -79,7 +95,7 @@ func authenticate(ctx context.Context, a Authenticator, r *http.Request) (Claims
 
 // verifiedOf is verified claims' authkit/auth Verified request (see
 // AuthenticateRequest for Can).
-func verifiedOf(a Authenticator, cl Claims) (auth.Verified, error) {
+func verifiedOf(a Authenticator, cl Claims, memo *reqmemo.Memo) (auth.Verified, error) {
 	if err := credentialExpiry(cl); err != nil {
 		return nil, err
 	}
@@ -100,10 +116,10 @@ func verifiedOf(a Authenticator, cl Claims) (auth.Verified, error) {
 	cl.Permissions = append([]string(nil), cl.Permissions...)
 	id := identity{i, cl.Entitlements}
 	if authority, ok := a.(Authority); ok {
-		return sessionVerified{checkingVerified{id, cl, authority}, authority}, nil
+		return sessionVerified{checkingVerified{id, cl, authority, memo}, authority}, nil
 	}
 	if checker, ok := a.(PermissionChecker); ok {
-		return checkingVerified{id, cl, checker}, nil
+		return checkingVerified{id, cl, checker, memo}, nil
 	}
 	return id, nil
 }
@@ -123,6 +139,7 @@ type checkingVerified struct {
 	identity
 	claims  Claims
 	checker PermissionChecker
+	memo    *reqmemo.Memo
 }
 
 var (
@@ -164,6 +181,7 @@ func (p checkingVerified) can(ctx context.Context, scope auth.Scope, permission 
 	if !ok {
 		return false, nil
 	}
+	checkCtx := reqmemo.With(ctx, p.memo)
 	var allowed bool
 	var err error
 	if direct {
@@ -171,9 +189,9 @@ func (p checkingVerified) can(ctx context.Context, scope auth.Scope, permission 
 		if !ok {
 			return false, nil
 		}
-		allowed, err = checker.CanDirect(ctx, identity, iam.GroupByID(scope.ID), ident.Perm(permission))
+		allowed, err = checker.CanDirect(checkCtx, identity, iam.GroupByID(scope.ID), ident.Perm(permission))
 	} else {
-		allowed, err = p.checker.Can(ctx, identity, iam.GroupByID(scope.ID), ident.Perm(permission))
+		allowed, err = p.checker.Can(checkCtx, identity, iam.GroupByID(scope.ID), ident.Perm(permission))
 	}
 	switch {
 	case errors.Is(err, iam.ErrSessionRevoked):
@@ -248,7 +266,7 @@ func (p sessionVerified) CheckCredential(ctx context.Context) error {
 	if !ok {
 		return auth.ErrForbidden
 	}
-	err := checker.CheckCredential(ctx, p.claims)
+	err := checker.CheckCredential(reqmemo.Without(ctx), p.claims)
 	switch {
 	case err == nil:
 		return credentialExpiry(p.claims)

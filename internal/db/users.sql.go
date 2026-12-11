@@ -102,6 +102,56 @@ func (q *Queries) MFASettingsDelete(ctx context.Context, userID string) error {
 	return err
 }
 
+const tenantRecipientsByIDs = `-- name: TenantRecipientsByIDs :many
+SELECT id, username, email, email_verified, phone_number, phone_verified
+FROM users
+WHERE tenant_id = NULLIF($1::text, '')::uuid
+  AND id = ANY($2::uuid[])
+  AND deleted_at IS NULL
+`
+
+type TenantRecipientsByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+type TenantRecipientsByIDsRow struct {
+	ID            string
+	Username      *string
+	Email         *string
+	EmailVerified bool
+	PhoneNumber   *string
+	PhoneVerified bool
+}
+
+// Narrow lookup for Contacts/Recipients without joining user_login_state.
+func (q *Queries) TenantRecipientsByIDs(ctx context.Context, arg TenantRecipientsByIDsParams) ([]TenantRecipientsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, tenantRecipientsByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TenantRecipientsByIDsRow
+	for rows.Next() {
+		var i TenantRecipientsByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.Email,
+			&i.EmailVerified,
+			&i.PhoneNumber,
+			&i.PhoneVerified,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const tenantUserByID = `-- name: TenantUserByID :one
 SELECT id, email, username, email_verified, phone_number, phone_verified, banned_at, banned_until, ban_reason, banned_by, deleted_at, created_at, updated_at, last_login, preferred_language, last_renamed_at, credential_version, public_metadata, profile_updated_at, tenant_id, mfa_required, banned, imported_at FROM users_with_login_state() WHERE tenant_id=NULLIF($1::text,'')::uuid AND id=$2::uuid
 `
@@ -140,6 +190,52 @@ func (q *Queries) TenantUserByID(ctx context.Context, arg TenantUserByIDParams) 
 		&i.ImportedAt,
 	)
 	return i, err
+}
+
+const tenantUserInfoByIDs = `-- name: TenantUserInfoByIDs :many
+SELECT id, username, email, email_verified
+FROM users
+WHERE tenant_id = NULLIF($1::text, '')::uuid
+  AND id = ANY($2::uuid[])
+  AND deleted_at IS NULL
+`
+
+type TenantUserInfoByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+type TenantUserInfoByIDsRow struct {
+	ID            string
+	Username      *string
+	Email         *string
+	EmailVerified bool
+}
+
+// Narrow lookup for UserInfo without joining user_login_state.
+func (q *Queries) TenantUserInfoByIDs(ctx context.Context, arg TenantUserInfoByIDsParams) ([]TenantUserInfoByIDsRow, error) {
+	rows, err := q.db.Query(ctx, tenantUserInfoByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TenantUserInfoByIDsRow
+	for rows.Next() {
+		var i TenantUserInfoByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.Email,
+			&i.EmailVerified,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const tenantUsersByIDs = `-- name: TenantUsersByIDs :many
@@ -634,17 +730,6 @@ func (q *Queries) UserInsert(ctx context.Context, arg UserInsertParams) (User, e
 		&i.ImportedAt,
 	)
 	return i, err
-}
-
-const userMFARequirement = `-- name: UserMFARequirement :one
-SELECT mfa_required FROM users WHERE id = $1::uuid
-`
-
-func (q *Queries) UserMFARequirement(ctx context.Context, id string) (bool, error) {
-	row := q.db.QueryRow(ctx, userMFARequirement, id)
-	var mfa_required bool
-	err := row.Scan(&mfa_required)
-	return mfa_required, err
 }
 
 const userNameForUpdate = `-- name: UserNameForUpdate :one

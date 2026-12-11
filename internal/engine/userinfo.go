@@ -44,14 +44,17 @@ func (s *Engine) userInfo(ctx context.Context, q *db.Queries, ids []string) (map
 	if len(valid) == 0 {
 		return out, nil
 	}
-	users, err := q.TenantUsersByIDs(ctx, db.TenantUsersByIDsParams{TenantID: s.tenantKey(ctx), Ids: valid})
+	users, err := q.TenantUserInfoByIDs(ctx, db.TenantUserInfoByIDsParams{TenantID: s.tenantKey(ctx), Ids: valid})
 	if err != nil {
 		return nil, err
 	}
 	for _, u := range users {
-		if u.DeletedAt == nil {
-			out[u.ID] = accountUserInfo(u)
+		c := userinfo.User{ID: u.ID, Username: deref(u.Username)}
+		c.Name = c.Username
+		if u.Email != nil && u.EmailVerified {
+			c.Email = *u.Email
 		}
+		out[u.ID] = c
 	}
 	return out, nil
 }

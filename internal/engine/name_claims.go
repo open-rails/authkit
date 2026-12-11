@@ -156,8 +156,15 @@ func (s *Engine) UserNamingState(ctx context.Context, id string) (naming.State, 
 	if err != nil {
 		return naming.State{}, err
 	}
+	return s.userNamingState(ctx, id, last)
+}
+
+func (s *Engine) userNamingState(ctx context.Context, id string, lastRenamedAt *time.Time) (naming.State, error) {
+	if err := s.requirePG(); err != nil {
+		return naming.State{}, err
+	}
 	now := s.namingNow()
-	state := naming.NewState(last, now)
+	state := naming.NewState(lastRenamedAt, now)
 	aliases, err := s.q.NameClaimAliasesByUser(ctx, db.NameClaimAliasesByUserParams{TenantID: s.tenantKey(ctx), OwnerID: id, AtTime: now})
 	if err != nil {
 		return state, err

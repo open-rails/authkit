@@ -16,6 +16,7 @@ import (
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/ident"
 	"github.com/open-rails/authkit/internal/jose"
+	"github.com/open-rails/authkit/internal/reqmemo"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -134,6 +135,7 @@ func (a *Authenticator) authenticate(ctx context.Context, token string, r *http.
 		if err != nil {
 			return verify.Claims{}, errmodel.Internal("verify MFA policy", err)
 		}
+		reqmemo.From(ctx).SetMFA(cl.UserID, required)
 		if required {
 			if a.s.pg == nil {
 				if !cl.MFAEnrolled {

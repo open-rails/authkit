@@ -14,18 +14,19 @@ import (
 
 const userActivityMark = `-- name: UserActivityMark :exec
 INSERT INTO user_activity_days (tenant_id, day, user_id)
-SELECT tenant_id, $1::date, id FROM users WHERE id = $2::uuid
+VALUES ($1::uuid, $2::date, $3::uuid)
 ON CONFLICT DO NOTHING
 `
 
 type UserActivityMarkParams struct {
-	Day    pgtype.Date
-	UserID string
+	TenantID string
+	Day      pgtype.Date
+	UserID   string
 }
 
-// The account was active on day; its tenant is its own.
+// The account was active on day; caller provides the account's tenant_id.
 func (q *Queries) UserActivityMark(ctx context.Context, arg UserActivityMarkParams) error {
-	_, err := q.db.Exec(ctx, userActivityMark, arg.Day, arg.UserID)
+	_, err := q.db.Exec(ctx, userActivityMark, arg.TenantID, arg.Day, arg.UserID)
 	return err
 }
 
@@ -55,33 +56,50 @@ func (q *Queries) UserActivityPruneBatch(ctx context.Context, arg UserActivityPr
 	return result.RowsAffected(), nil
 }
 
-const userMetricsActive = `-- name: UserMetricsActive :many
-SELECT day, count(*)::bigint AS accounts FROM user_activity_days
-WHERE tenant_id = $1::uuid AND day BETWEEN $2::date AND $3::date
+const userMetricsAccounts = `-- name: UserMetricsAccounts :many
+SELECT day,
+       COALESCE(sum(registered), 0)::bigint AS registered,
+       COALESCE(sum(imported), 0)::bigint AS imported
+FROM (
+  SELECT (created_at AT TIME ZONE 'UTC')::date AS day, count(*)::bigint AS registered, 0::bigint AS imported
+  FROM users
+  WHERE tenant_id = $1::uuid AND imported_at IS NULL
+    AND created_at >= $2::timestamptz AND created_at < $3::timestamptz
+  GROUP BY 1
+  UNION ALL
+  SELECT (imported_at AT TIME ZONE 'UTC')::date AS day, 0::bigint AS registered, count(*)::bigint AS imported
+  FROM users
+  WHERE tenant_id = $1::uuid AND imported_at IS NOT NULL
+    AND imported_at >= $2::timestamptz AND imported_at < $3::timestamptz
+  GROUP BY 1
+) combined
 GROUP BY day
 `
 
-type UserMetricsActiveParams struct {
+type UserMetricsAccountsParams struct {
 	TenantID string
-	First    pgtype.Date
-	Last     pgtype.Date
+	Since    time.Time
+	Until    time.Time
 }
 
-type UserMetricsActiveRow struct {
-	Day      pgtype.Date
-	Accounts int64
+type UserMetricsAccountsRow struct {
+	Day        pgtype.Date
+	Registered int64
+	Imported   int64
 }
 
-func (q *Queries) UserMetricsActive(ctx context.Context, arg UserMetricsActiveParams) ([]UserMetricsActiveRow, error) {
-	rows, err := q.db.Query(ctx, userMetricsActive, arg.TenantID, arg.First, arg.Last)
+// Native registrations and imports by UTC day in one round trip, preserving
+// index-only scans on users_registered_created_idx and users_tenant_imported_idx.
+func (q *Queries) UserMetricsAccounts(ctx context.Context, arg UserMetricsAccountsParams) ([]UserMetricsAccountsRow, error) {
+	rows, err := q.db.Query(ctx, userMetricsAccounts, arg.TenantID, arg.Since, arg.Until)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []UserMetricsActiveRow
+	var items []UserMetricsAccountsRow
 	for rows.Next() {
-		var i UserMetricsActiveRow
-		if err := rows.Scan(&i.Day, &i.Accounts); err != nil {
+		var i UserMetricsAccountsRow
+		if err := rows.Scan(&i.Day, &i.Registered, &i.Imported); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -92,97 +110,72 @@ func (q *Queries) UserMetricsActive(ctx context.Context, arg UserMetricsActivePa
 	return items, nil
 }
 
-const userMetricsActiveWindow = `-- name: UserMetricsActiveWindow :one
-SELECT count(DISTINCT user_id)::bigint AS accounts, count(*)::bigint AS account_days FROM user_activity_days
-WHERE tenant_id = $1::uuid AND day BETWEEN $2::date AND $3::date
+const userMetricsActivity = `-- name: UserMetricsActivity :many
+WITH activity AS (
+  SELECT day, user_id
+  FROM user_activity_days
+  WHERE tenant_id = $1::uuid
+    AND day BETWEEN LEAST($2::date, $3::date) AND $4::date
+)
+SELECT day,
+       count(*)::bigint AS accounts,
+       0::bigint AS weekly_active,
+       0::bigint AS monthly_active,
+       0::bigint AS monthly_account_days
+FROM activity
+WHERE day BETWEEN $2::date AND $4::date
+GROUP BY day
+UNION ALL
+SELECT NULL::date AS day,
+       0::bigint AS accounts,
+       count(DISTINCT user_id) FILTER (WHERE day >= $5::date)::bigint AS weekly_active,
+       count(DISTINCT user_id) FILTER (WHERE day >= $3::date)::bigint AS monthly_active,
+       count(*) FILTER (WHERE day >= $3::date)::bigint AS monthly_account_days
+FROM activity
+WHERE day >= $3::date
 `
 
-type UserMetricsActiveWindowParams struct {
-	TenantID string
-	First    pgtype.Date
-	Last     pgtype.Date
+type UserMetricsActivityParams struct {
+	TenantID   string
+	First      pgtype.Date
+	MonthFirst pgtype.Date
+	Last       pgtype.Date
+	WeekFirst  pgtype.Date
 }
 
-type UserMetricsActiveWindowRow struct {
-	Accounts    int64
-	AccountDays int64
+type UserMetricsActivityRow struct {
+	Day                pgtype.Date
+	Accounts           int64
+	WeeklyActive       int64
+	MonthlyActive      int64
+	MonthlyAccountDays int64
 }
 
-// Distinct accounts active from first through last, and their active days.
-func (q *Queries) UserMetricsActiveWindow(ctx context.Context, arg UserMetricsActiveWindowParams) (UserMetricsActiveWindowRow, error) {
-	row := q.db.QueryRow(ctx, userMetricsActiveWindow, arg.TenantID, arg.First, arg.Last)
-	var i UserMetricsActiveWindowRow
-	err := row.Scan(&i.Accounts, &i.AccountDays)
-	return i, err
-}
-
-const userMetricsImported = `-- name: UserMetricsImported :many
-SELECT (imported_at AT TIME ZONE 'UTC')::date AS day, count(*)::bigint AS accounts FROM users
-WHERE tenant_id = $1::uuid
-  AND imported_at >= $2::timestamptz AND imported_at < $3::timestamptz
-GROUP BY 1
-`
-
-type UserMetricsImportedParams struct {
-	TenantID string
-	Since    time.Time
-	Until    time.Time
-}
-
-type UserMetricsImportedRow struct {
-	Day      pgtype.Date
-	Accounts int64
-}
-
-func (q *Queries) UserMetricsImported(ctx context.Context, arg UserMetricsImportedParams) ([]UserMetricsImportedRow, error) {
-	rows, err := q.db.Query(ctx, userMetricsImported, arg.TenantID, arg.Since, arg.Until)
+// Daily active accounts over [first, last] plus 7-day and 30-day distinct
+// active totals ending on last, in one scan of user_activity_days.
+// The summary row has day IS NULL; daily rows have day IS NOT NULL.
+func (q *Queries) UserMetricsActivity(ctx context.Context, arg UserMetricsActivityParams) ([]UserMetricsActivityRow, error) {
+	rows, err := q.db.Query(ctx, userMetricsActivity,
+		arg.TenantID,
+		arg.First,
+		arg.MonthFirst,
+		arg.Last,
+		arg.WeekFirst,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []UserMetricsImportedRow
+	var items []UserMetricsActivityRow
 	for rows.Next() {
-		var i UserMetricsImportedRow
-		if err := rows.Scan(&i.Day, &i.Accounts); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const userMetricsRegistered = `-- name: UserMetricsRegistered :many
-SELECT (created_at AT TIME ZONE 'UTC')::date AS day, count(*)::bigint AS accounts FROM users
-WHERE tenant_id = $1::uuid AND imported_at IS NULL
-  AND created_at >= $2::timestamptz AND created_at < $3::timestamptz
-GROUP BY 1
-`
-
-type UserMetricsRegisteredParams struct {
-	TenantID string
-	Since    time.Time
-	Until    time.Time
-}
-
-type UserMetricsRegisteredRow struct {
-	Day      pgtype.Date
-	Accounts int64
-}
-
-// Accounts created here, by UTC day; imported ones are not registrations.
-func (q *Queries) UserMetricsRegistered(ctx context.Context, arg UserMetricsRegisteredParams) ([]UserMetricsRegisteredRow, error) {
-	rows, err := q.db.Query(ctx, userMetricsRegistered, arg.TenantID, arg.Since, arg.Until)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []UserMetricsRegisteredRow
-	for rows.Next() {
-		var i UserMetricsRegisteredRow
-		if err := rows.Scan(&i.Day, &i.Accounts); err != nil {
+		var i UserMetricsActivityRow
+		if err := rows.Scan(
+			&i.Day,
+			&i.Accounts,
+			&i.WeeklyActive,
+			&i.MonthlyActive,
+			&i.MonthlyAccountDays,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -5,7 +5,17 @@ INSERT INTO refresh_sessions (id, user_id, issuer, current_token_hash, expires_a
 VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, CASE WHEN 'mfa' = ANY($8::text[]) THEN now() END, sqlc.narg(dpop_jkt));
 
 -- name: SessionByCurrentTokenHash :one
-SELECT s.id::text AS id, s.user_id, s.auth_methods, s.dpop_jkt
+-- Loads the live refresh session along with the user's access/MFA gates,
+-- freshness timestamps, and whether they hold any live group roles, so
+-- ExchangeRefreshToken avoids separate users/MFA/freshness/role round trips.
+SELECT s.id::text AS id, s.user_id, s.auth_methods, s.dpop_jkt,
+       COALESCE(s.last_authenticated_at, s.created_at)::timestamptz AS fresh_since,
+       s.mfa_authenticated_at,
+       u.tenant_id::text AS tenant_id, u.deleted_at, u.banned, u.banned_until, u.mfa_required,
+       EXISTS(SELECT 1 FROM mfa_settings ms WHERE ms.user_id = s.user_id)::boolean AS has_mfa_settings,
+       COALESCE((SELECT array_agg(DISTINCT mf.method) FROM mfa_factors mf WHERE mf.user_id = s.user_id), '{}'::text[])::text[] AS factor_methods,
+       EXISTS(SELECT 1 FROM user_passkeys pk WHERE pk.user_id = s.user_id)::boolean AS has_passkey,
+       EXISTS(SELECT 1 FROM group_user_roles a JOIN permission_groups g ON g.id = a.permission_group_id WHERE a.user_id = s.user_id AND g.deleted_at IS NULL)::boolean AS has_group_roles
 FROM refresh_sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.current_token_hash = $1 AND s.issuer = $2 AND s.revoked_at IS NULL
@@ -17,7 +27,14 @@ WHERE s.current_token_hash = $1 AND s.issuer = $2 AND s.revoked_at IS NULL
 -- immediate predecessor can open the current grace seal; older hashes still
 -- identify the session for reuse detection.
 SELECT s.id::text AS id, s.user_id, s.auth_methods, s.expires_at,
-       s.current_token_hash, s.previous_successor_sealed, s.previous_rotated_at, s.dpop_jkt
+       s.current_token_hash, s.previous_successor_sealed, s.previous_rotated_at, s.dpop_jkt,
+       COALESCE(s.last_authenticated_at, s.created_at)::timestamptz AS fresh_since,
+       s.mfa_authenticated_at,
+       u.tenant_id::text AS tenant_id, u.deleted_at, u.banned, u.banned_until, u.mfa_required,
+       EXISTS(SELECT 1 FROM mfa_settings ms WHERE ms.user_id = s.user_id)::boolean AS has_mfa_settings,
+       COALESCE((SELECT array_agg(DISTINCT mf.method) FROM mfa_factors mf WHERE mf.user_id = s.user_id), '{}'::text[])::text[] AS factor_methods,
+       EXISTS(SELECT 1 FROM user_passkeys pk WHERE pk.user_id = s.user_id)::boolean AS has_passkey,
+       EXISTS(SELECT 1 FROM group_user_roles a JOIN permission_groups g ON g.id = a.permission_group_id WHERE a.user_id = s.user_id AND g.deleted_at IS NULL)::boolean AS has_group_roles
 FROM refresh_token_history h
 JOIN refresh_sessions s ON s.id = h.session_id
 JOIN users u ON u.id = s.user_id
@@ -180,12 +197,17 @@ SELECT EXISTS(SELECT 1 FROM usable_users WHERE id = sqlc.arg(user_id)::uuid)::bo
      AND revoked_at IS NULL))::boolean AS signed_in;
 
 -- name: AccountSessionLive :one
--- AccountTenant and UserSessionLive in one statement: the account's tenant
--- ('' when it is deleted or missing) and the session check.
-SELECT COALESCE((SELECT tenant_id::text FROM users WHERE id = sqlc.arg(user_id)::uuid AND deleted_at IS NULL), '')::text AS tenant_id,
-  EXISTS(SELECT 1 FROM usable_users WHERE id = sqlc.arg(user_id)::uuid)::boolean AS usable,
+-- Single PK probe on users for tenant ownership, usability, and basic contact
+-- fields, paired with the session/device-key liveness check.
+SELECT COALESCE(CASE WHEN u.deleted_at IS NULL THEN u.tenant_id::text END, '')::text AS tenant_id,
+  COALESCE(u.deleted_at IS NULL AND NOT ban_in_force(u.banned, u.banned_until), false)::boolean AS usable,
   (sqlc.arg(session_id)::text = '' AND sqlc.arg(device_key_id)::text = ''
    OR EXISTS(SELECT 1 FROM refresh_sessions WHERE id = NULLIF(sqlc.arg(session_id)::text, '')::uuid AND user_id = sqlc.arg(user_id)::uuid
      AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()))
    OR EXISTS(SELECT 1 FROM user_device_keys WHERE id = NULLIF(sqlc.arg(device_key_id)::text, '')::uuid AND user_id = sqlc.arg(user_id)::uuid
-     AND revoked_at IS NULL))::boolean AS signed_in;
+     AND revoked_at IS NULL))::boolean AS signed_in,
+  CASE WHEN u.deleted_at IS NULL THEN u.email::text END AS email,
+  COALESCE(u.deleted_at IS NULL AND u.email_verified, false)::boolean AS email_verified,
+  COALESCE(CASE WHEN u.deleted_at IS NULL THEN u.username END, '')::text AS username
+FROM (SELECT 1) AS _one
+LEFT JOIN users u ON u.id = sqlc.arg(user_id)::uuid;

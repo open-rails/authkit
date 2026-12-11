@@ -215,20 +215,24 @@ func (s *Engine) personalTokenAuthority(ctx context.Context, st *permissionGroup
 	if err != nil {
 		return out, err
 	}
-	if row.PermissionGroupID != group.ID {
+	return s.personalTokenAuthorityWithRow(ctx, st, out, row.OwnerUserID, row.PermissionGroupID, row.TenantID, row.Permissions, group)
+}
+
+func (s *Engine) personalTokenAuthorityWithRow(ctx context.Context, st *permissionGroupStore, out authority, ownerUserID, permissionGroupID, tenantID string, permissions []string, group groupTarget) (authority, error) {
+	if permissionGroupID != group.ID {
 		return out, nil
 	}
-	tenant, err := iam.ParseTenantID(row.TenantID)
+	tenant, err := iam.ParseTenantID(tenantID)
 	if err != nil {
 		return out, err
 	}
-	owner := iam.InTenant(iam.UserIdentity(row.OwnerUserID), tenant)
-	current, err := s.userAuthority(ctx, st, authority{who: owner}, row.OwnerUserID, iam.SessionRef{}, group)
+	owner := iam.InTenant(iam.UserIdentity(ownerUserID), tenant)
+	current, err := s.userAuthority(ctx, st, authority{who: owner}, ownerUserID, iam.SessionRef{}, group)
 	if err != nil {
 		return out, err
 	}
 	out.credentialGroup = group.ID
-	for _, p := range row.Permissions {
+	for _, p := range permissions {
 		if s.personalPermission(p) && current.covers(ident.Perm(p)) {
 			out.grants = append(out.grants, p)
 		}
@@ -256,7 +260,7 @@ func (s *Engine) ResolvePersonalAccessToken(ctx context.Context, token string) (
 		return out, iam.ErrPersonalAccessTokenInvalid
 	}
 	group := groupTarget{ID: row.PermissionGroupID, Persona: ident.Persona(row.Persona)}
-	authority, err := s.personalTokenAuthority(ctx, s.groupStore(), authority{}, row.ID, group)
+	authority, err := s.personalTokenAuthorityWithRow(ctx, s.groupStore(), authority{}, row.OwnerUserID, row.PermissionGroupID, row.TenantID, row.Permissions, group)
 	if errors.Is(err, iam.ErrInsufficientAuthority) || errors.Is(err, iam.ErrTwoFAEnrollmentRequired) {
 		return out, iam.ErrPersonalAccessTokenInvalid
 	}

@@ -214,6 +214,35 @@ func (q *Queries) GroupOAuthClientLive(ctx context.Context, clientID string) (Gr
 	return i, err
 }
 
+const groupOAuthClientLiveIDs = `-- name: GroupOAuthClientLiveIDs :many
+SELECT c.client_id
+FROM group_oauth_clients c
+JOIN permission_groups g ON g.id = c.permission_group_id
+WHERE c.client_id = ANY($1::text[])
+  AND c.disabled_at IS NULL AND g.deleted_at IS NULL
+`
+
+// Enabled OAuth clients in live groups among client_ids.
+func (q *Queries) GroupOAuthClientLiveIDs(ctx context.Context, clientIds []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, groupOAuthClientLiveIDs, clientIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var client_id string
+		if err := rows.Scan(&client_id); err != nil {
+			return nil, err
+		}
+		items = append(items, client_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const groupOAuthClientRedirectOrigin = `-- name: GroupOAuthClientRedirectOrigin :one
 SELECT EXISTS (
     SELECT 1 FROM group_oauth_clients c

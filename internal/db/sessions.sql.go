@@ -11,38 +11,60 @@ import (
 )
 
 const accountSessionLive = `-- name: AccountSessionLive :one
-SELECT COALESCE((SELECT tenant_id::text FROM users WHERE id = $1::uuid AND deleted_at IS NULL), '')::text AS tenant_id,
-  EXISTS(SELECT 1 FROM usable_users WHERE id = $1::uuid)::boolean AS usable,
-  ($2::text = '' AND $3::text = ''
-   OR EXISTS(SELECT 1 FROM refresh_sessions WHERE id = NULLIF($2::text, '')::uuid AND user_id = $1::uuid
+SELECT COALESCE(CASE WHEN u.deleted_at IS NULL THEN u.tenant_id::text END, '')::text AS tenant_id,
+  COALESCE(u.deleted_at IS NULL AND NOT ban_in_force(u.banned, u.banned_until), false)::boolean AS usable,
+  ($1::text = '' AND $2::text = ''
+   OR EXISTS(SELECT 1 FROM refresh_sessions WHERE id = NULLIF($1::text, '')::uuid AND user_id = $3::uuid
      AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()))
-   OR EXISTS(SELECT 1 FROM user_device_keys WHERE id = NULLIF($3::text, '')::uuid AND user_id = $1::uuid
-     AND revoked_at IS NULL))::boolean AS signed_in
+   OR EXISTS(SELECT 1 FROM user_device_keys WHERE id = NULLIF($2::text, '')::uuid AND user_id = $3::uuid
+     AND revoked_at IS NULL))::boolean AS signed_in,
+  CASE WHEN u.deleted_at IS NULL THEN u.email::text END AS email,
+  COALESCE(u.deleted_at IS NULL AND u.email_verified, false)::boolean AS email_verified,
+  COALESCE(CASE WHEN u.deleted_at IS NULL THEN u.username END, '')::text AS username
+FROM (SELECT 1) AS _one
+LEFT JOIN users u ON u.id = $3::uuid
 `
 
 type AccountSessionLiveParams struct {
-	UserID      string
 	SessionID   string
 	DeviceKeyID string
+	UserID      string
 }
 
 type AccountSessionLiveRow struct {
-	TenantID string
-	Usable   bool
-	SignedIn bool
+	TenantID      string
+	Usable        bool
+	SignedIn      bool
+	Email         *string
+	EmailVerified bool
+	Username      string
 }
 
-// AccountTenant and UserSessionLive in one statement: the account's tenant
-// (” when it is deleted or missing) and the session check.
+// Single PK probe on users for tenant ownership, usability, and basic contact
+// fields, paired with the session/device-key liveness check.
 func (q *Queries) AccountSessionLive(ctx context.Context, arg AccountSessionLiveParams) (AccountSessionLiveRow, error) {
-	row := q.db.QueryRow(ctx, accountSessionLive, arg.UserID, arg.SessionID, arg.DeviceKeyID)
+	row := q.db.QueryRow(ctx, accountSessionLive, arg.SessionID, arg.DeviceKeyID, arg.UserID)
 	var i AccountSessionLiveRow
-	err := row.Scan(&i.TenantID, &i.Usable, &i.SignedIn)
+	err := row.Scan(
+		&i.TenantID,
+		&i.Usable,
+		&i.SignedIn,
+		&i.Email,
+		&i.EmailVerified,
+		&i.Username,
+	)
 	return i, err
 }
 
 const sessionByCurrentTokenHash = `-- name: SessionByCurrentTokenHash :one
-SELECT s.id::text AS id, s.user_id, s.auth_methods, s.dpop_jkt
+SELECT s.id::text AS id, s.user_id, s.auth_methods, s.dpop_jkt,
+       COALESCE(s.last_authenticated_at, s.created_at)::timestamptz AS fresh_since,
+       s.mfa_authenticated_at,
+       u.tenant_id::text AS tenant_id, u.deleted_at, u.banned, u.banned_until, u.mfa_required,
+       EXISTS(SELECT 1 FROM mfa_settings ms WHERE ms.user_id = s.user_id)::boolean AS has_mfa_settings,
+       COALESCE((SELECT array_agg(DISTINCT mf.method) FROM mfa_factors mf WHERE mf.user_id = s.user_id), '{}'::text[])::text[] AS factor_methods,
+       EXISTS(SELECT 1 FROM user_passkeys pk WHERE pk.user_id = s.user_id)::boolean AS has_passkey,
+       EXISTS(SELECT 1 FROM group_user_roles a JOIN permission_groups g ON g.id = a.permission_group_id WHERE a.user_id = s.user_id AND g.deleted_at IS NULL)::boolean AS has_group_roles
 FROM refresh_sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.current_token_hash = $1 AND s.issuer = $2 AND s.revoked_at IS NULL
@@ -57,12 +79,26 @@ type SessionByCurrentTokenHashParams struct {
 }
 
 type SessionByCurrentTokenHashRow struct {
-	ID          string
-	UserID      string
-	AuthMethods []string
-	DpopJkt     *string
+	ID                 string
+	UserID             string
+	AuthMethods        []string
+	DpopJkt            *string
+	FreshSince         time.Time
+	MfaAuthenticatedAt *time.Time
+	TenantID           string
+	DeletedAt          *time.Time
+	Banned             bool
+	BannedUntil        *time.Time
+	MfaRequired        bool
+	HasMfaSettings     bool
+	FactorMethods      []string
+	HasPasskey         bool
+	HasGroupRoles      bool
 }
 
+// Loads the live refresh session along with the user's access/MFA gates,
+// freshness timestamps, and whether they hold any live group roles, so
+// ExchangeRefreshToken avoids separate users/MFA/freshness/role round trips.
 func (q *Queries) SessionByCurrentTokenHash(ctx context.Context, arg SessionByCurrentTokenHashParams) (SessionByCurrentTokenHashRow, error) {
 	row := q.db.QueryRow(ctx, sessionByCurrentTokenHash, arg.CurrentTokenHash, arg.Issuer, arg.TenantID)
 	var i SessionByCurrentTokenHashRow
@@ -71,13 +107,31 @@ func (q *Queries) SessionByCurrentTokenHash(ctx context.Context, arg SessionByCu
 		&i.UserID,
 		&i.AuthMethods,
 		&i.DpopJkt,
+		&i.FreshSince,
+		&i.MfaAuthenticatedAt,
+		&i.TenantID,
+		&i.DeletedAt,
+		&i.Banned,
+		&i.BannedUntil,
+		&i.MfaRequired,
+		&i.HasMfaSettings,
+		&i.FactorMethods,
+		&i.HasPasskey,
+		&i.HasGroupRoles,
 	)
 	return i, err
 }
 
 const sessionByHistoricalTokenHash = `-- name: SessionByHistoricalTokenHash :one
 SELECT s.id::text AS id, s.user_id, s.auth_methods, s.expires_at,
-       s.current_token_hash, s.previous_successor_sealed, s.previous_rotated_at, s.dpop_jkt
+       s.current_token_hash, s.previous_successor_sealed, s.previous_rotated_at, s.dpop_jkt,
+       COALESCE(s.last_authenticated_at, s.created_at)::timestamptz AS fresh_since,
+       s.mfa_authenticated_at,
+       u.tenant_id::text AS tenant_id, u.deleted_at, u.banned, u.banned_until, u.mfa_required,
+       EXISTS(SELECT 1 FROM mfa_settings ms WHERE ms.user_id = s.user_id)::boolean AS has_mfa_settings,
+       COALESCE((SELECT array_agg(DISTINCT mf.method) FROM mfa_factors mf WHERE mf.user_id = s.user_id), '{}'::text[])::text[] AS factor_methods,
+       EXISTS(SELECT 1 FROM user_passkeys pk WHERE pk.user_id = s.user_id)::boolean AS has_passkey,
+       EXISTS(SELECT 1 FROM group_user_roles a JOIN permission_groups g ON g.id = a.permission_group_id WHERE a.user_id = s.user_id AND g.deleted_at IS NULL)::boolean AS has_group_roles
 FROM refresh_token_history h
 JOIN refresh_sessions s ON s.id = h.session_id
 JOIN users u ON u.id = s.user_id
@@ -100,6 +154,17 @@ type SessionByHistoricalTokenHashRow struct {
 	PreviousSuccessorSealed []byte
 	PreviousRotatedAt       *time.Time
 	DpopJkt                 *string
+	FreshSince              time.Time
+	MfaAuthenticatedAt      *time.Time
+	TenantID                string
+	DeletedAt               *time.Time
+	Banned                  bool
+	BannedUntil             *time.Time
+	MfaRequired             bool
+	HasMfaSettings          bool
+	FactorMethods           []string
+	HasPasskey              bool
+	HasGroupRoles           bool
 }
 
 // A consumed token stays attributable for 90 days (SessionRotate). Only the
@@ -117,6 +182,17 @@ func (q *Queries) SessionByHistoricalTokenHash(ctx context.Context, arg SessionB
 		&i.PreviousSuccessorSealed,
 		&i.PreviousRotatedAt,
 		&i.DpopJkt,
+		&i.FreshSince,
+		&i.MfaAuthenticatedAt,
+		&i.TenantID,
+		&i.DeletedAt,
+		&i.Banned,
+		&i.BannedUntil,
+		&i.MfaRequired,
+		&i.HasMfaSettings,
+		&i.FactorMethods,
+		&i.HasPasskey,
+		&i.HasGroupRoles,
 	)
 	return i, err
 }

@@ -7,8 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/provider"
 )
 
@@ -135,9 +133,28 @@ func (s *Engine) pruneStaleIssuers(ctx context.Context) {
 	if rs := s.resource; rs != nil {
 		rs.evictIdle(now)
 		if s.pg != nil {
-			for _, iss := range rs.registeredIssuers() {
-				if _, err := s.GetRemoteApplication(ctx, iss); errors.Is(err, iam.ErrRemoteApplicationNotFound) || errors.Is(err, iam.ErrInvalidRemoteApplication) || errors.Is(err, iam.ErrGroupNotFound) {
-					s.evictIssuerKeys(iss)
+			if issuers := rs.registeredIssuers(); len(issuers) > 0 {
+				trimmed := make([]string, 0, len(issuers))
+				for _, iss := range issuers {
+					if t := strings.TrimSpace(iss); t != "" {
+						trimmed = append(trimmed, t)
+					}
+				}
+				live := map[string]bool{}
+				var err error
+				if len(trimmed) > 0 {
+					var rows []string
+					rows, err = s.q.RemoteApplicationLiveIssuers(ctx, trimmed)
+					for _, iss := range rows {
+						live[iss] = true
+					}
+				}
+				if err == nil {
+					for _, iss := range issuers {
+						if t := strings.TrimSpace(iss); t == "" || !live[t] {
+							s.evictIssuerKeys(iss)
+						}
+					}
 				}
 			}
 		}
@@ -145,9 +162,18 @@ func (s *Engine) pruneStaleIssuers(ctx context.Context) {
 	if cv := s.existingClientAssertionVerifier(); cv != nil {
 		cv.evictIdle(now)
 		if s.pg != nil {
-			for _, cid := range cv.registeredIDs() {
-				if _, err := s.q.GroupOAuthClientLive(ctx, cid); errors.Is(err, pgx.ErrNoRows) {
-					s.evictClientAssertion(cid)
+			if cids := cv.registeredIDs(); len(cids) > 0 {
+				rows, err := s.q.GroupOAuthClientLiveIDs(ctx, cids)
+				if err == nil {
+					live := make(map[string]bool, len(rows))
+					for _, cid := range rows {
+						live[cid] = true
+					}
+					for _, cid := range cids {
+						if !live[cid] {
+							s.evictClientAssertion(cid)
+						}
+					}
 				}
 			}
 		}

@@ -89,3 +89,11 @@ ORDER BY oc.updated_at DESC, oc.client_id;
 
 -- name: GroupOAuthClientByID :one
 SELECT * FROM group_oauth_clients WHERE client_id = sqlc.arg(client_id);
+
+-- name: GroupOAuthClientLiveIDs :many
+-- Enabled OAuth clients in live groups among client_ids.
+SELECT c.client_id
+FROM group_oauth_clients c
+JOIN permission_groups g ON g.id = c.permission_group_id
+WHERE c.client_id = ANY(sqlc.arg(client_ids)::text[])
+  AND c.disabled_at IS NULL AND g.deleted_at IS NULL;
