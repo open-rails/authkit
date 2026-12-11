@@ -103,7 +103,7 @@ func (s *Engine) logSessionEvent(ctx context.Context, e authflow.AuthSessionEven
 // logSessionCreated records a session creation event (best-effort): a
 // sign-in, which is the account's activity too.
 func (s *Engine) logSessionCreated(ctx context.Context, userID string, method string, sessionID string, ip *string, ua *string) {
-	s.markActive(ctx, userID)
+	s.markActive(ctx, s.tenantKey(ctx), userID)
 	m := strings.TrimSpace(method)
 	var mPtr *string
 	if m != "" {

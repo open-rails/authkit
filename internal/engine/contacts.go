@@ -28,14 +28,11 @@ func (s *Engine) Recipients(ctx context.Context, ids []string) (map[string]messa
 	if len(valid) == 0 {
 		return out, nil
 	}
-	users, err := s.q.TenantUsersByIDs(ctx, db.TenantUsersByIDsParams{TenantID: s.tenantKey(ctx), Ids: valid})
+	users, err := s.readQueries().TenantRecipientsByIDs(ctx, db.TenantRecipientsByIDsParams{TenantID: s.tenantKey(ctx), Ids: valid})
 	if err != nil {
 		return nil, err
 	}
 	for _, u := range users {
-		if u.DeletedAt != nil {
-			continue
-		}
 		r := message.Recipient{UserID: u.ID, Name: deref(u.Username)}
 		if u.Email != nil && u.EmailVerified {
 			r.Email = *u.Email

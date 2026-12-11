@@ -16,6 +16,7 @@ import (
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/ident"
 	"github.com/open-rails/authkit/internal/rbac"
+	"github.com/open-rails/authkit/internal/reqmemo"
 )
 
 // PermissionGroupSchema returns the compiled Config.Roles.
@@ -140,6 +141,7 @@ func (s *Engine) can(ctx context.Context, a auth.Identity, ref iam.GroupRef, per
 		return false, err
 	}
 	st := s.groupStore()
+	st.memo = reqmemo.From(ctx)
 	g, err := s.resolveGroup(ctx, st, ref)
 	if errors.Is(err, iam.ErrGroupNotFound) {
 		return false, nil

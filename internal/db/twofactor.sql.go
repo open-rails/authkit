@@ -326,3 +326,59 @@ func (q *Queries) UserGroupRoles(ctx context.Context, userID string) ([]UserGrou
 	}
 	return items, nil
 }
+
+const userMFAPolicy = `-- name: UserMFAPolicy :many
+SELECT u.mfa_required,
+       COALESCE(r.persona, '')::text AS persona,
+       COALESCE(r.role, '')::text AS role,
+       r.custom_permissions
+FROM users u
+LEFT JOIN LATERAL (
+  SELECT g.persona, a.role, cr.permissions AS custom_permissions
+  FROM group_user_roles a
+  JOIN permission_groups g ON g.id = a.permission_group_id AND g.deleted_at IS NULL
+  LEFT JOIN group_custom_roles cr ON cr.permission_group_id = a.permission_group_id AND cr.role = a.role
+  WHERE NOT u.mfa_required AND $1::boolean AND a.user_id = u.id
+) r ON true
+WHERE u.id = $2::uuid
+`
+
+type UserMFAPolicyParams struct {
+	CheckRoles bool
+	UserID     string
+}
+
+type UserMFAPolicyRow struct {
+	MfaRequired       bool
+	Persona           string
+	Role              string
+	CustomPermissions []string
+}
+
+// The account's mfa_required flag plus its live group roles in one round trip.
+// Returns 0 rows when the user does not exist; skips the role lookup when
+// mfa_required is already true or check_roles is false.
+func (q *Queries) UserMFAPolicy(ctx context.Context, arg UserMFAPolicyParams) ([]UserMFAPolicyRow, error) {
+	rows, err := q.db.Query(ctx, userMFAPolicy, arg.CheckRoles, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UserMFAPolicyRow
+	for rows.Next() {
+		var i UserMFAPolicyRow
+		if err := rows.Scan(
+			&i.MfaRequired,
+			&i.Persona,
+			&i.Role,
+			&i.CustomPermissions,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

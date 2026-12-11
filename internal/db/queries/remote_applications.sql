@@ -83,3 +83,11 @@ FOR UPDATE;
 -- operation's.
 UPDATE remote_applications SET enabled = false, declared_by = NULL, private_network = false, updated_at = now()
 WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+
+-- name: RemoteApplicationLiveIssuers :many
+-- Enabled remote applications in live groups among issuers.
+SELECT a.issuer
+FROM remote_applications a
+JOIN permission_groups g ON g.id = a.permission_group_id
+WHERE a.issuer = ANY(sqlc.arg(issuers)::text[])
+  AND a.enabled AND g.deleted_at IS NULL;

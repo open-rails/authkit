@@ -14,6 +14,7 @@ import (
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
 	"github.com/open-rails/authkit/internal/ident"
+	"github.com/open-rails/authkit/internal/reqmemo"
 )
 
 var errTwoFARequired = errmodel.E(errmodel.CodeTwoFARequired)
@@ -114,19 +115,43 @@ func (s *Engine) userRequiresMFA(ctx context.Context, q db.DBTX, userID string) 
 	if s.pg == nil {
 		return false, nil
 	}
-	required, err := db.New(q).UserMFARequirement(ctx, userID)
-	if err != nil || required {
-		return required, err
+	checkRoles := len(s.mfaRequiredRoles()) > 0
+	rows, err := db.New(q).UserMFAPolicy(ctx, db.UserMFAPolicyParams{CheckRoles: checkRoles, UserID: userID})
+	if err != nil {
+		return false, err
 	}
-	return s.userHoldsMFARequiredRole(ctx, q, userID)
+	if len(rows) == 0 {
+		return false, pgx.ErrNoRows
+	}
+	if rows[0].MfaRequired {
+		return true, nil
+	}
+	if !checkRoles {
+		return false, nil
+	}
+	for _, r := range rows {
+		if r.Persona != "" && r.Role != "" && s.assignedRoleRequiresMFA(ident.Persona(r.Persona), ident.RoleText(r.Role), r.CustomPermissions) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Trusted Go callers still cannot turn a pending human role into usable
 // authority. Request authenticators additionally require a proven MFA session.
 func (s *Engine) requireUserMFAEnrollment(ctx context.Context, q db.DBTX, userID string, resolvedGrants ...[]string) error {
-	required, err := s.userRequiresMFA(ctx, q, userID)
-	if err != nil {
-		return err
+	return s.requireUserMFAEnrollmentMemo(ctx, q, nil, userID, resolvedGrants...)
+}
+
+func (s *Engine) requireUserMFAEnrollmentMemo(ctx context.Context, q db.DBTX, memo *reqmemo.Memo, userID string, resolvedGrants ...[]string) error {
+	required, ok := memo.MFA(userID)
+	if !ok {
+		var err error
+		required, err = s.userRequiresMFA(ctx, q, userID)
+		if err != nil {
+			return err
+		}
+		memo.SetMFA(userID, required)
 	}
 	// Recheck the actual grants being returned: a concurrent role assignment
 	// may have landed after the policy lookup above.
@@ -143,21 +168,6 @@ func (s *Engine) requireUserMFAEnrollment(ctx context.Context, q db.DBTX, userID
 		return err
 	}
 	return iam.ErrTwoFAEnrollmentRequired
-}
-
-// userHoldsMFARequiredRole reports whether userID currently holds at least one
-// role, in any live permission group, whose permissions need MFA.
-func (s *Engine) userHoldsMFARequiredRole(ctx context.Context, q db.DBTX, userID string) (bool, error) {
-	assignments, err := db.New(q).UserGroupRoles(ctx, userID)
-	if err != nil {
-		return false, err
-	}
-	for _, a := range assignments {
-		if s.assignedRoleRequiresMFA(ident.Persona(a.Persona), ident.RoleText(a.Role), a.CustomPermissions) {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // assignedRoleRequiresMFA reports whether a held role, read with its custom

@@ -13,11 +13,11 @@ import (
 const personalTokenByID = `-- name: PersonalTokenByID :one
 SELECT p.id, p.owner_user_id, p.permission_group_id, p.permissions,
        u.tenant_id::text AS tenant_id, g.persona, g.created_at AS group_created_at
-FROM personal_access_tokens p JOIN usable_users live ON live.id=p.owner_user_id
-JOIN users u ON u.id=live.id
-JOIN permission_groups g ON g.id=p.permission_group_id AND g.deleted_at IS NULL
-WHERE p.id=$1 AND p.catalog_issuer=$2
- AND p.revoked_at IS NULL AND p.expires_at>now()
+FROM personal_access_tokens p
+JOIN users u ON u.id = p.owner_user_id AND u.deleted_at IS NULL AND NOT ban_in_force(u.banned, u.banned_until)
+JOIN permission_groups g ON g.id = p.permission_group_id AND g.deleted_at IS NULL
+WHERE p.id = $1 AND p.catalog_issuer = $2
+ AND p.revoked_at IS NULL AND p.expires_at > now()
 `
 
 type PersonalTokenByIDParams struct {
@@ -53,11 +53,11 @@ func (q *Queries) PersonalTokenByID(ctx context.Context, arg PersonalTokenByIDPa
 const personalTokenByLookupID = `-- name: PersonalTokenByLookupID :one
 SELECT p.id, p.owner_user_id, p.permission_group_id, p.permissions, p.secret_hash,
        u.tenant_id::text AS tenant_id, g.persona, g.created_at AS group_created_at
-FROM personal_access_tokens p JOIN usable_users live ON live.id=p.owner_user_id
-JOIN users u ON u.id=live.id
-JOIN permission_groups g ON g.id=p.permission_group_id AND g.deleted_at IS NULL
-WHERE p.lookup_id=$1 AND p.catalog_issuer=$2
- AND p.revoked_at IS NULL AND p.expires_at>now()
+FROM personal_access_tokens p
+JOIN users u ON u.id = p.owner_user_id AND u.deleted_at IS NULL AND NOT ban_in_force(u.banned, u.banned_until)
+JOIN permission_groups g ON g.id = p.permission_group_id AND g.deleted_at IS NULL
+WHERE p.lookup_id = $1 AND p.catalog_issuer = $2
+ AND p.revoked_at IS NULL AND p.expires_at > now()
 `
 
 type PersonalTokenByLookupIDParams struct {

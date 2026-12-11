@@ -1,0 +1,128 @@
+// Package reqmemo holds per-request memoized authority reads shared across
+// request verification, session liveness, and permission checks on the same
+// request. Mutations and explicit live rechecks (CheckCredential,
+// ResolveTenantActor) never consult a Memo.
+package reqmemo
+
+import (
+	"context"
+	"sync"
+)
+
+type key struct{}
+
+// SessionCheck caches one AccountSessionLive probe within a single request,
+// including basic contact fields read from the same users PK lookup.
+type SessionCheck struct {
+	UserID        string
+	SessionID     string
+	DeviceKeyID   string
+	TenantID      string
+	Usable        bool
+	SignedIn      bool
+	Email         *string
+	EmailVerified bool
+	Username      string
+}
+
+// MFACheck caches one userRequiresMFA result within a single request.
+type MFACheck struct {
+	UserID   string
+	Required bool
+}
+
+// Memo is a concurrency-safe per-request cache of liveness and MFA-policy reads.
+type Memo struct {
+	mu      sync.Mutex
+	session *SessionCheck
+	mfa     *MFACheck
+}
+
+// New returns an empty per-request memo.
+func New() *Memo { return &Memo{} }
+
+// With attaches m to ctx. A nil m returns ctx unchanged.
+func With(ctx context.Context, m *Memo) context.Context {
+	if m == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, key{}, m)
+}
+
+// Without strips any request memo from ctx so live rechecks always hit storage.
+func Without(ctx context.Context) context.Context {
+	return context.WithValue(ctx, key{}, (*Memo)(nil))
+}
+
+// From returns the per-request memo attached to ctx, or nil.
+func From(ctx context.Context) *Memo {
+	if ctx == nil {
+		return nil
+	}
+	m, _ := ctx.Value(key{}).(*Memo)
+	return m
+}
+
+// SetSession stores a completed account+session liveness check on m.
+func (m *Memo) SetSession(c SessionCheck) {
+	if m == nil {
+		return
+	}
+	cp := c
+	if c.Email != nil {
+		v := *c.Email
+		cp.Email = &v
+	}
+	m.mu.Lock()
+	m.session = &cp
+	m.mu.Unlock()
+}
+
+// Session returns a memoized liveness check matching (userID, sessionID, deviceKeyID).
+func (m *Memo) Session(userID, sessionID, deviceKeyID string) (SessionCheck, bool) {
+	if m == nil {
+		return SessionCheck{}, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.session == nil || m.session.UserID != userID || m.session.SessionID != sessionID || m.session.DeviceKeyID != deviceKeyID {
+		return SessionCheck{}, false
+	}
+	return *m.session, true
+}
+
+// Contact returns memoized contact fields for userID from a live session probe.
+func (m *Memo) Contact(userID string) (email *string, emailVerified bool, username string, ok bool) {
+	if m == nil {
+		return nil, false, "", false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.session == nil || m.session.UserID != userID || !m.session.Usable {
+		return nil, false, "", false
+	}
+	return m.session.Email, m.session.EmailVerified, m.session.Username, true
+}
+
+// SetMFA stores a completed userRequiresMFA check for userID on m.
+func (m *Memo) SetMFA(userID string, required bool) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.mfa = &MFACheck{UserID: userID, Required: required}
+	m.mu.Unlock()
+}
+
+// MFA returns a memoized userRequiresMFA result for userID.
+func (m *Memo) MFA(userID string) (bool, bool) {
+	if m == nil {
+		return false, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.mfa == nil || m.mfa.UserID != userID {
+		return false, false
+	}
+	return m.mfa.Required, true
+}

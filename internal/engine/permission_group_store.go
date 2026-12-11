@@ -20,6 +20,7 @@ import (
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/ident"
 	"github.com/open-rails/authkit/internal/rbac"
+	"github.com/open-rails/authkit/internal/reqmemo"
 )
 
 // requireGroupSubjectKind: role assignments exist for users and applications.
@@ -47,10 +48,13 @@ type permissionGroupStore struct {
 	// it must and logs, never refuses (no stored state keeps AuthKit from
 	// starting) and asks no other issuer to sweep.
 	reconcile bool
-	// identity makes this transaction's changes (zero: AuthKit itself); emit
+	// who makes this transaction's changes (zero: AuthKit itself); emit
 	// records their events in it. Only Engine.groupStoreFor sets emit.
 	who  auth.Identity
 	emit func(context.Context, auth.Identity, ...iam.Event) error
+	// memo caches per-request session liveness and MFA checks for read-only
+	// Engine.can calls; nil for all mutations and explicit live rechecks.
+	memo *reqmemo.Memo
 	// applicationRole checks the registrar's current authority under this
 	// engine's catalog. Pure database stores leave it nil; engine stores bind it.
 	applicationRole func(context.Context, string, string) (bool, error)

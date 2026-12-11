@@ -18,7 +18,9 @@ import (
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/db"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/ident"
 	"github.com/open-rails/authkit/internal/jose"
+	"github.com/open-rails/authkit/internal/reqmemo"
 	"github.com/open-rails/authkit/internal/secret"
 	"github.com/open-rails/authkit/verify"
 )
@@ -101,7 +103,23 @@ func (s *Engine) ExchangeRefreshToken(ctx context.Context, refreshToken string, 
 	// but ordering the fallible mint first means a mint failure leaves the session
 	// un-rotated and the caller's current refresh token still valid (a retry
 	// succeeds), instead of stranding them on the now-"previous" token.
-	accessToken, exp, err := s.issueSessionAccessToken(ctx, uid, sid, cur.AuthMethods)
+	accessToken, exp, err := s.issueSessionAccessToken(ctx, refreshSessionSnapshot{
+		sessionID:          sid,
+		userID:             uid,
+		tenantID:           cur.TenantID,
+		authMethods:        cur.AuthMethods,
+		dpopJkt:            cur.DpopJkt,
+		freshSince:         cur.FreshSince,
+		mfaAuthenticatedAt: cur.MfaAuthenticatedAt,
+		deletedAt:          cur.DeletedAt,
+		banned:             cur.Banned,
+		bannedUntil:        cur.BannedUntil,
+		mfaRequired:        cur.MfaRequired,
+		hasMfaSettings:     cur.HasMfaSettings,
+		factorMethods:      cur.FactorMethods,
+		hasPasskey:         cur.HasPasskey,
+		hasGroupRoles:      cur.HasGroupRoles,
+	})
 	if err != nil {
 		return "", authflow.IssuedSession{}, err
 	}
@@ -133,7 +151,7 @@ func (s *Engine) ExchangeRefreshToken(ctx context.Context, refreshToken string, 
 	if rotated == 0 {
 		return s.exchangeDemotedRefreshToken(ctx, refreshToken, h, ua, ip)
 	}
-	s.markActive(ctx, uid)
+	s.markActive(ctx, cur.TenantID, uid)
 
 	return uid, authflow.IssuedSession{SessionID: sid, AccessToken: accessToken, AccessExpiresAt: exp, RefreshToken: newTok}, nil
 }
@@ -189,7 +207,23 @@ func (s *Engine) exchangeDemotedRefreshToken(ctx context.Context, refreshToken s
 		s.revokeReusedSessionEnsured(ctx, prev.ID, prev.UserID)
 		return "", authflow.IssuedSession{}, errmodel.E(errmodel.CodeInvalidToken)
 	}
-	accessToken, exp, err := s.issueSessionAccessToken(ctx, prev.UserID, prev.ID, prev.AuthMethods)
+	accessToken, exp, err := s.issueSessionAccessToken(ctx, refreshSessionSnapshot{
+		sessionID:          prev.ID,
+		userID:             prev.UserID,
+		tenantID:           prev.TenantID,
+		authMethods:        prev.AuthMethods,
+		dpopJkt:            prev.DpopJkt,
+		freshSince:         prev.FreshSince,
+		mfaAuthenticatedAt: prev.MfaAuthenticatedAt,
+		deletedAt:          prev.DeletedAt,
+		banned:             prev.Banned,
+		bannedUntil:        prev.BannedUntil,
+		mfaRequired:        prev.MfaRequired,
+		hasMfaSettings:     prev.HasMfaSettings,
+		factorMethods:      prev.FactorMethods,
+		hasPasskey:         prev.HasPasskey,
+		hasGroupRoles:      prev.HasGroupRoles,
+	})
 	if err != nil {
 		return "", authflow.IssuedSession{}, err
 	}
@@ -222,41 +256,132 @@ func (s *Engine) graceSuccessorFor(presented string, prev db.SessionByHistorical
 	return successor, true
 }
 
+type refreshSessionSnapshot struct {
+	sessionID          string
+	userID             string
+	tenantID           string
+	authMethods        []string
+	dpopJkt            *string
+	freshSince         time.Time
+	mfaAuthenticatedAt *time.Time
+	deletedAt          *time.Time
+	banned             bool
+	bannedUntil        *time.Time
+	mfaRequired        bool
+	hasMfaSettings     bool
+	factorMethods      []string
+	hasPasskey         bool
+	hasGroupRoles      bool
+}
+
 // issueSessionAccessToken runs the identity gates for an EXISTING session and mints
 // its access token, with the session id riding as the "sid" claim. Both refresh
 // paths — normal rotation and grace re-delivery — go through here, so they cannot
 // drift apart on who is allowed to hold a token.
 //
-// The user row and MFAStatus are read exactly ONCE (#227): the gate, the mint and
-// the former trailing IsUserAllowed recheck used to re-read the same row 3×+. That
-// recheck is deliberately gone — it applied identical allow/deny logic to a SECOND
-// read and could only diverge on a ban landing mid-refresh (Ban already revokes
-// the sessions) or on a transient DB error, where it would have wrongly revoked
-// everything. ensureUserAccess still rejects banned or deleted users with
-// ErrUserBanned at exactly this point.
-func (s *Engine) issueSessionAccessToken(ctx context.Context, userID, sessionID string, authMethods []string) (string, time.Time, error) {
-	u, err := s.getUserByID(ctx, userID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && u == nil) {
-		return "", time.Time{}, errmodel.E(errmodel.CodeInvalidToken)
-	}
-	if err != nil {
-		return "", time.Time{}, err
+// All user access, MFA enrollment, and session freshness fields are loaded by
+// SessionByCurrentTokenHash / SessionByHistoricalTokenHash, so regular users
+// (no group roles) mint with 0 additional DB queries and group members need at
+// most 1 UserGroupRoles read for both MFA policy and display root_role.
+func (s *Engine) issueSessionAccessToken(ctx context.Context, snap refreshSessionSnapshot) (string, time.Time, error) {
+	u := &db.User{
+		ID:          snap.userID,
+		TenantID:    snap.tenantID,
+		DeletedAt:   snap.deletedAt,
+		Banned:      snap.banned,
+		BannedUntil: snap.bannedUntil,
 	}
 	if err := s.ensureUserAccess(ctx, u); err != nil {
 		return "", time.Time{}, err
 	}
-	mfa, mfaErr := s.mfaStatus(ctx, userID)
-	if err := s.requireSessionMFAStateWith(ctx, userID, authMethods, mfa, mfaErr); err != nil {
+	mfaEnabled := snap.hasMfaSettings && len(snap.factorMethods) > 0
+	mfa := authflow.MFAStatus{
+		Enabled:        mfaEnabled,
+		Satisfied:      mfaEnabled,
+		AllowedMethods: s.TwoFactorMethods(),
+	}
+
+	rootID, _ := s.rootGroupID.Load().(string)
+	passkeyProof := hasAuthMethod(snap.authMethods, "swk") && hasAuthMethod(snap.authMethods, "mfa")
+	needMFARoleCheck := s.TwoFactorEnabled() && !passkeyProof && !s.requireMFAEnrollment() && !snap.mfaRequired && len(s.mfaRequiredRoles()) > 0
+	needRootRole := rootID != ""
+	var holdsMFARole bool
+	var rootRole string
+	if snap.hasGroupRoles && (needMFARoleCheck || needRootRole) {
+		assignments, err := s.q.UserGroupRoles(ctx, snap.userID)
+		if err != nil {
+			if needMFARoleCheck {
+				return "", time.Time{}, err
+			}
+		} else {
+			for _, a := range assignments {
+				if needMFARoleCheck && !holdsMFARole && s.assignedRoleRequiresMFA(ident.Persona(a.Persona), ident.RoleText(a.Role), a.CustomPermissions) {
+					holdsMFARole = true
+				}
+				if needRootRole && a.PermissionGroupID == rootID {
+					role := ident.RoleText(a.Role)
+					if _, ok := s.groupSchemaOrDefault().AssignedRole(iam.RootPersona(), role, a.CustomPermissions); ok {
+						rootRole = role.String()
+					}
+				}
+			}
+		}
+	}
+
+	if err := s.requireRefreshSessionMFA(snap, mfa, passkeyProof, holdsMFARole); err != nil {
 		if errors.Is(err, iam.ErrTwoFAEnrollmentRequired) || errors.Is(err, errTwoFARequired) {
-			return "", time.Time{}, &authflow.MFAContinuationRequiredError{UserID: userID, SessionID: sessionID, Reason: err}
+			return "", time.Time{}, &authflow.MFAContinuationRequiredError{UserID: snap.userID, SessionID: snap.sessionID, Reason: err}
 		}
 		return "", time.Time{}, err
 	}
-	var mfaForToken *authflow.MFAStatus
-	if mfaErr == nil {
-		mfaForToken = &mfa
+
+	authTime, amr, acr := sessionFreshness(snap.freshSince, snap.authMethods, snap.mfaAuthenticatedAt).AssuranceClaims(mfa.Satisfied)
+	extra := map[string]any{"sid": snap.sessionID}
+	if snap.dpopJkt != nil && *snap.dpopJkt != "" {
+		extra["cnf"] = map[string]any{jose.JWKThumbprintMember: *snap.dpopJkt}
 	}
-	return s.mintAccessTokenForUser(ctx, s.q, u, mfaForToken, map[string]any{"sid": sessionID}, config.AccessTokenTTL)
+	return s.mintAccessTokenForUserWithAssurance(ctx, s.q, u, &mfa, extra, config.AccessTokenTTL, &accessTokenAssurance{
+		AuthTime:    authTime,
+		AMR:         amr,
+		ACR:         acr,
+		HasRootRole: true,
+		RootRole:    rootRole,
+	})
+}
+
+func (s *Engine) requireRefreshSessionMFA(snap refreshSessionSnapshot, status authflow.MFAStatus, passkeyProof, holdsMFARole bool) error {
+	if !s.TwoFactorEnabled() || passkeyProof {
+		return nil
+	}
+	if s.requireMFAEnrollment() || snap.mfaRequired || holdsMFARole {
+		enrolled := false
+		for _, method := range snap.factorMethods {
+			if strongFactorMethod(method) && s.twoFactorMethodConfigured(iam.TwoFactorMethod(method)) {
+				enrolled = true
+				break
+			}
+		}
+		if !enrolled && s.PasskeysEnabled() {
+			enrolled = snap.hasPasskey
+		}
+		if !enrolled {
+			return iam.ErrTwoFAEnrollmentRequired
+		}
+		if !policyMFAProof(snap.authMethods) {
+			return errTwoFARequired
+		}
+		return nil
+	}
+	if !status.Enabled {
+		return nil
+	}
+	if !status.Satisfied {
+		return iam.ErrTwoFAEnrollmentRequired
+	}
+	if !hasAuthMethod(snap.authMethods, "mfa") {
+		return errTwoFARequired
+	}
+	return nil
 }
 
 // graceSealDomain separates the seal keystream from hashRefresh's bare SHA-256 of
@@ -403,6 +528,10 @@ func (s *Engine) SessionFreshness(ctx context.Context, userID, sessionID string,
 // token) is forbidden. Permission checks run the same query through the
 // identity's session binding.
 func (s *Engine) CheckSession(ctx context.Context, cl verify.Claims) error {
+	return s.checkSession(ctx, cl, reqmemo.From(ctx))
+}
+
+func (s *Engine) checkSession(ctx context.Context, cl verify.Claims, memo *reqmemo.Memo) error {
 	if !cl.ValidUntil.IsZero() && time.Now().After(cl.ValidUntil) {
 		return iam.ErrTokenExpired
 	}
@@ -423,17 +552,22 @@ func (s *Engine) CheckSession(ctx context.Context, cl verify.Claims) error {
 		}
 		return iam.ErrSessionRevoked
 	}
-	owner, usable, signedIn, err := accountLive(ctx, s.pg, userID, ref)
-	if err != nil {
+	check, hit := memo.Session(userID, ref.SessionID, ref.DeviceKeyID)
+	if !hit {
+		var err error
+		check, err = accountLiveCheck(ctx, s.pg, userID, ref)
+		if err != nil {
+			return err
+		}
+		memo.SetSession(check)
+	}
+	if err := sessionTenant(s.ownedTenant(check.TenantID, cl.TenantID)); err != nil {
 		return err
 	}
-	if err := sessionTenant(s.ownedTenant(owner, cl.TenantID)); err != nil {
-		return err
-	}
-	if !usable || !signedIn {
+	if !check.Usable || !check.SignedIn {
 		return iam.ErrSessionRevoked
 	}
-	s.markActive(ctx, userID)
+	s.markActive(ctx, check.TenantID, userID)
 	return nil
 }
 

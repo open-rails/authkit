@@ -35,9 +35,12 @@ func (s *Service) authResult(w http.ResponseWriter, r *http.Request, out authflo
 		if err != nil {
 			return AuthResult{}, errmodel.Internal("user_lookup_failed", err)
 		}
-		due, err := s.svc.AgreementsDue(r.Context(), out.UserID)
-		if err != nil {
-			return AuthResult{}, errmodel.Internal("agreements_lookup_failed", err)
+		due := []iam.Agreement{}
+		if len(s.cfg.Agreements) > 0 {
+			due, err = s.svc.AgreementsDue(r.Context(), out.UserID)
+			if err != nil {
+				return AuthResult{}, errmodel.Internal("agreements_lookup_failed", err)
+			}
 		}
 		tokens := s.deliverRefreshToken(w, r, out.Session.TokenSet())
 		res.Status, res.TokenSet, res.User, res.Created = AuthComplete, &tokens, &user, out.Created

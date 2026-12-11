@@ -15,20 +15,20 @@ ORDER BY id DESC LIMIT sqlc.arg(page_limit)::bigint;
 -- name: PersonalTokenByLookupID :one
 SELECT p.id, p.owner_user_id, p.permission_group_id, p.permissions, p.secret_hash,
        u.tenant_id::text AS tenant_id, g.persona, g.created_at AS group_created_at
-FROM personal_access_tokens p JOIN usable_users live ON live.id=p.owner_user_id
-JOIN users u ON u.id=live.id
-JOIN permission_groups g ON g.id=p.permission_group_id AND g.deleted_at IS NULL
-WHERE p.lookup_id=sqlc.arg(lookup_id) AND p.catalog_issuer=sqlc.arg(issuer)
- AND p.revoked_at IS NULL AND p.expires_at>now();
+FROM personal_access_tokens p
+JOIN users u ON u.id = p.owner_user_id AND u.deleted_at IS NULL AND NOT ban_in_force(u.banned, u.banned_until)
+JOIN permission_groups g ON g.id = p.permission_group_id AND g.deleted_at IS NULL
+WHERE p.lookup_id = sqlc.arg(lookup_id) AND p.catalog_issuer = sqlc.arg(issuer)
+ AND p.revoked_at IS NULL AND p.expires_at > now();
 
 -- name: PersonalTokenByID :one
 SELECT p.id, p.owner_user_id, p.permission_group_id, p.permissions,
        u.tenant_id::text AS tenant_id, g.persona, g.created_at AS group_created_at
-FROM personal_access_tokens p JOIN usable_users live ON live.id=p.owner_user_id
-JOIN users u ON u.id=live.id
-JOIN permission_groups g ON g.id=p.permission_group_id AND g.deleted_at IS NULL
-WHERE p.id=sqlc.arg(id) AND p.catalog_issuer=sqlc.arg(issuer)
- AND p.revoked_at IS NULL AND p.expires_at>now();
+FROM personal_access_tokens p
+JOIN users u ON u.id = p.owner_user_id AND u.deleted_at IS NULL AND NOT ban_in_force(u.banned, u.banned_until)
+JOIN permission_groups g ON g.id = p.permission_group_id AND g.deleted_at IS NULL
+WHERE p.id = sqlc.arg(id) AND p.catalog_issuer = sqlc.arg(issuer)
+ AND p.revoked_at IS NULL AND p.expires_at > now();
 
 -- name: PersonalTokenRevoke :exec
 UPDATE personal_access_tokens SET revoked_at=coalesce(revoked_at,now())
