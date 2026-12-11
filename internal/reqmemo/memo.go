@@ -7,7 +7,15 @@ package reqmemo
 import (
 	"context"
 	"sync"
+	"time"
 )
+
+// MaxAge bounds how long a per-request memo entry may be reused. Normal
+// synchronous HTTP request chains (Authenticate -> Can -> Can) complete well
+// within this window, while long-lived streams (SSE/WebSocket) that retain a
+// Verified credential across ticks always re-check session revocation and MFA
+// policy live against storage.
+const MaxAge = 250 * time.Millisecond
 
 type key struct{}
 
@@ -33,9 +41,11 @@ type MFACheck struct {
 
 // Memo is a concurrency-safe per-request cache of liveness and MFA-policy reads.
 type Memo struct {
-	mu      sync.Mutex
-	session *SessionCheck
-	mfa     *MFACheck
+	mu        sync.Mutex
+	session   *SessionCheck
+	sessionAt time.Time
+	mfa       *MFACheck
+	mfaAt     time.Time
 }
 
 // New returns an empty per-request memo.
@@ -73,32 +83,34 @@ func (m *Memo) SetSession(c SessionCheck) {
 		v := *c.Email
 		cp.Email = &v
 	}
+	now := time.Now()
 	m.mu.Lock()
 	m.session = &cp
+	m.sessionAt = now
 	m.mu.Unlock()
 }
 
-// Session returns a memoized liveness check matching (userID, sessionID, deviceKeyID).
+// Session returns a fresh memoized liveness check matching (userID, sessionID, deviceKeyID).
 func (m *Memo) Session(userID, sessionID, deviceKeyID string) (SessionCheck, bool) {
 	if m == nil {
 		return SessionCheck{}, false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.session == nil || m.session.UserID != userID || m.session.SessionID != sessionID || m.session.DeviceKeyID != deviceKeyID {
+	if m.session == nil || time.Since(m.sessionAt) > MaxAge || m.session.UserID != userID || m.session.SessionID != sessionID || m.session.DeviceKeyID != deviceKeyID {
 		return SessionCheck{}, false
 	}
 	return *m.session, true
 }
 
-// Contact returns memoized contact fields for userID from a live session probe.
+// Contact returns memoized contact fields for userID from a fresh live session probe.
 func (m *Memo) Contact(userID string) (email *string, emailVerified bool, username string, ok bool) {
 	if m == nil {
 		return nil, false, "", false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.session == nil || m.session.UserID != userID || !m.session.Usable {
+	if m.session == nil || time.Since(m.sessionAt) > MaxAge || m.session.UserID != userID || !m.session.Usable {
 		return nil, false, "", false
 	}
 	return m.session.Email, m.session.EmailVerified, m.session.Username, true
@@ -109,20 +121,35 @@ func (m *Memo) SetMFA(userID string, required bool) {
 	if m == nil {
 		return
 	}
+	now := time.Now()
 	m.mu.Lock()
 	m.mfa = &MFACheck{UserID: userID, Required: required}
+	m.mfaAt = now
 	m.mu.Unlock()
 }
 
-// MFA returns a memoized userRequiresMFA result for userID.
+// MFA returns a fresh memoized userRequiresMFA result for userID.
 func (m *Memo) MFA(userID string) (bool, bool) {
 	if m == nil {
 		return false, false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.mfa == nil || m.mfa.UserID != userID {
+	if m.mfa == nil || time.Since(m.mfaAt) > MaxAge || m.mfa.UserID != userID {
 		return false, false
 	}
 	return m.mfa.Required, true
+}
+
+// Invalidate clears any memoized entries so subsequent checks hit storage live.
+func (m *Memo) Invalidate() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.session = nil
+	m.sessionAt = time.Time{}
+	m.mfa = nil
+	m.mfaAt = time.Time{}
+	m.mu.Unlock()
 }

@@ -266,6 +266,7 @@ func (p sessionVerified) CheckCredential(ctx context.Context) error {
 	if !ok {
 		return auth.ErrForbidden
 	}
+	p.memo.Invalidate()
 	err := checker.CheckCredential(reqmemo.Without(ctx), p.claims)
 	switch {
 	case err == nil:
