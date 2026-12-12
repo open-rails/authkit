@@ -110,7 +110,39 @@ func (s *Service) setRefreshCookie(w http.ResponseWriter, r *http.Request, value
 	// The session's lifetime mirrors onto the jar.
 	c.MaxAge = int(config.SessionTTL.Seconds())
 	http.SetCookie(w, c)
+	s.setSessionHintCookie(w, r)
 	s.setActiveTenantCookie(w, r)
+}
+
+// setSessionHintCookie writes a non-HttpOnly presence indicator alongside the
+// HttpOnly refresh cookie so same-origin browser clients can skip anonymous
+// cold-boot POST /token probes when no session exists. It carries no secret.
+func (s *Service) setSessionHintCookie(w http.ResponseWriter, r *http.Request) {
+	secure := s.cookieSecure(r)
+	current := CurrentCookie(CookieSessionHint, secure)
+	expireCookieVariants(w, r, CookieSessionHint, &current, secure, variantName, true)
+	http.SetCookie(w, &http.Cookie{
+		Name:     current.Name,
+		Value:    "1",
+		Path:     current.Path,
+		HttpOnly: false,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(config.SessionTTL.Seconds()),
+	})
+}
+
+func (s *Service) clearSessionHintCookie(w http.ResponseWriter, r *http.Request) {
+	secure := s.cookieSecure(r)
+	expireCookieVariants(w, r, CookieSessionHint, nil, secure, variantName, false)
+}
+
+func (s *Service) clearPresentSessionHintCookie(w http.ResponseWriter, r *http.Request) {
+	if _, ok := refreshCookieEnabled(r); !ok {
+		return
+	}
+	secure := s.cookieSecure(r)
+	expireCookieVariants(w, r, CookieSessionHint, nil, secure, variantName, true)
 }
 
 // clearRefreshCookie expires every refresh cookie variant.
@@ -125,6 +157,7 @@ func (s *Service) clearRefreshCookie(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.expireRefreshVariants(w, r, nil)
+	s.clearSessionHintCookie(w, r)
 }
 
 // noRefreshCookie: a cookie mount's request carries no body token and no

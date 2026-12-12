@@ -70,12 +70,8 @@ for (const skew of skews) {
   }) => {
     await page.clock.install({ time: Date.now() + skew.ms })
     const seen = proofs(context)
-    const restored = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/auth/v1/token"
-    )
     await open(page)
-    await restored
-    // The anonymous cold-boot probe sends no DPoP proof (so no key is created);
+    // Anonymous cold boot sends no /token request or DPoP proof;
     // the sign-in below triggers the first nonce challenge and caches it.
     expect(seen).toEqual([])
     const who = await seed(request)

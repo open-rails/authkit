@@ -614,3 +614,114 @@ test("AK-UI-29: the admin loads another language's words only when shown in it",
   expect(words.length).toBeGreaterThan(0)
   expect(words.every((path) => /\/de-[^/]*\.js$/.test(path))).toBe(true)
 })
+
+test("AK-UI-38: UsersAdmin extraGroups manages a user's app-group role declaratively with confirmation and protects unmanaged roles", async ({
+  page,
+  request,
+}) => {
+  const operator = await seed(request, { rootRole: "operator" })
+  const subject = await seed(request)
+  const owner = await seed(request)
+  const groupRes = await request.post("/__fixture/group", {
+    data: { userId: owner.id, role: "owner" },
+  })
+  expect(groupRes.status()).toBe(201)
+  const group = (await groupRes.json()) as { id: string }
+
+  // Give operator project:manager in this group via the owner's session.
+  await open(page)
+  expect((await login(page, owner)).status).toBe("complete")
+  await page.evaluate(
+    ({ groupId, userId }) =>
+      window.ak.admin.setMemberRole(groupId, userId, "project:manager"),
+    { groupId: group.id, userId: operator.id }
+  )
+  await page.evaluate(() => window.ak.client.signOut())
+  await expect(page.getByTestId("session-status")).toHaveText("anonymous")
+
+  await page.goto(
+    `/directory/${subject.id}?admin-users&extra-group=${encodeURIComponent(group.id)}`
+  )
+  await expect(page.getByTestId("session-status")).toHaveText("anonymous")
+  const signedIn = await login(page, operator)
+  if (signedIn.status !== "enrollment_required")
+    throw new Error("operator needs MFA")
+  await enrollRequired(page, signedIn.enrollment.token_set)
+
+  const panel = page.getByRole("region", {
+    name: "Project access",
+    exact: true,
+  })
+  await expect(panel).toBeVisible()
+  const roleGroup = panel.getByRole("group", {
+    name: "Project access",
+    exact: true,
+  })
+  await expect(
+    roleGroup.getByRole("button", { name: "None", exact: true })
+  ).toHaveAttribute("aria-pressed", "true")
+
+  // Grant project:manager through the confirmation dialog (with confirmNote).
+  await roleGroup.getByRole("button", { name: "Manager", exact: true }).click()
+  const dialog = page.getByRole("alertdialog")
+  await expect(
+    dialog.getByText(`Change Project access for ${subject.username}?`, {
+      exact: true,
+    })
+  ).toBeVisible()
+  await expect(
+    dialog.getByText("Managers can invite and remove project members.", {
+      exact: true,
+    })
+  ).toBeVisible()
+  await dialog.getByRole("button", { name: "Save role", exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  await expect(
+    panel.getByText(`${subject.username} now holds Manager.`, { exact: true })
+  ).toBeVisible()
+  await expect(
+    roleGroup.getByRole("button", { name: "Manager", exact: true })
+  ).toHaveAttribute("aria-pressed", "true")
+  const afterGrant = await page.evaluate(
+    ({ groupId, userId }) => window.ak.admin.listMembers(groupId, { userId }),
+    { groupId: group.id, userId: subject.id }
+  )
+  expect(afterGrant.data.find((m) => m.subject.id === subject.id)?.role).toBe(
+    "project:manager"
+  )
+
+  // Remove the role back to None.
+  await roleGroup.getByRole("button", { name: "None", exact: true }).click()
+  await dialog.getByRole("button", { name: "Save role", exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  await expect(
+    panel.getByText(
+      `${subject.username} holds no role in Project access now.`,
+      {
+        exact: true,
+      }
+    )
+  ).toBeVisible()
+  const afterRemove = await page.evaluate(
+    ({ groupId, userId }) => window.ak.admin.listMembers(groupId, { userId }),
+    { groupId: group.id, userId: subject.id }
+  )
+  expect(
+    afterRemove.data.find((m) => m.subject.id === subject.id)
+  ).toBeUndefined()
+
+  // Unmanaged role (project:owner) is shown read-only instead of being editable.
+  await page.goto(
+    `/directory/${owner.id}?admin-users&extra-group=${encodeURIComponent(group.id)}`
+  )
+  const ownerPanel = page.getByRole("region", {
+    name: "Project access",
+    exact: true,
+  })
+  await expect(
+    ownerPanel.getByText("Currently holds Owner, which is not managed here.", {
+      exact: true,
+    })
+  ).toBeVisible()
+  await expect(ownerPanel.getByRole("group")).toHaveCount(0)
+})

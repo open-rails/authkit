@@ -31,6 +31,7 @@ import { roleTitle } from "./roles-lib.ts"
 import { AdminRoot, type AdminProps } from "./root.tsx"
 import { useRouter, useSearchParams } from "./router.ts"
 import { UserPage } from "./user-page.tsx"
+import type { UserGroupRoleConfig } from "./user-group-role-lib.ts"
 import { UserBadges } from "./user-parts.tsx"
 import type { ReviewServiceKeys } from "./offboarding-lib.ts"
 import {
@@ -50,6 +51,8 @@ export interface UsersAdminProps extends AdminProps {
   tenantId?: string
   /** The host's panels on a user's page (a billing summary, comment standing). */
   userPanels?: UserPanels
+  /** Additional AuthKit groups (e.g. app or channel groups) whose roles can be managed on each user's page. */
+  extraGroups?: readonly UserGroupRoleConfig[]
   /** Warnings in a ban or delete confirmation; the act still goes ahead. */
   confirmWarnings?: ConfirmWarnings
   /** Entitlements the directory filters by; needs AuthKit's `Deps.EntitlementHolders`. */
@@ -63,6 +66,7 @@ export interface UsersAdminProps extends AdminProps {
 export type Host = Pick<
   UsersAdminProps,
   | "userPanels"
+  | "extraGroups"
   | "confirmWarnings"
   | "entitlements"
   | "languages"
@@ -79,6 +83,7 @@ export type Host = Pick<
  */
 export function UsersAdmin({
   userPanels,
+  extraGroups,
   confirmWarnings,
   entitlements,
   languages,
@@ -90,6 +95,7 @@ export function UsersAdmin({
       <Users
         host={{
           userPanels,
+          extraGroups,
           confirmWarnings,
           entitlements,
           languages,

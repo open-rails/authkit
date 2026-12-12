@@ -18,12 +18,14 @@ func (s *Service) handleAuthTokenPOST(w http.ResponseWriter, r *http.Request) {
 	var selected bool
 	r, selected = s.activeTenantRefresh(r, body.RefreshToken)
 	if !selected {
+		s.clearPresentSessionHintCookie(w, r)
 		s.fail(w, errmodel.CodeNoSession)
 		return
 	}
 	// A browser with no refresh cookie is simply signed out: a quiet 401 the
 	// client settles on, not a malformed request.
 	if s.noRefreshCookie(r, body.RefreshToken) {
+		s.clearPresentSessionHintCookie(w, r)
 		s.fail(w, errmodel.CodeNoSession)
 		return
 	}
