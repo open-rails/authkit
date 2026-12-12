@@ -115,6 +115,9 @@ func New(ctx context.Context, origin, schema string, pool *pgxpool.Pool, profile
 	config.Tune(&cfg, func(tn *config.Tuning) {
 		tn.RateLimits = limits
 		tn.SessionMaxPerUser = 10
+		// Every Playwright test opens a fresh browser context from 127.0.0.1
+		// without a prior device cookie, so lift the shared-IP cookieless cap.
+		tn.AccountsPerAddress = -1
 	})
 	if profile == "main" {
 		cfg.Tenancy = authkit.TenancyMulti // and an isolated directory

@@ -342,6 +342,13 @@ export const ko: AdminMessageTree = {
     roleConfirmDescription: "{from}에서 {to}(으)로. 다음 요청부터 적용됩니다.",
     roleChanged: "이제 {name}에게 {role} 역할이 있습니다.",
     roleRemoved: "이제 {name}에게 루트 역할이 없습니다.",
+    groupRoleConfirmTitle: "{name}의 {label}을(를) 변경할까요?",
+    groupRoleChanged:
+      "편집하기 전에 역할이 변경되었습니다. 현재 역할을 확인하고 다시 시도하세요.",
+    groupRoleOther:
+      "현재 {role} 역할을 가지고 있으며 여기에서 관리되지 않습니다.",
+    groupRoleRemoved: "이제 {name}에게 {label} 역할이 없습니다.",
+    groupRoleRequiresMfa: "이 역할에는 2단계 인증이 필요합니다.",
     sessions: "세션",
     sessionsDescription: "이 계정이 현재 로그인된 곳.",
     started: "시작",

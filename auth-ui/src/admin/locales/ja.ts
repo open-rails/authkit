@@ -344,6 +344,12 @@ export const ja: AdminMessageTree = {
       "{from} から {to} へ。次のリクエストから適用されます。",
     roleChanged: "{name} は {role} になりました。",
     roleRemoved: "{name} のルートロールはなくなりました。",
+    groupRoleConfirmTitle: "{name} の {label} を変更しますか？",
+    groupRoleChanged:
+      "編集前にロールが変更されました。現在のロールを確認してもう一度お試しください。",
+    groupRoleOther: "現在 {role} を保持していますが、ここでは管理できません。",
+    groupRoleRemoved: "{name} の {label} でのロールはなくなりました。",
+    groupRoleRequiresMfa: "このロールには二要素認証が必要です。",
     sessions: "セッション",
     sessionsDescription: "現在このアカウントがサインインしている場所。",
     started: "開始",

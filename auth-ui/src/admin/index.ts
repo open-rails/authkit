@@ -57,4 +57,12 @@ export {
   UserAccountSummary,
   type UserAccountSummaryProps,
 } from "./user-summary.tsx"
+export {
+  UserGroupRolePanel,
+  type UserGroupRolePanelProps,
+} from "./user-group-role.tsx"
+export type {
+  UserGroupRoleConfig,
+  UserGroupRoleOption,
+} from "./user-group-role-lib.ts"
 export type { ConfirmWarnings, UserAction, UserPanels } from "./users-lib.ts"

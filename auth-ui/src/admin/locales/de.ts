@@ -356,6 +356,13 @@ export const de: AdminMessageTree = {
       "Von {from} zu {to}. Sie gilt ab der nächsten Anfrage.",
     roleChanged: "{name} hat jetzt {role}.",
     roleRemoved: "{name} hat jetzt keine Root-Rolle.",
+    groupRoleConfirmTitle: "{label} von {name} ändern?",
+    groupRoleChanged:
+      "Diese Rolle wurde vor Ihrer Änderung aktualisiert. Prüfen Sie die aktuelle Rolle und versuchen Sie es erneut.",
+    groupRoleOther: "Hat derzeit {role}, was hier nicht verwaltet wird.",
+    groupRoleRemoved: "{name} hat jetzt keine Rolle in {label}.",
+    groupRoleRequiresMfa:
+      "Diese Rolle erfordert eine Zwei-Faktor-Authentifizierung.",
     sessions: "Sitzungen",
     sessionsDescription: "Wo das Konto gerade angemeldet ist.",
     started: "Begonnen",

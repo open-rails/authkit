@@ -144,6 +144,7 @@
   "AK-J31-C08": "every mounted route answers Cache-Control: no-store, refusals and unknown paths included, except JWKS, capabilities and authorization server metadata, and the API key mint shows its secret no-store",
   "AK-J31-C09": "New refuses two client-IP postures, and DirectPeerIP, trusted proxies and Deps.ClientIP each alone pick the rate-limit address",
   "AK-J31-C10": "a valid refresh token under a retired cookie name (authkit_rt, __Host-authkit_rt, the per-issuer authkit_rt_<hash>) is not read: /token answers no_session and neither sets nor expires a refresh or active-tenant cookie; under its current name it refreshes",
+  "AK-J31-C11": "login and refresh set the non-HttpOnly authkit_session hint cookie alongside the refresh cookie, logout clears it, and a stale hint cookie without a refresh cookie is expired on 401 no_session",
   "AK-J32-C01": "expired proof/session/token refused before sweep",
   "AK-J32-C02": "terminal key/invite retention boundary",
   "AK-J32-C03": "live and pending records survive sweeps",
