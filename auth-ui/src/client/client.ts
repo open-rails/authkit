@@ -28,6 +28,11 @@ import {
   type ResourceTokenOptions,
 } from "./resource.ts"
 import { safeReturnTo } from "./returnTo.ts"
+import {
+  clearSessionHintCookie,
+  hasSessionHintCookie,
+  isSameOriginUrl,
+} from "./sessionHintCookie.ts"
 import { asksForStepUp } from "./stepUp.ts"
 import type {
   AgreementRef,
@@ -442,7 +447,15 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     keepHint = false
   ) => {
     storage?.set(null)
-    if (!keepHint) writeHint(null)
+    if (!keepHint) {
+      writeHint(null)
+      if (
+        !continuation &&
+        typeof document !== "undefined" &&
+        isSameOriginUrl(baseUrl)
+      )
+        clearSessionHintCookie()
+    }
     refresher.cancel()
     resources?.clear()
     emit({ status: "anonymous", reason, continuation })
@@ -496,14 +509,14 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     let coldProbe = false
     // Every session is bound to this browser's key: with neither the key nor
     // a hint there is nothing to restore, so the page is signed out at once.
-    // The restore still goes out: its answer issues the device cookie that
-    // AuthKit's sign-in limits know this browser by. Skip creating a DPoP key
-    // for this probe so subsequent anonymous visits keep the fast path.
+    // Skip creating a DPoP key for cross-origin probes so subsequent anonymous
+    // visits keep the fast path.
     if (
       !current &&
       session.status === "loading" &&
       bindSessions &&
       !readHint() &&
+      !hasSessionHintCookie() &&
       !(await hasDPoPKey(sessionKeyName)) &&
       gen === generation &&
       session.status === "loading"
@@ -610,6 +623,17 @@ export function createAuthClient(options: AuthClientOptions = {}) {
 
   const readyWaiters = new Set<() => void>()
 
+  // On same-origin cookie mounts, AuthKit pairs the HttpOnly refresh cookie
+  // with a non-HttpOnly session presence hint cookie. When neither that cookie
+  // nor a localStorage hint is present on cold boot, the visitor has no
+  // session to restore and settles immediately without firing POST /token.
+  const canSkipColdRestore = () =>
+    !storage &&
+    typeof document !== "undefined" &&
+    isSameOriginUrl(baseUrl) &&
+    !readHint() &&
+    !hasSessionHintCookie()
+
   const refresher = createRefresher({
     leadMs,
     refresh: () => refresh(),
@@ -618,7 +642,10 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     onStart: () => {
       if (typeof window !== "undefined")
         window.addEventListener("storage", onStorage)
-      if (session.status === "loading") refresher.now()
+      if (session.status === "loading") {
+        if (canSkipColdRestore()) publishAnonymous("initial")
+        else refresher.now()
+      }
     },
     onStop: () => {
       if (typeof window !== "undefined")

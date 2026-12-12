@@ -343,6 +343,12 @@ export const en = {
       "From {from} to {to}. It applies at their next request.",
     roleChanged: "{name} now holds {role}.",
     roleRemoved: "{name} holds no root role now.",
+    groupRoleConfirmTitle: "Change {label} for {name}?",
+    groupRoleChanged:
+      "This role changed before your edit. Review the current role and try again.",
+    groupRoleOther: "Currently holds {role}, which is not managed here.",
+    groupRoleRemoved: "{name} holds no role in {label} now.",
+    groupRoleRequiresMfa: "This role requires two-factor authentication.",
     sessions: "Sessions",
     sessionsDescription: "Where the account is signed in now.",
     started: "Started",

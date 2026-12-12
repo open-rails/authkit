@@ -40,6 +40,7 @@ import {
 } from "./parts.tsx"
 import { roleTitle } from "./roles-lib.ts"
 import { useSearchParams } from "./router.ts"
+import { UserGroupRoleSection } from "./user-group-role.tsx"
 import type { Host } from "./users.tsx"
 
 type Method = keyof typeof METHODS
@@ -312,6 +313,15 @@ export function UserPage({
           onSave={(role) => show({ role })}
         />
       )}
+      {host.extraGroups?.map((extra) => (
+        <UserGroupRoleSection
+          key={JSON.stringify([extra.group, id])}
+          {...extra}
+          userId={id}
+          userName={name}
+          readOnly={deleted}
+        />
+      ))}
       {host.userPanels && (
         <div className="grid gap-6" data-slot="user-panels">
           {host.userPanels(user)}

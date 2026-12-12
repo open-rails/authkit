@@ -181,6 +181,30 @@ export function App() {
           baseUrl={baseUrl}
           basePath="/directory"
           language={params.get("admin-language") ?? undefined}
+          extraGroups={
+            params.get("extra-group")
+              ? [
+                  {
+                    group: params.get("extra-group")!,
+                    label: "Project access",
+                    description: "Manage this user's project role.",
+                    roles: [
+                      {
+                        role: "project:viewer",
+                        label: "Viewer",
+                        description: "Read-only project access.",
+                      },
+                      {
+                        role: "project:manager",
+                        label: "Manager",
+                        confirmNote:
+                          "Managers can invite and remove project members.",
+                      },
+                    ],
+                  },
+                ]
+              : undefined
+          }
         />
       )}
       {session.status === "authenticated" && params.has("users-overview") && (

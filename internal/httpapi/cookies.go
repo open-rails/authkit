@@ -22,6 +22,7 @@ type cookieKind string
 
 const (
 	CookieRefresh      cookieKind = "refresh"
+	CookieSessionHint  cookieKind = "session_hint"
 	CookieActiveTenant cookieKind = "active_tenant"
 	CookieOIDCState    cookieKind = "oidc_state"
 	CookieDevice       cookieKind = "device"
@@ -39,6 +40,8 @@ type CookieVariant struct {
 	Path   string
 	Domain string // AuthKit never sets Domain: every variant is host-only
 	Secure bool   // issued on HTTPS deployments (always true for __Host-)
+	// JSReadable marks a non-HttpOnly hint cookie readable from document.cookie.
+	JSReadable bool
 	// Current marks the variant AuthKit issues now, per Secure mode.
 	Current bool
 }
@@ -58,6 +61,8 @@ var CookieRegistry = []CookieVariant{
 	{Kind: CookieRefresh, Name: "__Host-authkit_rt_{issuer_tenant}", Path: "/", Secure: true, Current: true},
 	{Kind: CookieActiveTenant, Name: "authkit_tenant_{issuer}", Path: "/", Current: true},
 	{Kind: CookieActiveTenant, Name: "__Host-authkit_tenant_{issuer}", Path: "/", Secure: true, Current: true},
+	{Kind: CookieSessionHint, Name: "authkit_session", Path: "/", JSReadable: true, Current: true},
+	{Kind: CookieSessionHint, Name: "__Host-authkit_session", Path: "/", Secure: true, JSReadable: true, Current: true},
 }
 
 // TenantRefreshCookieName isolates browser sessions for one issuer and tenant.
@@ -99,7 +104,7 @@ func CurrentCookie(kind cookieKind, secure bool) CookieVariant {
 // secure origin overwrite a Secure cookie) and is required for __Host-.
 func (v CookieVariant) expired(name string, secure bool) *http.Cookie {
 	return &http.Cookie{Name: name, Value: "", Path: v.Path, Domain: v.Domain, MaxAge: -1,
-		HttpOnly: true, Secure: secure || strings.HasPrefix(name, "__Host-"), SameSite: http.SameSiteLaxMode}
+		HttpOnly: !v.JSReadable, Secure: secure || strings.HasPrefix(name, "__Host-"), SameSite: http.SameSiteLaxMode}
 }
 
 // expireCookieVariants deletes every variant of kind other than keep (nil:

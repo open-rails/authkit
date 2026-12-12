@@ -95,6 +95,7 @@ func (s *Service) handleMeDELETE(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, err)
 		return
 	}
+	s.clearRefreshCookie(w, r)
 	noContent(w)
 }
 

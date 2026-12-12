@@ -45,6 +45,7 @@ export interface AuthAdminProps extends AdminProps {
         UsersAdminProps,
         | "tenantId"
         | "userPanels"
+        | "extraGroups"
         | "confirmWarnings"
         | "entitlements"
         | "onReviewServiceKeys"

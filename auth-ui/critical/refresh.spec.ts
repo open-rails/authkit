@@ -61,15 +61,6 @@ async function probeClient(
   )
 }
 
-// Opens the page and waits out its own restore, which goes out unawaited.
-async function openRestored(page: Page) {
-  const restored = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/auth/v1/token"
-  )
-  await open(page)
-  await restored
-}
-
 async function setVisibility(page: Page, state: "hidden" | "visible") {
   await page.evaluate((state) => {
     Object.defineProperty(document, "visibilityState", {
@@ -80,14 +71,12 @@ async function setVisibility(page: Page, state: "hidden" | "visible") {
   }, state)
 }
 
-test("AK-UI-25: a browser with nothing to restore is signed out at once while its restore is still out", async ({
+test("AK-UI-25: an anonymous browser skips POST /token on cold boot, while a signed-in browser restores from its session hint cookie", async ({
   page,
   request,
 }) => {
   let release = () => {}
-  let held: Promise<void> | null = new Promise<void>((resolve) => {
-    release = resolve
-  })
+  let held: Promise<void> | null = null
   await page.route(
     (url) => url.pathname === "/auth/v1/token",
     async (route) => {
@@ -96,23 +85,48 @@ test("AK-UI-25: a browser with nothing to restore is signed out at once while it
     }
   )
   const posts = tokenPosts(page)
-  // No session key and no hint: nothing waits for the held restore.
+  // Cold anonymous visit: no session hint cookie, 0 POST /token requests.
   await open(page)
-  await expect.poll(() => posts.length).toBe(1)
   expect(
     await settle(page, async () => {
       await window.ak.client.ready()
       return window.ak.client.getSnapshot().status
     })
   ).toBe("anonymous")
-  held = null
-  release()
-  // A hint (and the key) means a session may come back: that restore is
-  // awaited.
+  expect(posts).toHaveLength(0)
+
+  // Signing in sets the non-HttpOnly session hint cookie alongside the HttpOnly refresh cookie.
   const who = await seed(request)
   expect((await login(page, who)).status).toBe("complete")
+  expect(await page.evaluate(() => document.cookie)).toContain(
+    "authkit_session=1"
+  )
+
+  // Reloading with the hint cookie fires POST /token and awaits restore.
+  held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const reloaded = page.reload()
+  await expect.poll(() => posts.length).toBe(1)
+  held = null
+  release()
+  await reloaded
+  await expect(page.getByTestId("session-status")).toHaveText("authenticated")
+
+  // Clearing localStorage still restores because the server session hint cookie remains.
+  await page.evaluate(() => localStorage.clear())
   await page.reload()
   await expect(page.getByTestId("session-status")).toHaveText("authenticated")
+  expect(posts).toHaveLength(2)
+
+  // Signing out clears the hint cookie, so reloading fires 0 new POST /token requests.
+  await page.evaluate(() => window.ak.client.signOut())
+  await expect(page.getByTestId("session-status")).toHaveText("anonymous")
+  expect(await page.evaluate(() => document.cookie)).not.toContain(
+    "authkit_session="
+  )
+  await page.reload()
+  await expect(page.getByTestId("session-status")).toHaveText("anonymous")
   expect(posts).toHaveLength(2)
 })
 
@@ -123,7 +137,7 @@ test("AK-UI-26: a fast local clock moves no refresh, and a client runs until its
   // 45 s fast: inside AuthKit's DPoP proof window, past a refresh planned
   // from the token's exp.
   await page.clock.install({ time: Date.now() + 45_000 })
-  await openRestored(page)
+  await open(page)
   const who = await seed(request)
   const posts = tokenPosts(page)
   const signedIn = await probeClient(page, who, 860)
@@ -158,7 +172,7 @@ test("AK-UI-27: a refresh that falls due while the page is hidden waits until it
   request,
 }) => {
   await page.clock.install()
-  await openRestored(page)
+  await open(page)
   const who = await seed(request)
   const posts = tokenPosts(page)
   expect((await probeClient(page, who, 300)).status).toBe("complete")
@@ -178,7 +192,7 @@ test("AK-UI-31: the stylesheet installs when the first surface shows, not on imp
   const installed = () =>
     page.evaluate(() => !!document.getElementById("openrails-auth-ui-styles"))
   // The page imports every styled entry and holds a closed sign-in dialog.
-  await openRestored(page)
+  await open(page)
   expect(await installed()).toBe(false)
   await page.getByRole("button", { name: "Open sign in", exact: true }).click()
   const dialog = page.getByRole("dialog")

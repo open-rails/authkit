@@ -269,6 +269,56 @@ func TestCriticalTransport(t *testing.T) {
 		}
 		tokensFrom(t, f.call(t, "POST", "/token", "", map[string]string{"grant_type": "refresh_token", "refresh_token": token}), u.ID)
 	})
+	t.Run("AK-J31-C11_session_hint_cookie_tracks_refresh_session_lifecycle", func(t *testing.T) {
+		f := newFixture(t)
+		u := f.user(t)
+		origin := f.cfg.FrontendURL
+		if origin == "" {
+			origin = f.cfg.Issuer
+		}
+		hintName := "authkit_session"
+		wantSecure := strings.HasPrefix(strings.ToLower(origin), "https://")
+		if wantSecure {
+			hintName = "__Host-authkit_session"
+		}
+		findCookie := func(h http.Header, name string) *http.Cookie {
+			for _, c := range (&http.Response{Header: h}).Cookies() {
+				if c.Name == name {
+					return c
+				}
+			}
+			return nil
+		}
+		// Login sets the non-HttpOnly session hint cookie alongside the HttpOnly refresh cookie.
+		loginRes := f.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": authtest.Password})
+		tokens := tokensFrom(t, loginRes, u.ID)
+		hint := findCookie(loginRes.header, hintName)
+		if hint == nil || hint.Value != "1" || hint.HttpOnly || hint.Secure != wantSecure || hint.Path != "/" || hint.SameSite != http.SameSiteLaxMode || hint.MaxAge <= 0 {
+			t.Fatalf("login did not set non-HttpOnly %s hint cookie: %+v", hintName, hint)
+		}
+		// Refresh keeps the non-HttpOnly session hint cookie fresh.
+		refreshRes := f.call(t, "POST", "/token", "", map[string]string{"grant_type": "refresh_token", "refresh_token": *tokens.RefreshToken})
+		refreshed := tokensFrom(t, refreshRes, u.ID)
+		hintAfterRefresh := findCookie(refreshRes.header, hintName)
+		if hintAfterRefresh == nil || hintAfterRefresh.Value != "1" || hintAfterRefresh.HttpOnly || hintAfterRefresh.Secure != wantSecure || hintAfterRefresh.MaxAge <= 0 {
+			t.Fatalf("refresh did not keep %s hint cookie: %+v", hintName, hintAfterRefresh)
+		}
+		// Logout clears the session hint cookie alongside the refresh cookie.
+		logoutRes := f.call(t, "DELETE", "/logout", refreshed.AccessToken, nil)
+		logoutRes.want(t, http.StatusNoContent, "")
+		cleared := findCookie(logoutRes.header, hintName)
+		if cleared == nil || cleared.MaxAge >= 0 || cleared.HttpOnly {
+			t.Fatalf("logout did not expire %s hint cookie: %+v", hintName, cleared)
+		}
+		// A stale session hint cookie without a refresh cookie is expired on 401 no_session.
+		staleRes, err := f.requestHeaders(t.Context(), "POST", "/token", "", map[string]string{"grant_type": "refresh_token"}, http.Header{"Cookie": {hintName + "=1"}})
+		noError(t, err)
+		staleRes.want(t, http.StatusUnauthorized, "no_session")
+		expiredStale := findCookie(staleRes.header, hintName)
+		if expiredStale == nil || expiredStale.MaxAge >= 0 || expiredStale.HttpOnly {
+			t.Fatalf("stale %s hint cookie was not expired on no_session: %+v", hintName, expiredStale)
+		}
+	})
 	t.Run("AK-J31-C08_every_answer_is_no_store_but_public_metadata", func(t *testing.T) {
 		f := fullSurfaceFixture(t)
 		public := map[string]string{
