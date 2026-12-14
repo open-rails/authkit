@@ -247,7 +247,7 @@ func (s *Engine) insertUser(ctx context.Context, tx pgx.Tx, u preparedUser) (iam
 
 // selfEditable are the UserUpdate fields an account may change on itself.
 func selfEditable(u iam.UserUpdate) bool {
-	return u.Email == nil && u.Phone == nil && u.Password == nil && u.EmailVerified == nil && u.PhoneVerified == nil && u.PasswordHash == nil && u.MFARequired == nil
+	return u.Email == nil && u.Phone == nil && u.Password == nil && u.EmailVerified == nil && u.PhoneVerified == nil && u.PasswordHash == nil && !u.RemovePassword && u.MFARequired == nil
 }
 
 // UpdateUser changes an account under ACCT(root:users:manage). An account may
@@ -266,10 +266,10 @@ func (s *Engine) UpdateUser(ctx context.Context, a auth.Identity, userID string,
 	if err := noOptions("UpdateUser", opts); err != nil {
 		return iam.User{}, err
 	}
-	if !stateOf(a).IsSystem() && (u.EmailVerified != nil || u.PhoneVerified != nil || u.Password != nil || u.PasswordHash != nil) {
+	if !stateOf(a).IsSystem() && (u.EmailVerified != nil || u.PhoneVerified != nil || u.Password != nil || u.PasswordHash != nil || u.RemovePassword) {
 		return iam.User{}, iam.ErrInsufficientAuthority
 	}
-	if u.Password != nil && u.PasswordHash != nil {
+	if (u.Password != nil && u.PasswordHash != nil) || (u.RemovePassword && (u.Password != nil || u.PasswordHash != nil)) {
 		return iam.User{}, errmodel.E(errmodel.CodeInvalidRequest, errmodel.WithParam("password"))
 	}
 	self := selfRefused
@@ -396,6 +396,11 @@ func (s *Engine) applyUserUpdate(ctx context.Context, at accountTx, userID strin
 		if err := at.q.UserSetPreferredLanguage(ctx, db.UserSetPreferredLanguageParams{ID: userID, PreferredLanguage: language}); err != nil {
 			return revoked, err
 		}
+	}
+	if u.RemovePassword {
+		return s.mutateCredentialsTx(ctx, at.q, userID, nil, func(q *db.Queries, _ db.UserCredentialVersionForUpdateRow) error {
+			return q.UserPasswordDelete(ctx, userID)
+		})
 	}
 	if u.Password != nil || u.PasswordHash != nil {
 		hash, algo, err := s.passwordForUpdate(ctx, at.q, userID, u)
