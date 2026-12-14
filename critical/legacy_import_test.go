@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/auth"
 	"github.com/open-rails/authkit/authtest"
@@ -592,6 +594,52 @@ func TestCriticalLegacyImport(t *testing.T) {
 		// The HTTP route takes no start: an administrator's ban begins now.
 		f.call(t, "PUT", "/admin/users/"+live.ID+"/ban", session.AccessToken, map[string]any{"reason": "x", "at": began}).want(t, http.StatusBadRequest, "invalid_request")
 		wantBan(&until)
+	})
+	t.Run("AK-J50-C09_the_host_removes_an_imported_password_and_it_signs_in_nowhere", func(t *testing.T) {
+		f := newFixture(t)
+		u := f.user(t)
+		token := f.signIn(t, u)
+		_, session := f.rootOwner(t)
+		admin := f.identity(t, session.AccessToken)
+		other := "Another-password-1"
+		for name, c := range map[string]struct {
+			who    auth.Identity
+			update iam.UserUpdate
+			want   error
+		}{
+			"administrator":   {admin, iam.UserUpdate{RemovePassword: true}, iam.ErrInsufficientAuthority},
+			"with a password": {iam.SystemIdentity(), iam.UserUpdate{RemovePassword: true, Password: &other}, nil},
+			"with a hash":     {iam.SystemIdentity(), iam.UserUpdate{RemovePassword: true, PasswordHash: &iam.PasswordHash{Hash: "x", Algo: iam.HashBcrypt}}, nil},
+		} {
+			_, err := f.auth.Users().Update(t.Context(), c.who, u.ID, c.update)
+			if c.want != nil && !errors.Is(err, c.want) {
+				t.Fatalf("%s: Update answered %v, want %v", name, err, c.want)
+			}
+			if e, ok := iam.AsError(err); c.want == nil && (!ok || e.Code() != "invalid_request" || e.Param() != "password") {
+				t.Fatalf("%s: Update answered %v, want invalid_request on password", name, err)
+			}
+		}
+		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}).want(t, http.StatusOK, "")
+		_, err := f.auth.Users().Update(t.Context(), iam.SystemIdentity(), u.ID, iam.UserUpdate{RemovePassword: true})
+		noError(t, err)
+		cl, err := verifyToken(t, f.auth, token.AccessToken)
+		noError(t, err)
+		if !errors.Is(f.auth.CheckSession(t.Context(), cl), iam.ErrSessionRevoked) {
+			t.Fatal("a session survived the password removal")
+		}
+		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}).want(t, http.StatusUnauthorized, "")
+		// A repeat finds no password and changes nothing: no credential revocation.
+		version := func() (v int64) {
+			t.Helper()
+			noError(t, f.pool.QueryRow(t.Context(), "SELECT credential_version FROM "+pgx.Identifier{f.schema, "users"}.Sanitize()+" WHERE id=$1", u.ID).Scan(&v))
+			return v
+		}
+		before := version()
+		_, err = f.auth.Users().Update(t.Context(), iam.SystemIdentity(), u.ID, iam.UserUpdate{RemovePassword: true})
+		noError(t, err)
+		if after := version(); after != before {
+			t.Fatalf("a repeat removal moved the credential version from %d to %d", before, after)
+		}
 	})
 }
 

@@ -135,6 +135,9 @@ type UserUpdate struct {
 	// MFARequired may be changed by account administrators, never self-service.
 	MFARequired  *bool
 	PasswordHash *PasswordHash
+	// RemovePassword deletes the account's password, as when the system an
+	// account is imported from removed it. Not with Password or PasswordHash.
+	RemovePassword bool
 }
 
 // PasswordHash is a password hash made elsewhere (an import, a bootstrap
