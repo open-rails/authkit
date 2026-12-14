@@ -1572,6 +1572,7 @@ pkg authkit/iam, type UserUpdate struct, PasswordHash *PasswordHash
 pkg authkit/iam, type UserUpdate struct, Phone *string
 pkg authkit/iam, type UserUpdate struct, PhoneVerified *bool
 pkg authkit/iam, type UserUpdate struct, PreferredLanguage *string
+pkg authkit/iam, type UserUpdate struct, RemovePassword bool
 pkg authkit/iam, type UserUpdate struct, Username *string
 pkg authkit/iam, var ErrAPIKeyExpired Error
 pkg authkit/iam, var ErrAPIKeyInvalid Error
