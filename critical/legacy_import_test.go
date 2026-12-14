@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/auth"
 	"github.com/open-rails/authkit/authtest"
@@ -626,9 +628,18 @@ func TestCriticalLegacyImport(t *testing.T) {
 			t.Fatal("a session survived the password removal")
 		}
 		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}).want(t, http.StatusUnauthorized, "")
-		// A repeat finds no password and changes nothing.
+		// A repeat finds no password and changes nothing: no credential revocation.
+		version := func() (v int64) {
+			t.Helper()
+			noError(t, f.pool.QueryRow(t.Context(), "SELECT credential_version FROM "+pgx.Identifier{f.schema, "users"}.Sanitize()+" WHERE id=$1", u.ID).Scan(&v))
+			return v
+		}
+		before := version()
 		_, err = f.auth.Users().Update(t.Context(), iam.SystemIdentity(), u.ID, iam.UserUpdate{RemovePassword: true})
 		noError(t, err)
+		if after := version(); after != before {
+			t.Fatalf("a repeat removal moved the credential version from %d to %d", before, after)
+		}
 	})
 }
 

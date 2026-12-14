@@ -398,6 +398,9 @@ func (s *Engine) applyUserUpdate(ctx context.Context, at accountTx, userID strin
 		}
 	}
 	if u.RemovePassword {
+		if has, err := at.q.UserHasPassword(ctx, userID); err != nil || !has {
+			return revoked, err
+		}
 		return s.mutateCredentialsTx(ctx, at.q, userID, nil, func(q *db.Queries, _ db.UserCredentialVersionForUpdateRow) error {
 			return q.UserPasswordDelete(ctx, userID)
 		})
