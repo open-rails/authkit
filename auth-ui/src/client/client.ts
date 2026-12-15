@@ -286,6 +286,39 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     }
   }
 
+  // Persisted marker for an unconfirmed server logout: while set, startup and
+  // refresh must finish revoking the cookie session instead of restoring it.
+  const pendingLogoutKey = `${hintKey}:pending-logout`
+  let pendingLogoutMemory = false
+  const pendingLogoutStore = (): Storage | null => {
+    if (hintOptions?.storage) return hintOptions.storage
+    try {
+      return typeof localStorage === "undefined" ? null : localStorage
+    } catch {
+      return null
+    }
+  }
+  const readPendingLogout = (): boolean => {
+    try {
+      const store = pendingLogoutStore()
+      if (store) return store.getItem(pendingLogoutKey) === "1"
+    } catch {
+      // fall back to in-memory marker
+    }
+    return pendingLogoutMemory
+  }
+  const writePendingLogout = (pending: boolean) => {
+    pendingLogoutMemory = pending
+    try {
+      const store = pendingLogoutStore()
+      if (!store) return
+      if (pending) store.setItem(pendingLogoutKey, "1")
+      else store.removeItem(pendingLogoutKey)
+    } catch {
+      // storage unavailable (private mode, quota)
+    }
+  }
+
   // --- DPoP-bound sessions ----------------------------------------------------
 
   const sessionKeyName =
@@ -339,10 +372,13 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   }
 
   let generation = 0
-  const initialHint = readHint()
-  let session: AuthSession = initialHint
-    ? { status: "loading", hint: initialHint }
-    : { status: "loading" }
+  const initialPendingLogout = readPendingLogout()
+  const initialHint = initialPendingLogout ? null : readHint()
+  let session: AuthSession = initialPendingLogout
+    ? { status: "anonymous", reason: "signed_out", continuation: null }
+    : initialHint
+      ? { status: "loading", hint: initialHint }
+      : { status: "loading" }
   const listeners = new Set<Listener>()
   const registrationListeners = new Set<(event: RegistrationEvent) => void>()
   let refreshing: { generation: number; promise: Promise<boolean> } | null =
@@ -396,6 +432,8 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     created = false
   ) => {
     if (expected !== generation) throw new AuthSessionChangedError()
+    if (mode === "refresh" && readPendingLogout())
+      throw new AuthSessionChangedError()
     const claims = decodeAccessClaims(tokens.access_token) ?? {}
     const userId = claims.sub ?? ""
     if (
@@ -405,7 +443,10 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     ) {
       throw new AuthSessionChangedError()
     }
-    if (mode === "login") generation++
+    if (mode === "login") {
+      generation++
+      writePendingLogout(false)
+    }
     if (tokens.refresh_token) storage?.set(tokens.refresh_token)
     const receivedAt = Date.now()
     const expiresAt = localExpiry(tokens.expires_in, claims, receivedAt)
@@ -505,6 +546,10 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   }
 
   const refreshOnce = async (gen: number): Promise<boolean> => {
+    if (readPendingLogout()) {
+      await drainPendingLogout(gen)
+      return false
+    }
     const current = session.status === "authenticated" ? session : null
     let coldProbe = false
     // Every session is bound to this browser's key: with neither the key nor
@@ -604,7 +649,15 @@ export function createAuthClient(options: AuthClientOptions = {}) {
   // cookie is shared, so adopting is a refresh; signing out needs no request
   // because the other tab already ended the session.
   const onStorage = (e: StorageEvent) => {
+    if (e.key === pendingLogoutKey) {
+      if (readPendingLogout()) clear("signed_out", null, true)
+      return
+    }
     if (e.key !== hintKey && e.key !== null) return
+    if (readPendingLogout()) {
+      clear("signed_out", null, true)
+      return
+    }
     const hint = readHint()
     const current =
       session.status === "authenticated"
@@ -642,6 +695,12 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     onStart: () => {
       if (typeof window !== "undefined")
         window.addEventListener("storage", onStorage)
+      if (readPendingLogout()) {
+        if (session.status !== "anonymous" || session.reason !== "signed_out")
+          publishAnonymous("signed_out")
+        void drainPendingLogout(generation)
+        return
+      }
       if (session.status === "loading") {
         if (canSkipColdRestore()) publishAnonymous("initial")
         else refresher.now()
@@ -985,42 +1044,119 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     return result
   }
 
+  const sendLogout = async (bearer: string): Promise<Response> => {
+    const target = url(baseUrl, "/logout")
+    const call = (headers: Record<string, string>) =>
+      doFetch(target, { method: "DELETE", credentials: "include", headers })
+    if (needsProof(bearer))
+      return withServerNonce(nonces, target, async () =>
+        call(await credentialHeaders("DELETE", target, bearer))
+      )
+    return call(plainHeaders(bearer))
+  }
+
+  // Revokes the server session and clears its HttpOnly refresh cookie. When no
+  // usable access token is available (idle expiry, boot retry after an earlier
+  // failed logout, or logout during loading), exchanges the refresh credential
+  // silently without committing a session so it can complete DELETE /logout.
+  const revokeServerSession = async (
+    bearer: string | null,
+    storedRefresh: string | null
+  ): Promise<void> => {
+    if (bearer) {
+      const res = await sendLogout(bearer)
+      if (res.ok) return
+      if (res.status !== 401) throw await readAuthKitError(res)
+    }
+
+    const tokenTarget = url(baseUrl, "/token")
+    const body: Rec = { grant_type: "refresh_token" }
+    if (storedRefresh) body.refresh_token = storedRefresh
+    const hasKey = bindSessions && (await hasDPoPKey(sessionKeyName))
+    const callToken = (headers: Record<string, string>) =>
+      doFetch(tokenTarget, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          ...headers,
+        },
+        body: JSON.stringify(body),
+      })
+    const tokenRes = hasKey
+      ? await withServerNonce(nonces, tokenTarget, async () =>
+          callToken(await credentialHeaders("POST", tokenTarget, null))
+        )
+      : await callToken({})
+    if (!tokenRes.ok) {
+      const err = await readAuthKitError(tokenRes)
+      if (
+        (!hasKey && err.code === "sender_proof_required") ||
+        ([400, 401, 403].includes(tokenRes.status) &&
+          TERMINAL_REFRESH.has(err.code as AuthErrorCode))
+      )
+        return
+      throw err
+    }
+
+    const result = toSignInResult(await tokenRes.json())
+    if (result.status !== "complete" || !result.token_set.access_token) return
+    const logoutRes = await sendLogout(result.token_set.access_token)
+    if (!logoutRes.ok) throw await readAuthKitError(logoutRes)
+  }
+
+  const runServerLogout = (
+    gen: number,
+    bearer: string | null,
+    storedRefresh: string | null,
+    shouldDeleteKey: boolean
+  ): Promise<void> => {
+    const done: Promise<void> = (async () => {
+      await revokeServerSession(bearer, storedRefresh)
+      if (gen === generation) {
+        writePendingLogout(false)
+        if (shouldDeleteKey) await deleteDPoPKey(sessionKeyName)
+      }
+    })()
+    // cookieFetch waits for any in-flight logout attempt to settle so a racing
+    // sign-in never has its new cookie wiped, without failing on logout errors.
+    const settled = done.catch(() => undefined)
+    signingOut = settled
+    void settled.finally(() => {
+      if (signingOut === settled) signingOut = null
+    })
+    return done
+  }
+
+  // Best-effort background completion of a pending logout on startup/refresh.
+  const drainPendingLogout = async (gen: number): Promise<void> => {
+    if (!readPendingLogout()) return
+    if (signingOut) {
+      await signingOut
+      return
+    }
+    try {
+      await runServerLogout(gen, null, storage?.get() ?? null, bindSessions)
+    } catch {
+      // Keep pendingLogout set so subsequent reloads or retries keep trying.
+    }
+  }
+
   const signOut = async (): Promise<void> => {
     const wasLoading = session.status === "loading"
     const bearer = accessToken()
+    const hasPending = readPendingLogout()
+    const storedRefresh = storage?.get() ?? null
+    if (!bearer && !wasLoading && !hasPending) {
+      clear("signed_out")
+      return
+    }
+    writePendingLogout(true)
     clear("signed_out")
-    if (!bearer && !wasLoading) return
     const gen = generation
-    const target = url(baseUrl, "/logout")
-    const logout = (headers: Record<string, string>) =>
-      doFetch(target, { method: "DELETE", credentials: "include", headers })
     const shouldDeleteKey = bearer ? boundToken(bearer) : bindSessions
-    const done: Promise<void> = (async () => {
-      try {
-        if (bearer) {
-          if (needsProof(bearer))
-            await withServerNonce(nonces, target, async () =>
-              logout(await credentialHeaders("DELETE", target, bearer))
-            )
-          else await logout(plainHeaders(bearer))
-        } else {
-          const hasKey = bindSessions && (await hasDPoPKey(sessionKeyName))
-          if (hasKey)
-            await withServerNonce(nonces, target, async () =>
-              logout(await credentialHeaders("DELETE", target, null))
-            )
-          else await logout({})
-        }
-      } catch {
-        // local sign-out already happened
-      }
-      if (shouldDeleteKey && gen === generation)
-        await deleteDPoPKey(sessionKeyName)
-    })().finally(() => {
-      if (signingOut === done) signingOut = null
-    })
-    signingOut = done
-    await done
+    await runServerLogout(gen, bearer, storedRefresh, shouldDeleteKey)
   }
 
   // --- OIDC ------------------------------------------------------------------
