@@ -143,88 +143,19 @@ func (a authenticator) Authenticate(r *http.Request) (auth.Verified, error) {
 	if m == nil {
 		m = reqmemo.New()
 	}
-	v, err := verify.AuthenticateSession(reqmemo.With(r.Context(), m), a.authority, r)
-	if err != nil {
-		return nil, err
-	}
-	id := v.Identity()
-	if id.SubjectKind != auth.SubjectUser || !id.SelfInvoked() || id.Email != "" || id.Username != "" {
-		return v, nil
-	}
-	if email, emailVerified, username, ok := m.Contact(id.Subject); ok {
-		id.Username, id.EmailVerified = username, emailVerified
-		if email != nil {
-			id.Email = *email
+	ctx := reqmemo.With(r.Context(), m)
+	ctx = reqmemo.WithContactLookup(ctx, func(lookupCtx context.Context, userID string) (*string, bool, string, bool) {
+		u, err := a.scope.engine.User(a.scope.operationContext(lookupCtx), iam.UserByID(userID))
+		if err != nil {
+			return nil, false, "", false
 		}
-	} else if u, err := a.scope.engine.User(a.scope.operationContext(r.Context()), iam.UserByID(id.Subject)); err == nil {
-		id.Username, id.EmailVerified = u.Username, u.EmailVerified
-		if u.Email != nil {
-			id.Email = *u.Email
-		}
-	}
-	return contacted{v, id}, nil
+		return u.Email, u.EmailVerified, u.Username, true
+	})
+	return verify.AuthenticateSession(ctx, a.authority, r)
 }
 
 // KnownPermission reports whether permission is one registered permission,
 // never a pattern.
 func (a authenticator) KnownPermission(permission string) bool {
 	return a.scope.engine.KnownPermission(ident.Perm(permission))
-}
-
-// entitled is the Entitlements capability every Verified of an
-// Authenticator has (ContentKit's access.Entitled).
-type entitled interface{ Entitlements() []string }
-
-// contacted is a Verified whose identity carries the account's contact.
-type contacted struct {
-	auth.Verified
-	id auth.Identity
-}
-
-func (v contacted) Identity() auth.Identity { return v.id }
-
-func (v contacted) CheckCredential(ctx context.Context) error {
-	checker, ok := v.Verified.(auth.CredentialChecker)
-	if !ok {
-		return auth.ErrForbidden
-	}
-	return checker.CheckCredential(ctx)
-}
-
-func (v contacted) Can(ctx context.Context, scope auth.Scope, permission string) (bool, error) {
-	c, ok := v.Verified.(auth.PermissionChecker)
-	if !ok {
-		return false, nil
-	}
-	return c.Can(ctx, scope, permission)
-}
-
-func (v contacted) CanDirect(ctx context.Context, scope auth.Scope, permission string) (bool, error) {
-	c, ok := v.Verified.(auth.DirectPermissionChecker)
-	if !ok {
-		return false, nil
-	}
-	return c.CanDirect(ctx, scope, permission)
-}
-
-func (v contacted) BoundScope() auth.Scope {
-	if b, ok := v.Verified.(auth.Bound); ok {
-		return b.BoundScope()
-	}
-	return auth.Scope{}
-}
-
-func (v contacted) Entitlements() []string {
-	if e, ok := v.Verified.(entitled); ok {
-		return e.Entitlements()
-	}
-	return nil
-}
-
-func (v contacted) CheckRecentSignIn(ctx context.Context) error {
-	c, ok := v.Verified.(auth.RecentSignInChecker)
-	if !ok {
-		return auth.ErrForbidden
-	}
-	return c.CheckRecentSignIn(ctx)
 }

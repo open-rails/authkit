@@ -9,6 +9,7 @@ import (
 	"github.com/open-rails/authkit/auth"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/reqmemo"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -46,6 +47,8 @@ func (v resourceVerified) CheckCredential(ctx context.Context) error {
 	if cl.Kind != verify.TokenUser || v.s.resource == nil {
 		return auth.ErrForbidden
 	}
+	v.memo.Invalidate()
+	ctx = reqmemo.Without(ctx)
 	if err := resourceCredentialExpiry(cl); err != nil {
 		return err
 	}

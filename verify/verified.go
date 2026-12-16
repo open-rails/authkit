@@ -30,11 +30,12 @@ func (v *Verifier) AuthenticateRequest(ctx context.Context, r *http.Request) (au
 // Entitlements() []string is the token's entitlements claim.
 func AuthenticateRequest(ctx context.Context, a Authenticator, r *http.Request) (auth.Verified, error) {
 	m := memoForRequest(ctx, r)
-	cl, err := authenticate(reqmemo.With(ctx, m), a, r)
+	mctx := reqmemo.With(ctx, m)
+	cl, err := authenticate(mctx, a, r)
 	if err != nil {
 		return nil, err
 	}
-	return verifiedOf(a, cl, m)
+	return verifiedOf(mctx, a, cl, m)
 }
 
 // AuthenticateSession is AuthenticateRequest plus RequireSession's session
@@ -60,7 +61,7 @@ func AuthenticateSession(ctx context.Context, a Authority, r *http.Request) (aut
 	default:
 		return nil, errors.Join(auth.ErrUnavailable, err)
 	}
-	return verifiedOf(a, cl, m)
+	return verifiedOf(mctx, a, cl, m)
 }
 
 func memoForRequest(ctx context.Context, r *http.Request) *reqmemo.Memo {
@@ -95,7 +96,7 @@ func authenticate(ctx context.Context, a Authenticator, r *http.Request) (Claims
 
 // verifiedOf is verified claims' authkit/auth Verified request (see
 // AuthenticateRequest for Can).
-func verifiedOf(a Authenticator, cl Claims, memo *reqmemo.Memo) (auth.Verified, error) {
+func verifiedOf(ctx context.Context, a Authenticator, cl Claims, memo *reqmemo.Memo) (auth.Verified, error) {
 	if err := credentialExpiry(cl); err != nil {
 		return nil, err
 	}
@@ -111,6 +112,19 @@ func verifiedOf(a Authenticator, cl Claims, memo *reqmemo.Memo) (auth.Verified, 
 	if _, native := a.(PermissionChecker); native {
 		if bound, ok := boundIdentity(cl); ok {
 			i = bound
+		}
+	}
+	if i.SubjectKind == auth.SubjectUser && i.SelfInvoked() && i.Email == "" && i.Username == "" {
+		if email, emailVerified, username, ok := memo.Contact(i.Subject); ok {
+			i.Username, i.EmailVerified = username, emailVerified
+			if email != nil {
+				i.Email = *email
+			}
+		} else if email, emailVerified, username, ok := reqmemo.LookupContact(ctx, i.Subject); ok {
+			i.Username, i.EmailVerified = username, emailVerified
+			if email != nil {
+				i.Email = *email
+			}
 		}
 	}
 	cl.Permissions = append([]string(nil), cl.Permissions...)
@@ -145,6 +159,8 @@ type checkingVerified struct {
 var (
 	_ auth.PermissionChecker       = checkingVerified{}
 	_ auth.DirectPermissionChecker = checkingVerified{}
+	_ auth.BatchPermissionChecker  = checkingVerified{}
+	_ auth.ScopeLister             = checkingVerified{}
 	_ auth.Bound                   = checkingVerified{}
 )
 
@@ -168,6 +184,92 @@ func (p checkingVerified) Can(ctx context.Context, scope auth.Scope, permission 
 // CanDirect is Can without authority inherited from another scope.
 func (p checkingVerified) CanDirect(ctx context.Context, scope auth.Scope, permission string) (bool, error) {
 	return p.can(ctx, scope, permission, true)
+}
+
+// CanBatch evaluates multiple (Scope, Permission, Direct) checks in one batched
+// authority read when supported, sharing p's request memo across all checks.
+func (p checkingVerified) CanBatch(ctx context.Context, checks []auth.PermissionCheck) ([]bool, error) {
+	if err := credentialExpiry(p.claims); err != nil {
+		return nil, err
+	}
+	out := make([]bool, len(checks))
+	if len(checks) == 0 {
+		return out, nil
+	}
+	identity, ok := boundIdentity(p.claims)
+	if !ok {
+		return out, nil
+	}
+	authIssuer := authorityOf(p.claims)
+	batcher, hasBatch := p.checker.(BatchPermissionChecker)
+	if !hasBatch {
+		for i, c := range checks {
+			allowed, err := p.can(ctx, c.Scope, c.Permission, c.Direct)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = allowed
+		}
+		return out, nil
+	}
+	var iamChecks []iam.PermissionCheck
+	var indices []int
+	for i, c := range checks {
+		if c.Scope.ID == "" || c.Permission == "" || c.Scope.Authority == "" || c.Scope.Authority != authIssuer {
+			continue
+		}
+		iamChecks = append(iamChecks, iam.PermissionCheck{
+			Group:      iam.GroupByID(c.Scope.ID),
+			Permission: ident.Perm(c.Permission),
+			Direct:     c.Direct,
+		})
+		indices = append(indices, i)
+	}
+	if len(iamChecks) == 0 {
+		return out, nil
+	}
+	results, err := batcher.CanBatch(reqmemo.With(ctx, p.memo), identity, iamChecks)
+	switch {
+	case errors.Is(err, iam.ErrSessionRevoked):
+		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrRevoked, err)
+	case err != nil:
+		return nil, errors.Join(auth.ErrUnavailable, err)
+	}
+	for j, idx := range indices {
+		out[idx] = results[j]
+	}
+	return out, nil
+}
+
+// AssignedScopes returns the live scopes where the verified credential directly
+// holds a role assignment (O(caller's own assignments)).
+func (p checkingVerified) AssignedScopes(ctx context.Context) ([]auth.Scope, error) {
+	if err := credentialExpiry(p.claims); err != nil {
+		return nil, err
+	}
+	identity, ok := boundIdentity(p.claims)
+	if !ok {
+		return nil, nil
+	}
+	lister, ok := p.checker.(ScopeLister)
+	if !ok {
+		return nil, nil
+	}
+	ids, err := lister.AssignedGroupIDs(reqmemo.With(ctx, p.memo), identity)
+	switch {
+	case errors.Is(err, iam.ErrSessionRevoked):
+		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrRevoked, err)
+	case err != nil:
+		return nil, errors.Join(auth.ErrUnavailable, err)
+	}
+	authIssuer := authorityOf(p.claims)
+	scopes := make([]auth.Scope, 0, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			scopes = append(scopes, auth.Scope{Authority: authIssuer, ID: id})
+		}
+	}
+	return scopes, nil
 }
 
 func (p checkingVerified) can(ctx context.Context, scope auth.Scope, permission string, direct bool) (bool, error) {

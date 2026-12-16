@@ -17,6 +17,7 @@ import (
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/ident"
 	"github.com/open-rails/authkit/internal/jose"
+	"github.com/open-rails/authkit/internal/reqmemo"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -35,6 +36,11 @@ func IsResourceTokenRequest(r *http.Request) bool {
 // AuthenticateResource is r's authkit/auth Verified request for an access
 // token minted for Config.Resource.ID (resourceVerified).
 func (s *Engine) AuthenticateResource(r *http.Request) (auth.Verified, error) {
+	m := reqmemo.From(r.Context())
+	if m == nil {
+		m = reqmemo.New()
+		r = r.WithContext(reqmemo.With(r.Context(), m))
+	}
 	access, err := s.VerifyResourceRequest(r)
 	if err != nil {
 		return nil, verify.Refusal(r, err)
@@ -76,7 +82,7 @@ func (s *Engine) AuthenticateResource(r *http.Request) (auth.Verified, error) {
 		// The application's user, in the application's namespace.
 		id.Issuer, id.Invoker = access.Application.Issuer, auth.Invoker{Issuer: access.Application.Issuer, ID: id.Subject}
 	}
-	v := resourceVerified{s: s, access: access, id: id, issuer: s.cfg.Issuer}
+	v := resourceVerified{s: s, access: access, id: id, issuer: s.cfg.Issuer, memo: m}
 	if g := access.Group(); g != "" {
 		v.bound = auth.Scope{Authority: v.issuer, ID: g}
 	}
@@ -126,11 +132,14 @@ type resourceVerified struct {
 	id     auth.Identity
 	issuer string
 	bound  auth.Scope
+	memo   *reqmemo.Memo
 }
 
 var (
 	_ auth.PermissionChecker       = resourceVerified{}
 	_ auth.DirectPermissionChecker = resourceVerified{}
+	_ auth.BatchPermissionChecker  = resourceVerified{}
+	_ auth.ScopeLister             = resourceVerified{}
 	_ auth.RecentSignInChecker     = resourceVerified{}
 	_ auth.Bound                   = resourceVerified{}
 	_ auth.Asserted                = resourceVerified{}
@@ -167,6 +176,107 @@ func (v resourceVerified) CanDirect(ctx context.Context, scope auth.Scope, permi
 	return v.can(ctx, scope, permission, true)
 }
 
+// CanBatch evaluates multiple (Scope, Permission, Direct) checks in one batched
+// authority read, preserving resourceVerified's bound-scope and root rules.
+func (v resourceVerified) CanBatch(ctx context.Context, checks []auth.PermissionCheck) ([]bool, error) {
+	if !v.access.Claims.ValidUntil.IsZero() && time.Now().After(v.access.Claims.ValidUntil) {
+		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrExpired, iam.ErrTokenExpired)
+	}
+	out := make([]bool, len(checks))
+	if len(checks) == 0 {
+		return out, nil
+	}
+	who, ok := v.authority()
+	if !ok {
+		return out, nil
+	}
+	var rootID string
+	var iamChecks []iam.PermissionCheck
+	var indices []int
+	for i, c := range checks {
+		if c.Scope.ID == "" || c.Permission == "" || c.Scope.Authority != v.issuer {
+			continue
+		}
+		perm := ident.Perm(c.Permission)
+		if v.bound != (auth.Scope{}) && c.Scope != v.bound {
+			if v.access.ExchangedGroup == "" || perm.Persona() != iam.RootPersona() {
+				continue
+			}
+			if rootID == "" {
+				var err error
+				rootID, err = v.s.RootGroupID(ctx)
+				if err != nil {
+					return nil, errors.Join(auth.ErrUnavailable, err)
+				}
+			}
+			if c.Scope.ID != rootID {
+				continue
+			}
+		}
+		if !v.s.KnownPermission(perm) {
+			continue
+		}
+		iamChecks = append(iamChecks, iam.PermissionCheck{
+			Group:      iam.GroupByID(c.Scope.ID),
+			Permission: perm,
+			Direct:     c.Direct,
+		})
+		indices = append(indices, i)
+	}
+	if len(iamChecks) == 0 {
+		return out, nil
+	}
+	results, err := v.s.CanBatch(reqmemo.With(ctx, v.memo), who, iamChecks)
+	switch {
+	case errors.Is(err, iam.ErrSessionRevoked):
+		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrRevoked, err)
+	case err != nil:
+		return nil, errors.Join(auth.ErrUnavailable, err)
+	}
+	for j, idx := range indices {
+		out[idx] = results[j]
+	}
+	return out, nil
+}
+
+// AssignedScopes returns the live scopes where this resource token's live
+// authority directly holds a role assignment (respecting bound scopes).
+func (v resourceVerified) AssignedScopes(ctx context.Context) ([]auth.Scope, error) {
+	if !v.access.Claims.ValidUntil.IsZero() && time.Now().After(v.access.Claims.ValidUntil) {
+		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrExpired, iam.ErrTokenExpired)
+	}
+	who, ok := v.authority()
+	if !ok {
+		return nil, nil
+	}
+	ids, err := v.s.AssignedGroupIDs(reqmemo.With(ctx, v.memo), who)
+	switch {
+	case errors.Is(err, iam.ErrSessionRevoked):
+		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrRevoked, err)
+	case err != nil:
+		return nil, errors.Join(auth.ErrUnavailable, err)
+	}
+	var rootID string
+	if v.bound != (auth.Scope{}) && v.access.ExchangedGroup != "" {
+		rootID, err = v.s.RootGroupID(ctx)
+		if err != nil {
+			return nil, errors.Join(auth.ErrUnavailable, err)
+		}
+	}
+	scopes := make([]auth.Scope, 0, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		sc := auth.Scope{Authority: v.issuer, ID: id}
+		if v.bound != (auth.Scope{}) && sc != v.bound && (rootID == "" || id != rootID) {
+			continue
+		}
+		scopes = append(scopes, sc)
+	}
+	return scopes, nil
+}
+
 func (v resourceVerified) can(ctx context.Context, scope auth.Scope, permission string, direct bool) (bool, error) {
 	if !v.access.Claims.ValidUntil.IsZero() && time.Now().After(v.access.Claims.ValidUntil) {
 		return false, errors.Join(auth.ErrUnauthenticated, auth.ErrExpired, iam.ErrTokenExpired)
@@ -194,12 +304,13 @@ func (v resourceVerified) can(ctx context.Context, scope auth.Scope, permission 
 	if !ok {
 		return false, nil
 	}
+	checkCtx := reqmemo.With(ctx, v.memo)
 	var allowed bool
 	var err error
 	if direct {
-		allowed, err = v.s.CanDirect(ctx, who, iam.GroupByID(scope.ID), perm)
+		allowed, err = v.s.CanDirect(checkCtx, who, iam.GroupByID(scope.ID), perm)
 	} else {
-		allowed, err = v.s.Can(ctx, who, iam.GroupByID(scope.ID), perm)
+		allowed, err = v.s.Can(checkCtx, who, iam.GroupByID(scope.ID), perm)
 	}
 	switch {
 	case errors.Is(err, iam.ErrSessionRevoked):

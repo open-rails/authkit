@@ -142,6 +142,11 @@ func (s *Engine) can(ctx context.Context, a auth.Identity, ref iam.GroupRef, per
 	}
 	st := s.groupStore()
 	st.memo = reqmemo.From(ctx)
+	if direct && st.memo == nil {
+		// Reuse a call-local memo so identityAuthority and the direct check
+		// share a single GroupUserAssignmentsForGroups round-trip.
+		st.memo = reqmemo.New()
+	}
 	g, err := s.resolveGroup(ctx, st, ref)
 	if errors.Is(err, iam.ErrGroupNotFound) {
 		return false, nil
@@ -175,17 +180,284 @@ func (s *Engine) can(ctx context.Context, a auth.Identity, ref iam.GroupRef, per
 	default:
 		return false, nil
 	}
-	assignments, err := st.WalkAssignments(ctx, g.ID, subject)
+	directGrants, err := st.directGrantsOnGroup(ctx, s.groupSchemaOrDefault(), subject, g.ID)
 	if err != nil {
 		return false, err
 	}
-	local := assignments[:0]
-	for _, assignment := range assignments {
-		if assignment.PermissionGroupID == g.ID {
-			local = append(local, assignment)
+	return rbac.Covers(directGrants, perm), nil
+}
+
+// CanBatch evaluates any number of (group, perm, direct) checks in one batched
+// authority read, reusing and populating reqmemo.From(ctx) so uncached target
+// groups are fetched in a single GrantsOnGroups round-trip. Results align 1:1
+// with checks and match Can / CanDirect semantics.
+func (s *Engine) CanBatch(ctx context.Context, a auth.Identity, checks []iam.PermissionCheck) ([]bool, error) {
+	for _, c := range checks {
+		if !s.KnownPermission(c.Permission) {
+			return nil, fmt.Errorf("%w: %q", iam.ErrUnknownPermission, c.Permission)
 		}
 	}
-	return rbac.Covers(s.groupSchemaOrDefault().ResolveGrants(g.ID, local), perm), nil
+	out := make([]bool, len(checks))
+	cs, ok := iam.StateOf(a)
+	if !ok || len(checks) == 0 {
+		return out, nil
+	}
+	if err := s.requirePG(); err != nil {
+		return nil, err
+	}
+	st := s.groupStore()
+	st.memo = reqmemo.From(ctx)
+	if st.memo == nil {
+		st.memo = reqmemo.New()
+	}
+	// Resolve each check's target group ID once (root via cached rootGroupID,
+	// UUIDs parsed without per-group AuthorityGroup round-trips for users).
+	resolvedIDs := make([]string, len(checks))
+	var rootID string
+	for i, c := range checks {
+		if c.Group.IsRoot() {
+			if rootID == "" {
+				id, err := s.rootGroup(ctx, st)
+				if errors.Is(err, iam.ErrGroupNotFound) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+				rootID = id
+			}
+			resolvedIDs[i] = rootID
+		} else if u, err := uuid.Parse(c.Group.ID()); err == nil {
+			resolvedIDs[i] = u.String()
+		}
+	}
+	if cs.IsUser() {
+		userID := cs.ID()
+		session, _ := cs.Session()
+		usable, signedIn, err := s.checkUserLiveState(ctx, st, cs, userID, session)
+		switch {
+		case err != nil:
+			return nil, err
+		case !signedIn:
+			return nil, iam.ErrSessionRevoked
+		case !usable:
+			return out, nil
+		}
+		pin := cs.Group()
+		targetIDs := make([]string, 0, len(checks))
+		for _, gid := range resolvedIDs {
+			if gid == "" || (pin != "" && pin != gid) {
+				continue
+			}
+			targetIDs = append(targetIDs, gid)
+		}
+		sch := s.groupSchemaOrDefault()
+		subject := iam.UserSubject(userID)
+		byGroup, err := st.grantsOnGroups(ctx, sch, subject, targetIDs, false)
+		if err != nil {
+			return nil, err
+		}
+		resolved := make([][]string, 0, len(byGroup))
+		for _, grants := range byGroup {
+			resolved = append(resolved, grants)
+		}
+		if err := s.requireUserMFAEnrollmentMemo(ctx, st.q, st.memo, userID, resolved...); err != nil {
+			return nil, err
+		}
+		for i, c := range checks {
+			gid := resolvedIDs[i]
+			if gid == "" || (pin != "" && pin != gid) || !cs.CeilingCovers(c.Permission) {
+				continue
+			}
+			grants, _ := st.memo.Grants(string(subject.Kind), subject.ID, gid, c.Direct)
+			out[i] = rbac.Covers(grants, c.Permission)
+		}
+		return out, nil
+	}
+	// Non-user credentials (system, API key, PAT, remote application): batch
+	// group metadata lookup once, and pre-fetch application grants in one query.
+	groups, err := st.groupsByID(ctx, resolvedIDs)
+	if err != nil {
+		return nil, err
+	}
+	for id, g := range groups {
+		if g.DeletedAt != nil {
+			st.memo.SetGroup(id, "", "", false)
+			continue
+		}
+		tenantText := ""
+		if !g.TenantID.IsZero() {
+			tenantText = g.TenantID.String()
+		}
+		st.memo.SetGroup(id, g.Persona.String(), tenantText, true)
+	}
+	if cs.IsApplication() {
+		liveIDs := make([]string, 0, len(groups))
+		for id, g := range groups {
+			if g.DeletedAt == nil {
+				liveIDs = append(liveIDs, id)
+			}
+		}
+		if _, err := st.grantsOnGroups(ctx, s.groupSchemaOrDefault(), iam.RemoteApplicationSubject(cs.ID()), liveIDs, false); err != nil {
+			return nil, err
+		}
+	}
+	for i, c := range checks {
+		gid := resolvedIDs[i]
+		g, exists := groups[gid]
+		if !exists || g.DeletedAt != nil {
+			continue
+		}
+		target := groupTarget{ID: g.ID, Persona: g.Persona, TenantID: g.TenantID}
+		authz, err := s.identityAuthority(ctx, st, a, target)
+		if errors.Is(err, iam.ErrInsufficientAuthority) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !authz.covers(c.Permission) {
+			continue
+		}
+		if !c.Direct || cs.IsSystem() {
+			out[i] = true
+			continue
+		}
+		if cs.IsAPIKey() || cs.IsPersonalAccessToken() {
+			out[i] = authz.credentialGroup == g.ID
+			continue
+		}
+		if cs.IsApplication() {
+			directGrants, err := st.directGrantsOnGroup(ctx, s.groupSchemaOrDefault(), iam.RemoteApplicationSubject(cs.ID()), g.ID)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = rbac.Covers(directGrants, c.Permission)
+		}
+	}
+	return out, nil
+}
+
+// checkUserLiveState validates account/session/tenant liveness for a user
+// identity, reading and populating st.memo when present.
+func (s *Engine) checkUserLiveState(ctx context.Context, st *permissionGroupStore, cs iam.CredentialState, userID string, session iam.SessionRef) (usable, signedIn bool, err error) {
+	if !cs.TenantID().IsZero() || !session.IsZero() || st.memo != nil {
+		var owner string
+		if check, ok := st.memo.Session(userID, session.SessionID, session.DeviceKeyID); ok {
+			owner, usable, signedIn = check.TenantID, check.Usable, check.SignedIn
+		} else {
+			check, err = accountLiveCheck(ctx, st.q, userID, session)
+			if err != nil {
+				return false, false, err
+			}
+			owner, usable, signedIn = check.TenantID, check.Usable, check.SignedIn
+			st.memo.SetSession(check)
+		}
+		if !cs.TenantID().IsZero() || !session.IsZero() {
+			if _, err = s.ownedTenant(owner, cs.TenantID().String()); err != nil {
+				if errors.Is(err, iam.ErrTenantMismatch) || errors.Is(err, pgx.ErrNoRows) {
+					if !session.IsZero() {
+						return false, false, iam.ErrSessionRevoked
+					}
+					return false, true, nil
+				}
+				return false, false, err
+			}
+		}
+		return usable, signedIn, nil
+	}
+	return userLive(ctx, st.q, userID, session)
+}
+
+// AssignedGroupIDs returns the live group IDs where a directly holds a role
+// assignment (O(subject's own assignments)), respecting live session/account
+// checks, tenant views, and credential group bindings.
+func (s *Engine) AssignedGroupIDs(ctx context.Context, a auth.Identity) ([]string, error) {
+	cs, ok := iam.StateOf(a)
+	if !ok || cs.IsSystem() {
+		return nil, nil
+	}
+	if err := s.requirePG(); err != nil {
+		return nil, err
+	}
+	st := s.groupStore()
+	st.memo = reqmemo.From(ctx)
+	pin := cs.Group()
+	switch {
+	case cs.IsUser():
+		userID := cs.ID()
+		session, _ := cs.Session()
+		usable, signedIn, err := s.checkUserLiveState(ctx, st, cs, userID, session)
+		switch {
+		case err != nil:
+			return nil, err
+		case !signedIn:
+			return nil, iam.ErrSessionRevoked
+		case !usable:
+			return nil, nil
+		}
+		return s.subjectAssignedGroupIDs(ctx, iam.UserSubject(userID), pin)
+	case cs.IsApplication():
+		appID := cs.ID()
+		if !isUUID(appID) {
+			return nil, nil
+		}
+		if _, err := db.New(st.q).AuthorityApplicationGroup(ctx, appID); errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+		return s.subjectAssignedGroupIDs(ctx, iam.RemoteApplicationSubject(appID), pin)
+	case cs.IsAPIKey(), cs.IsPersonalAccessToken():
+		if pin == "" {
+			return nil, nil
+		}
+		g, err := s.resolveGroup(ctx, st, iam.GroupByID(pin))
+		if errors.Is(err, iam.ErrGroupNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !inView(ctx, g.Persona, g.TenantID) {
+			return nil, nil
+		}
+		authz, err := s.identityAuthority(ctx, st, a, g)
+		if errors.Is(err, iam.ErrInsufficientAuthority) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if authz.credentialGroup == "" {
+			return nil, nil
+		}
+		return []string{authz.credentialGroup}, nil
+	default:
+		return nil, nil
+	}
+}
+
+func (s *Engine) subjectAssignedGroupIDs(ctx context.Context, subject iam.Subject, pin string) ([]string, error) {
+	var ids []string
+	var cur string
+	for {
+		page, err := s.ListMemberships(ctx, subject, iam.PageRequest{Limit: iam.MaxPageLimit, Cursor: cur})
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range page.Items {
+			if pin != "" && m.Group.ID != pin {
+				continue
+			}
+			ids = append(ids, m.Group.ID)
+		}
+		if page.Next == "" {
+			break
+		}
+		cur = page.Next
+	}
+	return ids, nil
 }
 
 // EffectivePermissions returns a's effective grant patterns per group id, for
@@ -204,6 +476,7 @@ func (s *Engine) EffectivePermissions(ctx context.Context, a auth.Identity, refs
 		return nil, err
 	}
 	st := s.groupStore()
+	st.memo = reqmemo.From(ctx)
 	ids := make([]string, 0, len(refs))
 	for _, ref := range refs {
 		if !ref.IsRoot() {
@@ -223,7 +496,20 @@ func (s *Engine) EffectivePermissions(ctx context.Context, a auth.Identity, refs
 	}
 	if userID, ok := s.subjectUser(a); ok {
 		session, _ := stateOf(a).Session()
-		usable, signedIn, err := userLive(ctx, st.q, userID, session)
+		var usable, signedIn bool
+		var err error
+		if check, hit := st.memo.Session(userID, session.SessionID, session.DeviceKeyID); hit {
+			usable, signedIn = check.Usable, check.SignedIn
+		} else if st.memo != nil {
+			var check reqmemo.SessionCheck
+			check, err = accountLiveCheck(ctx, st.q, userID, session)
+			if err == nil {
+				usable, signedIn = check.Usable, check.SignedIn
+				st.memo.SetSession(check)
+			}
+		} else {
+			usable, signedIn, err = userLive(ctx, st.q, userID, session)
+		}
 		switch {
 		case err != nil:
 			return nil, err
@@ -241,7 +527,7 @@ func (s *Engine) EffectivePermissions(ctx context.Context, a auth.Identity, refs
 		for _, grants := range byGroup {
 			resolved = append(resolved, grants)
 		}
-		if err := s.requireUserMFAEnrollment(ctx, st.q, userID, resolved...); err != nil {
+		if err := s.requireUserMFAEnrollmentMemo(ctx, st.q, st.memo, userID, resolved...); err != nil {
 			return nil, err
 		}
 		for gid, grants := range byGroup {

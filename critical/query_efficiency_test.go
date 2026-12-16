@@ -15,6 +15,7 @@ import (
 	"github.com/open-rails/authkit/auth"
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/verify"
 	"github.com/open-rails/helpers/message"
 )
 
@@ -144,6 +145,12 @@ func TestCriticalQueryEfficiency(t *testing.T) {
 		if got := countQuery(records, "UserMFAPolicy"); got != 1 {
 			t.Fatalf("Authenticate + 2x Can ran UserMFAPolicy %d times, want 1: %v", got, queryNames(records))
 		}
+		if got := countQuery(records, "AuthorityGroup"); got != 1 {
+			t.Fatalf("Authenticate + 2x Can ran AuthorityGroup %d times, want 1: %v", got, queryNames(records))
+		}
+		if got := countQuery(records, "GroupUserAssignmentsForGroups"); got != 1 {
+			t.Fatalf("Authenticate + 2x Can ran GroupUserAssignmentsForGroups %d times, want 1: %v", got, queryNames(records))
+		}
 		if got := countQuery(records, "TenantUserByID"); got != 0 {
 			t.Fatalf("Authenticate ran TenantUserByID %d times, want 0: %v", got, queryNames(records))
 		}
@@ -151,6 +158,93 @@ func TestCriticalQueryEfficiency(t *testing.T) {
 			if strings.Contains(r.sql, "users_with_login_state") || strings.Contains(r.sql, "usable_users") {
 				t.Fatalf("hot auth query unexpectedly referenced users_with_login_state or usable_users: %s (%s)", r.name, r.sql)
 			}
+		}
+
+		// WithRequestMemo shares one memo across Authenticate -> CanBatch -> Can -> CanDirect -> EffectivePermissions
+		// AND multi-scope RequireAnyPermission resolves all target groups in ONE GrantsOnGroups query.
+		g2, _, _ := f.ownedGroup(t)
+		scope2, err := f.auth.Scope(t.Context(), iam.GroupByID(g2.ID))
+		noError(t, err)
+		rootScope, err := f.auth.Scope(t.Context(), iam.RootGroup())
+		noError(t, err)
+
+		rec.reset()
+		var memoPerms map[string][]iam.Perm
+		var batchRes []bool
+		var assignedScopes []auth.Scope
+		var memoErr error
+		verify.WithRequestMemo(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			var v2 auth.Verified
+			v2, memoErr = f.auth.Authenticator().Authenticate(r)
+			if memoErr != nil {
+				return
+			}
+			batchRes, memoErr = v2.(auth.BatchPermissionChecker).CanBatch(r.Context(), []auth.PermissionCheck{
+				{Scope: rootScope, Permission: f.read.String()},
+				{Scope: scope2, Permission: f.read.String()},
+				{Scope: scope, Permission: f.read.String()},
+				{Scope: scope, Permission: f.read.String(), Direct: true},
+				{Scope: scope, Permission: f.write.String()},
+			})
+			if memoErr != nil {
+				return
+			}
+			// Subsequent Can, CanDirect, and EffectivePermissions on the same groups hit reqmemo in 0 extra grant queries.
+			if _, memoErr = v2.(auth.PermissionChecker).Can(r.Context(), scope, f.read.String()); memoErr != nil {
+				return
+			}
+			if _, memoErr = v2.(auth.DirectPermissionChecker).CanDirect(r.Context(), scope, f.read.String()); memoErr != nil {
+				return
+			}
+			memoPerms, memoErr = f.auth.EffectivePermissions(r.Context(), v2.Identity(), []iam.GroupRef{iam.GroupByID(g.ID), iam.GroupByID(g2.ID)})
+			if memoErr != nil {
+				return
+			}
+			assignedScopes, memoErr = v2.(auth.ScopeLister).AssignedScopes(r.Context())
+		})).ServeHTTP(nil, makeReq())
+		noError(t, memoErr)
+		if len(batchRes) != 5 || batchRes[0] || batchRes[1] || !batchRes[2] || !batchRes[3] || batchRes[4] {
+			t.Fatalf("unexpected CanBatch results: %v, want [false false true true false]", batchRes)
+		}
+		if len(memoPerms[g.ID]) == 0 || len(memoPerms[g2.ID]) != 0 {
+			t.Fatalf("EffectivePermissions = %+v", memoPerms)
+		}
+		if len(assignedScopes) != 1 || assignedScopes[0] != scope {
+			t.Fatalf("AssignedScopes = %+v, want [%+v]", assignedScopes, scope)
+		}
+		memoRecords := rec.snapshot()
+		if got := countQuery(memoRecords, "AccountSessionLive"); got != 1 {
+			t.Fatalf("WithRequestMemo batch sequence ran AccountSessionLive %d times, want 1: %v", got, queryNames(memoRecords))
+		}
+		if got := countQuery(memoRecords, "UserSessionLive"); got != 0 {
+			t.Fatalf("WithRequestMemo batch sequence ran UserSessionLive %d times, want 0: %v", got, queryNames(memoRecords))
+		}
+		if got := countQuery(memoRecords, "UserMFAPolicy"); got != 1 {
+			t.Fatalf("WithRequestMemo batch sequence ran UserMFAPolicy %d times, want 1: %v", got, queryNames(memoRecords))
+		}
+		if got := countQuery(memoRecords, "GroupUserAssignmentsForGroups"); got != 1 {
+			t.Fatalf("WithRequestMemo batch sequence ran GroupUserAssignmentsForGroups %d times, want 1: %v", got, queryNames(memoRecords))
+		}
+		if got := countQuery(memoRecords, "GroupsOfUserPage"); got != 1 {
+			t.Fatalf("AssignedScopes ran GroupsOfUserPage %d times, want 1: %v", got, queryNames(memoRecords))
+		}
+
+		// RequireAnyPermission across multiple scopes executes 1 GroupUserAssignmentsForGroups query.
+		rec.reset()
+		anyPassed := false
+		verify.RequireAnyPermission(f.auth,
+			verify.PermissionRequirement{Group: iam.RootGroup(), Permission: f.write},
+			verify.PermissionRequirement{Group: iam.GroupByID(g2.ID), Permission: f.read},
+			verify.PermissionRequirement{Group: iam.GroupByID(g.ID), Permission: f.read},
+		)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			anyPassed = true
+		})).ServeHTTP(nil, makeReq())
+		if !anyPassed {
+			t.Fatal("RequireAnyPermission failed to admit valid member on third scope")
+		}
+		anyRecords := rec.snapshot()
+		if got := countQuery(anyRecords, "GroupUserAssignmentsForGroups"); got != 1 {
+			t.Fatalf("RequireAnyPermission across 3 scopes ran GroupUserAssignmentsForGroups %d times, want 1: %v", got, queryNames(anyRecords))
 		}
 
 		// Security invariant: revoking the session must still be observed live by

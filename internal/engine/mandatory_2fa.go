@@ -163,9 +163,19 @@ func (s *Engine) requireUserMFAEnrollmentMemo(ctx context.Context, q db.DBTX, me
 	if !required {
 		return nil
 	}
+	if usable, hit := memo.MFAEnrolled(userID); hit {
+		if usable {
+			return nil
+		}
+		return iam.ErrTwoFAEnrollmentRequired
+	}
 	usable, err := s.policyMFAEnrolled(ctx, q, userID)
-	if err != nil || usable {
+	if err != nil {
 		return err
+	}
+	memo.SetMFAEnrolled(userID, usable)
+	if usable {
+		return nil
 	}
 	return iam.ErrTwoFAEnrollmentRequired
 }

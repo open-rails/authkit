@@ -39,6 +39,18 @@ type DirectPermissionChecker interface {
 	CanDirect(ctx context.Context, identity auth.Identity, ref iam.GroupRef, perm iam.Perm) (bool, error)
 }
 
+// BatchPermissionChecker evaluates multiple (group, permission) checks in one
+// batched authority read (*authkit.Client implements it).
+type BatchPermissionChecker interface {
+	CanBatch(ctx context.Context, identity auth.Identity, checks []iam.PermissionCheck) ([]bool, error)
+}
+
+// ScopeLister lists the live group IDs where an identity directly holds any
+// role assignment (*authkit.Client implements it).
+type ScopeLister interface {
+	AssignedGroupIDs(ctx context.Context, identity auth.Identity) ([]string, error)
+}
+
 // SessionChecker checks the sign-in behind verified claims live;
 // *authkit.Client is one. Both return nil or the error to answer:
 // iam.ErrSessionRevoked, forbidden for a credential that carries no sign-in,
@@ -83,6 +95,18 @@ type TenantMemberAuthority interface {
 	TenantActorResolver
 }
 
+// WithRequestMemo attaches a per-request memo to r's context when none is
+// already present so verification, session liveness, and permission checks on
+// the same HTTP request share live authority reads within a single request.
+func WithRequestMemo(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if reqmemo.From(r.Context()) == nil {
+			r = r.WithContext(reqmemo.With(r.Context(), reqmemo.New()))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // Required authenticates every request through a, storing its claims and
 // identity in the request context, and answers 401 otherwise. It is stateless:
 // a token outlives its revoked session until it expires. The live gates
@@ -123,13 +147,13 @@ func Optional(a Authenticator) func(http.Handler) http.Handler {
 	required := Required(a)
 	return func(next http.Handler) http.Handler {
 		authenticated := required(next)
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return WithRequestMemo(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") == "" {
 				next.ServeHTTP(w, r)
 				return
 			}
 			authenticated.ServeHTTP(w, r)
-		})
+		}))
 	}
 }
 
@@ -269,10 +293,62 @@ func RequireAnyPermission(a Authority, reqs ...PermissionRequirement) func(http.
 	}
 	required := Required(a)
 	log := authorityLogger(a)
+	batcher, hasBatch := a.(BatchPermissionChecker)
 	return func(next http.Handler) http.Handler {
 		return required(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			identity, _ := IdentityFromContext(r.Context())
 			if _, bound := iam.StateOf(identity); !bound {
+				iam.WriteError(w, errmodel.E(errmodel.CodeForbidden))
+				return
+			}
+			if hasBatch && len(checked) > 1 {
+				ctxGroup, hasCtxGroup := r.Context().Value(groupKey{}).(iam.GroupRef)
+				hasCtxGroup = hasCtxGroup && !ctxGroup.IsZero()
+				checks := make([]iam.PermissionCheck, 0, len(checked))
+				missingIdx := -1
+				for i, req := range checked {
+					ref := req.Group
+					if ref.IsZero() {
+						if !hasCtxGroup {
+							missingIdx = i
+							break
+						}
+						ref = ctxGroup
+					}
+					checks = append(checks, iam.PermissionCheck{Group: ref, Permission: req.Permission})
+				}
+				if len(checks) > 0 {
+					results, err := batcher.CanBatch(r.Context(), identity, checks)
+					switch {
+					case errors.Is(err, iam.ErrSessionRevoked):
+						iam.WriteError(w, err)
+						return
+					case err != nil:
+						if e := errmodel.As(err); e != nil && e.Status() < 500 {
+							iam.WriteError(w, err)
+							return
+						}
+						log.ErrorContext(r.Context(), "authkit: RequireAnyPermission check failed", "error", err)
+						iam.WriteError(w, errmodel.E(errmodel.CodeInternalError))
+						return
+					}
+					for _, allowed := range results {
+						if allowed {
+							next.ServeHTTP(w, r)
+							return
+						}
+					}
+				}
+				if missingIdx >= 0 {
+					route := r.Pattern
+					if route == "" {
+						route = r.Method + " " + r.URL.Path
+					}
+					log.ErrorContext(r.Context(), "authkit: RequireAnyPermission found no group on the request; attach one with verify.WithGroup or the adapter's SetGroup before it, or set PermissionRequirement.Group",
+						"permission", checked[missingIdx].Permission.String(), "route", route)
+					iam.WriteError(w, errmodel.E(errmodel.CodeInternalError))
+					return
+				}
 				iam.WriteError(w, errmodel.E(errmodel.CodeForbidden))
 				return
 			}
@@ -315,6 +391,59 @@ func RequireAnyPermission(a Authority, reqs ...PermissionRequirement) func(http.
 	}
 }
 
+// ResolveTenantMember authenticates r through a.Authenticator(), resolves the
+// caller's live source-account ownership with a.ResolveTenantActor, and
+// enforces actor.TenantID == tenantID. Behind RequireTenantMember over the
+// same pointer authority and request credential it reuses the resolved actor
+// without re-authenticating or repeating the live lookup.
+func ResolveTenantMember(ctx context.Context, r *http.Request, a TenantMemberAuthority, tenantID iam.TenantID) (iam.TenantActor, error) {
+	if a == nil {
+		return iam.TenantActor{}, auth.ErrUnavailable
+	}
+	if r == nil {
+		return iam.TenantActor{}, auth.ErrUnauthenticated
+	}
+	if tenantID.IsZero() {
+		return iam.TenantActor{}, errors.Join(auth.ErrForbidden, iam.ErrTenantMismatch)
+	}
+	if ctx == nil {
+		ctx = r.Context()
+	}
+	var actor iam.TenantActor
+	var ok bool
+	for _, c := range []context.Context{ctx, r.Context()} {
+		if actor, ok = tenantActorBy(c, r, a); ok {
+			break
+		}
+	}
+	if !ok {
+		authn := a.Authenticator()
+		if authn == nil {
+			return iam.TenantActor{}, auth.ErrUnavailable
+		}
+		m := memoForRequest(ctx, r)
+		authReq := r
+		if reqmemo.From(r.Context()) == nil {
+			authReq = r.WithContext(reqmemo.With(r.Context(), m))
+		}
+		verified, err := authn.Authenticate(authReq)
+		if err != nil {
+			return iam.TenantActor{}, err
+		}
+		if verified == nil {
+			return iam.TenantActor{}, auth.ErrUnauthenticated
+		}
+		actor, err = a.ResolveTenantActor(reqmemo.With(ctx, m), verified)
+		if err != nil {
+			return iam.TenantActor{}, err
+		}
+	}
+	if actor.AccountID == "" || actor.TenantID != tenantID {
+		return iam.TenantActor{}, errors.Join(auth.ErrForbidden, iam.ErrTenantMismatch)
+	}
+	return actor, nil
+}
+
 // RequireTenantMember authenticates the request through a.Authenticator(),
 // resolves the caller's live source-account ownership with
 // a.ResolveTenantActor, enforces actor.TenantID == tenantID, and memoizes the
@@ -333,34 +462,14 @@ func RequireTenantMember(a TenantMemberAuthority, tenantID iam.TenantID) func(ht
 	}
 	log := authorityLogger(a)
 	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			actor, ok := tenantActorBy(r.Context(), r, a)
-			if !ok {
-				authn := a.Authenticator()
-				if authn == nil {
-					writeTenantMemberRefusal(w, r, log, tenantID, auth.ErrUnavailable)
-					return
-				}
-				verified, err := authn.Authenticate(r)
-				if err != nil {
-					writeTenantMemberRefusal(w, r, log, tenantID, err)
-					return
-				}
-				if verified == nil {
-					writeTenantMemberRefusal(w, r, log, tenantID, auth.ErrUnauthenticated)
-					return
-				}
-				actor, err = a.ResolveTenantActor(r.Context(), verified)
-				if err != nil {
-					writeTenantMemberRefusal(w, r, log, tenantID, err)
-					return
-				}
-			}
-			if actor.AccountID == "" || actor.TenantID != tenantID {
-				writeTenantMemberRefusal(w, r, log, tenantID, errors.Join(auth.ErrForbidden, iam.ErrTenantMismatch))
+		return WithRequestMemo(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, cached := tenantActorBy(r.Context(), r, a)
+			actor, err := ResolveTenantMember(r.Context(), r, a, tenantID)
+			if err != nil {
+				writeTenantMemberRefusal(w, r, log, tenantID, err)
 				return
 			}
-			if !ok {
+			if !cached {
 				r = r.WithContext(context.WithValue(r.Context(), tenantActorKey{}, resolvedTenantActor{
 					actor:      actor,
 					by:         a,
@@ -368,7 +477,7 @@ func RequireTenantMember(a TenantMemberAuthority, tenantID iam.TenantID) func(ht
 				}))
 			}
 			next.ServeHTTP(w, r)
-		})
+		}))
 	}
 }
 

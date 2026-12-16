@@ -179,6 +179,32 @@ func (t *TenantClient) CanDirect(ctx context.Context, who auth.Identity, ref iam
 	return t.scope.engine.CanDirect(t.scope.operationContext(ctx), who, ref, perm)
 }
 
+// CanBatch evaluates any number of (group, perm, direct) checks in one batched
+// authority read, sharing any request-scoped memo attached to ctx so uncached
+// target groups are resolved in a single DB round-trip. Results align 1:1 with
+// checks and match Can / CanDirect semantics.
+func (a *Client) CanBatch(ctx context.Context, who auth.Identity, checks []iam.PermissionCheck) ([]bool, error) {
+	return a.scope.engine.CanBatch(a.scope.operationContext(ctx), who, checks)
+}
+
+// CanBatch is Client.CanBatch for this TenantClient.
+func (t *TenantClient) CanBatch(ctx context.Context, who auth.Identity, checks []iam.PermissionCheck) ([]bool, error) {
+	return t.scope.engine.CanBatch(t.scope.operationContext(ctx), who, checks)
+}
+
+// AssignedGroupIDs returns the live group IDs where who directly holds any role
+// assignment (O(subject's own assignments)), respecting live session/account
+// checks and credential group bindings.
+func (a *Client) AssignedGroupIDs(ctx context.Context, who auth.Identity) ([]string, error) {
+	return a.scope.engine.AssignedGroupIDs(a.scope.groupContext(ctx), who)
+}
+
+// AssignedGroupIDs is Client.AssignedGroupIDs scoped to this TenantClient's
+// tenant view (plus root).
+func (t *TenantClient) AssignedGroupIDs(ctx context.Context, who auth.Identity) ([]string, error) {
+	return t.scope.engine.AssignedGroupIDs(t.scope.groupContext(ctx), who)
+}
+
 // EffectivePermissions returns identity's effective grant patterns per group id
 // (globs verbatim, matched with iam.Perm.Covers), for any number of groups.
 // Groups granting nothing are absent.

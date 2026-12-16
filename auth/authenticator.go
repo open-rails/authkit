@@ -90,6 +90,33 @@ type DirectPermissionChecker interface {
 	CanDirect(ctx context.Context, scope Scope, permission string) (bool, error)
 }
 
+// PermissionCheck pairs a scope with a permission to evaluate in a batched
+// permission check (BatchPermissionChecker.CanBatch). When Direct is true,
+// inherited grants from wider scopes (such as root) are excluded, matching
+// DirectPermissionChecker.CanDirect.
+type PermissionCheck struct {
+	Scope      Scope
+	Permission string
+	Direct     bool
+}
+
+// BatchPermissionChecker is an optional capability of a Verified request that
+// evaluates multiple (Scope, Permission) checks in one batched authority read
+// instead of one round-trip per scope. Returned booleans align 1:1 with checks
+// and preserve Can / CanDirect semantics (live credential, session, ceilings,
+// scope binding, and direct filtering).
+type BatchPermissionChecker interface {
+	CanBatch(ctx context.Context, checks []PermissionCheck) ([]bool, error)
+}
+
+// ScopeLister is an optional capability of a Verified request that lists the
+// live scopes where the verified credential directly holds a role assignment
+// (O(caller's own assignments)). Consumers use it to discover manageable scopes
+// without scanning every resource in a deployment.
+type ScopeLister interface {
+	AssignedScopes(ctx context.Context) ([]Scope, error)
+}
+
 // RecentSignInChecker is an optional capability of a person's Verified
 // request, for actions that move money or grant access. CheckRecentSignIn is
 // nil when the credential's own sign-in is recent enough by the provider's
