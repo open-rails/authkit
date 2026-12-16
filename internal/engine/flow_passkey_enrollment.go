@@ -102,18 +102,17 @@ func (s *Engine) passkeyEnrollmentProof(ctx context.Context, in authflow.TwoFact
 		return ctx, loginProof{}, errmodel.E(errmodel.CodeInvalidChallenge)
 	}
 	in.Method = "passkey"
-	authorized, err := s.authorizeLoginEnrollment(ctx, in)
+	proof, err := s.authorizeLoginEnrollment(ctx, in)
 	if err != nil {
 		if errors.Is(err, authflow.ErrProofUnverifiable) || errors.Is(err, authflow.ErrProofMismatch) {
 			return ctx, loginProof{}, errmodel.E(errmodel.CodeInvalidChallenge)
 		}
 		return ctx, loginProof{}, err
 	}
-	proof, ok := authorized.Value(loginEnrollmentKey{}).(loginProof)
-	if !ok {
+	if proof == nil {
 		return ctx, loginProof{}, errmodel.E(errmodel.CodeInvalidChallenge)
 	}
-	return authorized, proof, nil
+	return ctx, *proof, nil
 }
 
 func (s *Engine) firstPasskeySlot(ctx context.Context, source db.DBTX, userID string) error {

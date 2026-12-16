@@ -88,79 +88,96 @@ func (s *Engine) Register(ctx context.Context, in authflow.RegisterInput) (authf
 
 	ctx = contextWithAccountRegistrationInviteToken(ctx, in.AccountInviteToken)
 	ctx = contextWithRegistrationAgreements(ctx, agreements)
-	if isPhone {
-		phone := contact.NormalizePhone(identifier)
-		// An invitation admits a sign-up no code can reach.
-		verify := requiresVerification && (invite == nil || s.SMSAvailable())
-		if verify && !s.SMSAvailable() {
-			return authflow.RegisterOutcome{}, errmodel.ErrSMSUnavailable
-		}
-		phoneTaken, usernameTaken, err := s.CheckPhoneRegistrationConflict(ctx, phone, username)
-		if err != nil {
-			return authflow.RegisterOutcome{}, stageErr("check_phone_conflict", err)
-		}
-		if usernameTaken {
-			return authflow.RegisterOutcome{}, iam.ErrUsernameInUse
-		}
-		out := authflow.RegisterOutcome{Username: username, Phone: &phone}
-		if verify {
-			if phoneTaken && s.pendingChangeTargetTaken(ctx, kindRegisterPhone, phone) {
-				return authflow.RegisterOutcome{}, iam.ErrPhoneInUse
-			}
-			out.Kind = authflow.RegisterVerifyPhone
-			if out.Challenge, err = s.registerPending(ctx, kindRegisterPhone, phone, username, phc, in.PreferredLanguage, phoneTaken); err != nil {
-				return authflow.RegisterOutcome{}, registrationErr("send_phone_verification", err)
-			}
-			return out, nil
-		}
-		if phoneTaken {
-			return authflow.RegisterOutcome{}, iam.ErrPhoneInUse
-		}
-		// Never verified without proof (ak#393): "none" only means proof is not
-		// required to use the account.
-		account, err := s.registerAccount(ctx, accountRegistration{User: newAccount{PhoneNumber: phone, Username: username, PasswordHash: phc, HashAlgo: "argon2id"}, Language: in.PreferredLanguage, InviteToken: in.AccountInviteToken, Agreements: agreements, IP: in.IP, UserAgent: in.UserAgent})
-		if err != nil {
-			return authflow.RegisterOutcome{}, err
-		}
-		return s.registeredSession(ctx, in, out, account)
-	}
 
-	email := contact.NormalizeEmail(identifier)
+	ch := s.registrationChannel(isPhone, identifier, invite)
 	// An emailed invitation proves its own address; any invitation admits a
 	// sign-up no code can reach.
-	verify := requiresVerification && !invite.proves(email) && (invite == nil || s.EmailAvailable())
-	if verify && !s.EmailAvailable() {
-		return authflow.RegisterOutcome{}, errmodel.ErrEmailUnavailable
+	verify := requiresVerification && !ch.inviteProves && (invite == nil || ch.available())
+	if verify && !ch.available() {
+		return authflow.RegisterOutcome{}, ch.unavailableErr
 	}
-	emailTaken, usernameTaken, err := s.CheckPendingRegistrationConflict(ctx, email, username)
+	contactTaken, usernameTaken, err := ch.checkConflict(ctx, ch.target, username)
 	if err != nil {
-		return authflow.RegisterOutcome{}, stageErr("check_email_conflict", err)
+		return authflow.RegisterOutcome{}, stageErr(ch.conflictStage, err)
 	}
 	if usernameTaken {
 		return authflow.RegisterOutcome{}, iam.ErrUsernameInUse
 	}
-	out := authflow.RegisterOutcome{Username: username, Email: &email}
+	out := authflow.RegisterOutcome{Username: username}
+	ch.applyOutcome(&out, ch.target)
 	if verify {
 		// Every attempt leaves a pending sign-up, taken address or not, so
 		// this says nothing about an account.
-		if emailTaken && s.pendingChangeTargetTaken(ctx, kindRegisterEmail, email) {
-			return authflow.RegisterOutcome{}, iam.ErrEmailInUse
+		if contactTaken && s.pendingChangeTargetTaken(ctx, ch.kind, ch.target) {
+			return authflow.RegisterOutcome{}, ch.inUseErr
 		}
-		out.Kind = authflow.RegisterVerifyEmail
-		if out.Challenge, err = s.registerPending(ctx, kindRegisterEmail, email, username, phc, in.PreferredLanguage, emailTaken); err != nil {
-			return authflow.RegisterOutcome{}, registrationErr("send_email_verification", err)
+		out.Kind = ch.verifyKind
+		if out.Challenge, err = s.registerPending(ctx, ch.kind, ch.target, username, phc, in.PreferredLanguage, contactTaken); err != nil {
+			return authflow.RegisterOutcome{}, registrationErr(ch.sendStage, err)
 		}
 		return out, nil
 	}
 	// Signed in at once, a fresh sign-up cannot imitate a taken address.
-	if emailTaken {
-		return authflow.RegisterOutcome{}, iam.ErrEmailInUse
+	if contactTaken {
+		return authflow.RegisterOutcome{}, ch.inUseErr
 	}
-	account, err := s.registerAccount(ctx, accountRegistration{User: newAccount{Email: email, Username: username, PasswordHash: phc, HashAlgo: "argon2id"}, Language: in.PreferredLanguage, InviteToken: in.AccountInviteToken, Agreements: agreements, IP: in.IP, UserAgent: in.UserAgent})
+	// Never verified without proof (ak#393): skipping verification only means
+	// proof is not required to use the account.
+	user := newAccount{Username: username, PasswordHash: phc, HashAlgo: "argon2id"}
+	ch.applyNewAccount(&user, ch.target)
+	account, err := s.registerAccount(ctx, accountRegistration{User: user, Language: in.PreferredLanguage, InviteToken: in.AccountInviteToken, Agreements: agreements, IP: in.IP, UserAgent: in.UserAgent})
 	if err != nil {
 		return authflow.RegisterOutcome{}, err
 	}
 	return s.registeredSession(ctx, in, out, account)
+}
+
+type contactRegistrationChannel struct {
+	kind            pendingChangeKind
+	target          string
+	verifyKind      authflow.RegisterOutcomeKind
+	unavailableErr  error
+	inUseErr        error
+	conflictStage   string
+	sendStage       string
+	available       func() bool
+	checkConflict   func(context.Context, string, string) (bool, bool, error)
+	inviteProves    bool
+	applyOutcome    func(*authflow.RegisterOutcome, string)
+	applyNewAccount func(*newAccount, string)
+}
+
+func (s *Engine) registrationChannel(isPhone bool, identifier string, invite *signUpInvite) contactRegistrationChannel {
+	if isPhone {
+		return contactRegistrationChannel{
+			kind:            kindRegisterPhone,
+			target:          contact.NormalizePhone(identifier),
+			verifyKind:      authflow.RegisterVerifyPhone,
+			unavailableErr:  errmodel.ErrSMSUnavailable,
+			inUseErr:        iam.ErrPhoneInUse,
+			conflictStage:   "check_phone_conflict",
+			sendStage:       "send_phone_verification",
+			available:       s.SMSAvailable,
+			checkConflict:   s.CheckPhoneRegistrationConflict,
+			applyOutcome:    func(out *authflow.RegisterOutcome, v string) { out.Phone = &v },
+			applyNewAccount: func(a *newAccount, v string) { a.PhoneNumber = v },
+		}
+	}
+	email := contact.NormalizeEmail(identifier)
+	return contactRegistrationChannel{
+		kind:            kindRegisterEmail,
+		target:          email,
+		verifyKind:      authflow.RegisterVerifyEmail,
+		unavailableErr:  errmodel.ErrEmailUnavailable,
+		inUseErr:        iam.ErrEmailInUse,
+		conflictStage:   "check_email_conflict",
+		sendStage:       "send_email_verification",
+		available:       s.EmailAvailable,
+		checkConflict:   s.CheckPendingRegistrationConflict,
+		inviteProves:    invite.proves(email),
+		applyOutcome:    func(out *authflow.RegisterOutcome, v string) { out.Email = &v },
+		applyNewAccount: func(a *newAccount, v string) { a.Email = v },
+	}
 }
 
 // registerPending holds a sign-up pending its code and answers the code's

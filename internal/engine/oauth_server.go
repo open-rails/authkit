@@ -515,6 +515,21 @@ func (s *Engine) mintOAuthTokens(ctx context.Context, m oauthMint) (authflow.OAu
 		return authflow.OAuthTokens{}, iam.ErrSigningNotConfigured
 	}
 	now := s.nowTime()
+	ttl, err := oauthAccessTokenTTL(m, now)
+	if err != nil {
+		return authflow.OAuthTokens{}, err
+	}
+	at, details, err := s.baseOAuthAccessClaims(ctx, m, now, ttl)
+	if err != nil {
+		return authflow.OAuthTokens{}, err
+	}
+	if m.userID == "" {
+		return s.mintClientCredentialsToken(ctx, signer, m, at, ttl, details)
+	}
+	return s.mintUserOAuthTokens(ctx, signer, m, at, now, ttl, details)
+}
+
+func oauthAccessTokenTTL(m oauthMint, now time.Time) (time.Duration, error) {
 	ttl := config.AccessTokenTTL
 	if m.workload {
 		ttl = devicekey.MaxCapabilityLifetime + authflow.AssertionSkew // grantEnd, the capability's exp, bounds it
@@ -527,21 +542,24 @@ func (s *Engine) mintOAuthTokens(ctx context.Context, m oauthMint) (authflow.OAu
 			ttl = left
 		}
 		if ttl < time.Second {
-			return authflow.OAuthTokens{}, errOAuthGrantRefused
+			return 0, errOAuthGrantRefused
 		}
 	}
-	issuer := s.cfg.Issuer
+	return ttl, nil
+}
+
+func (s *Engine) baseOAuthAccessClaims(ctx context.Context, m oauthMint, now time.Time, ttl time.Duration) (map[string]any, json.RawMessage, error) {
 	audience := m.resource
 	if audience == "" {
-		audience = issuer
+		audience = s.cfg.Issuer
 	}
 	jti, err := newUUIDV7String()
 	if err != nil {
-		return authflow.OAuthTokens{}, err
+		return nil, nil, err
 	}
 	resource, _ := config.FindResourceServer(s.cfg.AuthorizationServer, m.resource)
 	at := map[string]any{
-		"iss": issuer, "aud": audience, "client_id": m.client.ID,
+		"iss": s.cfg.Issuer, "aud": audience, "client_id": m.client.ID,
 		"iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(ttl).Unix(), "jti": jti,
 	}
 	if len(m.scopes) > 0 {
@@ -574,21 +592,26 @@ func (s *Engine) mintOAuthTokens(ctx context.Context, m oauthMint) (authflow.OAu
 	permissions := []string{}
 	if !m.client.ThirdParty() {
 		if permissions, err = s.grantPermissions(ctx, m, resource.Permissions); err != nil {
-			return authflow.OAuthTokens{}, err
+			return nil, nil, err
 		}
 	}
 	at["permissions"] = permissions
-	if m.userID == "" {
-		if !m.client.TenantID.IsZero() {
-			at["tenant_id"] = m.client.TenantID.String()
-		}
-		at["sub"] = m.client.ID
-		access, err := jose.Sign(ctx, signer, jose.ResourceAccessTokenType, at)
-		if err != nil {
-			return authflow.OAuthTokens{}, err
-		}
-		return oauthAnswer(access, m, ttl, details), nil
+	return at, details, nil
+}
+
+func (s *Engine) mintClientCredentialsToken(ctx context.Context, signer keys.Signer, m oauthMint, at map[string]any, ttl time.Duration, details json.RawMessage) (authflow.OAuthTokens, error) {
+	if !m.client.TenantID.IsZero() {
+		at["tenant_id"] = m.client.TenantID.String()
 	}
+	at["sub"] = m.client.ID
+	access, err := jose.Sign(ctx, signer, jose.ResourceAccessTokenType, at)
+	if err != nil {
+		return authflow.OAuthTokens{}, err
+	}
+	return oauthAnswer(access, m, ttl, details), nil
+}
+
+func (s *Engine) mintUserOAuthTokens(ctx context.Context, signer keys.Signer, m oauthMint, at map[string]any, now time.Time, ttl time.Duration, details json.RawMessage) (authflow.OAuthTokens, error) {
 	u, err := s.getUserByID(ctx, m.userID)
 	if err != nil {
 		return authflow.OAuthTokens{}, err
@@ -596,7 +619,6 @@ func (s *Engine) mintOAuthTokens(ctx context.Context, m oauthMint) (authflow.OAu
 	if u == nil {
 		return authflow.OAuthTokens{}, iam.ErrUserNotFound
 	}
-	at["tenant_id"] = u.TenantID
 	roles := []string{}
 	if !m.client.ThirdParty() {
 		roles = s.oauthRoles(ctx, m.userID)
@@ -605,6 +627,21 @@ func (s *Engine) mintOAuthTokens(ctx context.Context, m oauthMint) (authflow.OAu
 	if err != nil {
 		return authflow.OAuthTokens{}, err
 	}
+	access, err := s.mintUserAccessToken(ctx, signer, m, u, sub, sid, roles, at)
+	if err != nil {
+		return authflow.OAuthTokens{}, err
+	}
+	out := oauthAnswer(access, m, ttl, details)
+	if slices.Contains(m.scopes, "openid") {
+		if out.IDToken, err = s.mintIDToken(ctx, m, u, sub, sid, roles, now); err != nil {
+			return authflow.OAuthTokens{}, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Engine) mintUserAccessToken(ctx context.Context, signer keys.Signer, m oauthMint, u *db.User, sub, sid string, roles []string, at map[string]any) (string, error) {
+	at["tenant_id"] = u.TenantID
 	at["sub"], at["roles"] = sub, roles
 	if !m.workload {
 		maps.Copy(at, map[string]any{"auth_time": m.authTime, "acr": m.acr, "amr": m.amr})
@@ -612,45 +649,45 @@ func (s *Engine) mintOAuthTokens(ctx context.Context, m oauthMint) (authflow.OAu
 	if sid != "" {
 		at["sid"] = sid
 	}
-	if m.client.ThirdParty() {
-		addVerifiedContactClaims(at, u, m.scopes)
-	} else if slices.Contains(m.scopes, "email") && u.Email != nil {
-		at["email"], at["email_verified"] = *u.Email, u.EmailVerified
+	s.addOAuthContactClaims(ctx, at, m.client, u, m.scopes, false)
+	return jose.Sign(ctx, signer, jose.ResourceAccessTokenType, at)
+}
+
+func (s *Engine) mintIDToken(ctx context.Context, m oauthMint, u *db.User, sub, sid string, roles []string, now time.Time) (string, error) {
+	id := map[string]any{
+		"iss": s.cfg.Issuer, "sub": sub, "aud": []string{m.client.ID}, "azp": m.client.ID, "tenant_id": u.TenantID,
+		"iat": now.Unix(), "exp": now.Add(oauthIDTokenTTL).Unix(),
+		"auth_time": m.authTime, "acr": m.acr, "amr": m.amr,
 	}
-	access, err := jose.Sign(ctx, signer, jose.ResourceAccessTokenType, at)
-	if err != nil {
-		return authflow.OAuthTokens{}, err
+	if !m.client.ThirdParty() {
+		id["roles"] = roles
 	}
-	out := oauthAnswer(access, m, ttl, details)
-	if slices.Contains(m.scopes, "openid") {
-		id := map[string]any{
-			"iss": issuer, "sub": sub, "aud": []string{m.client.ID}, "azp": m.client.ID, "tenant_id": u.TenantID,
-			"iat": now.Unix(), "exp": now.Add(oauthIDTokenTTL).Unix(),
-			"auth_time": m.authTime, "acr": m.acr, "amr": m.amr,
-		}
-		if !m.client.ThirdParty() {
-			id["roles"] = roles
-		}
-		if sid != "" {
-			id["sid"] = sid
-		}
-		if m.nonce != "" {
-			id["nonce"] = m.nonce
-		}
-		if m.client.ThirdParty() {
-			addVerifiedContactClaims(id, u, m.scopes)
-		} else {
-			s.addProfileClaims(ctx, id, u, m.scopes)
-		}
-		idSigner := s.idTokenSigner(m.client.IDTokenSignedResponseAlg)
-		if idSigner == nil {
-			return authflow.OAuthTokens{}, iam.ErrSigningNotConfigured
-		}
-		if out.IDToken, err = jose.Sign(ctx, idSigner, idTokenType, id); err != nil {
-			return authflow.OAuthTokens{}, err
-		}
+	if sid != "" {
+		id["sid"] = sid
 	}
-	return out, nil
+	if m.nonce != "" {
+		id["nonce"] = m.nonce
+	}
+	s.addOAuthContactClaims(ctx, id, m.client, u, m.scopes, true)
+	idSigner := s.idTokenSigner(m.client.IDTokenSignedResponseAlg)
+	if idSigner == nil {
+		return "", iam.ErrSigningNotConfigured
+	}
+	return jose.Sign(ctx, idSigner, idTokenType, id)
+}
+
+func (s *Engine) addOAuthContactClaims(ctx context.Context, dst map[string]any, client authflow.OAuthClient, u *db.User, scopes []string, includeProfile bool) {
+	if client.ThirdParty() {
+		addVerifiedContactClaims(dst, u, scopes)
+		return
+	}
+	if includeProfile {
+		s.addProfileClaims(ctx, dst, u, scopes)
+		return
+	}
+	if slices.Contains(scopes, "email") && u.Email != nil {
+		dst["email"], dst["email_verified"] = *u.Email, u.EmailVerified
+	}
 }
 
 func oauthAnswer(access string, m oauthMint, ttl time.Duration, details json.RawMessage) authflow.OAuthTokens {

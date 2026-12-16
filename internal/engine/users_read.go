@@ -197,19 +197,68 @@ type userCursor struct {
 	ID    string       `json:"i"`
 }
 
-// userSortColumn maps a sort to its column and the cast its cursor value takes.
-func userSortColumn(sort iam.UserSort) (col, cast string, ok bool) {
-	switch sort {
-	case "", iam.UserSortCreatedAt:
-		return "u.created_at", "timestamptz", true
-	case iam.UserSortLastLogin:
-		return "COALESCE(ls.last_login, u.last_login)", "timestamptz", true
-	case iam.UserSortUsername:
-		return "u.username", "text", true
-	case iam.UserSortEmail:
-		return "u.email", "public.citext", true
+type userSortSpec struct {
+	sort      iam.UserSort
+	col       string
+	cast      string
+	timestamp bool
+	lastLogin bool
+}
+
+var userSortSpecs = map[iam.UserSort]userSortSpec{
+	"":                    {sort: iam.UserSortCreatedAt, col: "u.created_at", cast: "timestamptz", timestamp: true},
+	iam.UserSortCreatedAt: {sort: iam.UserSortCreatedAt, col: "u.created_at", cast: "timestamptz", timestamp: true},
+	iam.UserSortLastLogin: {sort: iam.UserSortLastLogin, col: "COALESCE(ls.last_login, u.last_login)", cast: "timestamptz", timestamp: true, lastLogin: true},
+	iam.UserSortUsername:  {sort: iam.UserSortUsername, col: "u.username", cast: "text"},
+	iam.UserSortEmail:     {sort: iam.UserSortEmail, col: "u.email", cast: "public.citext"},
+}
+
+func (sp userSortSpec) parseCursorValue(val *string) (time.Time, bool) {
+	if val == nil {
+		return time.Time{}, true
 	}
-	return "", "", false
+	if sp.timestamp {
+		return parseCursorTimestamp(*val)
+	}
+	return time.Time{}, utf8.ValidString(*val) && !strings.ContainsRune(*val, 0)
+}
+
+func (sp userSortSpec) keysetPredicate(c userCursor, cursorTS time.Time, cmp string, arg func(any) string) string {
+	id := arg(c.ID) + "::uuid"
+	if c.Value == nil {
+		return "(" + sp.col + " IS NULL AND u.id " + cmp + " " + id + ")"
+	}
+	var v string
+	if sp.timestamp {
+		v = arg(cursorTS) + "::timestamptz"
+	} else {
+		v = arg(*c.Value) + "::" + sp.cast
+	}
+	return "(" + sp.col + " " + cmp + " " + v + " OR (" + sp.col + " = " + v + " AND u.id " + cmp + " " + id + ") OR " + sp.col + " IS NULL)"
+}
+
+func (sp userSortSpec) selectExpr() string {
+	if sp.timestamp {
+		return sp.col
+	}
+	return sp.col + "::text"
+}
+
+func (sp userSortSpec) scanCursor(rows pgx.Rows, desc bool) (userCursor, error) {
+	c := userCursor{Sort: sp.sort, Desc: desc}
+	if sp.timestamp {
+		var ts *time.Time
+		if err := rows.Scan(&c.ID, &ts); err != nil {
+			return c, err
+		}
+		if ts != nil {
+			v := ts.UTC().Format(time.RFC3339Nano)
+			c.Value = &v
+		}
+		return c, nil
+	}
+	err := rows.Scan(&c.ID, &c.Value)
+	return c, err
 }
 
 // ListUsers is the user directory: search, status, root-role and entitlement
@@ -225,13 +274,11 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 	if err != nil {
 		return page, err
 	}
-	col, cast, ok := userSortColumn(q.Sort)
+	spec, ok := userSortSpecs[q.Sort]
 	if !ok {
 		return page, errmodel.E(errmodel.CodeInvalidRequest, errmodel.WithParam("sort"))
 	}
-	if q.Sort == "" {
-		q.Sort = iam.UserSortCreatedAt
-	}
+	q.Sort = spec.sort
 	var where []string
 	var args []any
 	arg := func(v any) string {
@@ -289,34 +336,16 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 	var cursorTS time.Time
 	if q.Page.Cursor != "" {
 		var c userCursor
-		if err := cursor.Decode(q.Page.Cursor, &c); err != nil || c.Sort != q.Sort || c.Desc != q.Desc || !isUUID(c.ID) {
+		if err := cursor.Decode(q.Page.Cursor, &c); err != nil || c.Sort != spec.sort || c.Desc != q.Desc || !isUUID(c.ID) {
 			return page, cursor.Invalid()
 		}
-		if c.Value != nil {
-			if cast == "timestamptz" {
-				ts, ok := parseCursorTimestamp(*c.Value)
-				if !ok {
-					return page, cursor.Invalid()
-				}
-				cursorTS = ts
-			} else if !utf8.ValidString(*c.Value) || strings.ContainsRune(*c.Value, 0) {
-				return page, cursor.Invalid()
-			}
+		ts, valid := spec.parseCursorValue(c.Value)
+		if !valid {
+			return page, cursor.Invalid()
 		}
-		cursorVal = &c
-		if q.Sort != iam.UserSortLastLogin {
-			id := arg(c.ID) + "::uuid"
-			if c.Value == nil {
-				where = append(where, "("+col+" IS NULL AND u.id "+cmp+" "+id+")")
-			} else {
-				var v string
-				if cast == "timestamptz" {
-					v = arg(cursorTS) + "::timestamptz"
-				} else {
-					v = arg(*c.Value) + "::" + cast
-				}
-				where = append(where, "("+col+" "+cmp+" "+v+" OR ("+col+" = "+v+" AND u.id "+cmp+" "+id+") OR "+col+" IS NULL)")
-			}
+		cursorTS, cursorVal = ts, &c
+		if !spec.lastLogin {
+			where = append(where, spec.keysetPredicate(c, cursorTS, cmp, arg))
 		}
 	}
 	if q.Total {
@@ -331,35 +360,21 @@ func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[i
 	// The filters, sort column and keyset are built at runtime, so this query
 	// only pages ids; the rows come from TenantUsersByIDs, the one user projection.
 	var keys []userCursor
-	if q.Sort == iam.UserSortLastLogin {
+	if spec.lastLogin {
 		keys, err = s.listUsersByLastLogin(ctx, where[:filters], args[:filterArgs], cursorVal, cursorTS, cmp, dir, q.Desc, limit)
 		if err != nil {
 			return page, err
 		}
 	} else {
-		selectVal := col + "::text"
-		if cast == "timestamptz" {
-			selectVal = col
-		}
-		sql := `SELECT u.id::text, ` + selectVal + ` FROM users u WHERE ` + strings.Join(append([]string{"TRUE"}, where...), " AND ") +
-			` ORDER BY ` + col + ` ` + dir + ` NULLS LAST, u.id ` + dir + ` LIMIT ` + arg(limit+1)
+		sql := `SELECT u.id::text, ` + spec.selectExpr() + ` FROM users u WHERE ` + strings.Join(append([]string{"TRUE"}, where...), " AND ") +
+			` ORDER BY ` + spec.col + ` ` + dir + ` NULLS LAST, u.id ` + dir + ` LIMIT ` + arg(limit+1)
 		rows, err := s.readPool().Query(ctx, sql, args...)
 		if err != nil {
 			return page, err
 		}
 		for rows.Next() {
-			c := userCursor{Sort: q.Sort, Desc: q.Desc}
-			if cast == "timestamptz" {
-				var ts *time.Time
-				if err := rows.Scan(&c.ID, &ts); err != nil {
-					rows.Close()
-					return page, err
-				}
-				if ts != nil {
-					v := ts.UTC().Format(time.RFC3339Nano)
-					c.Value = &v
-				}
-			} else if err := rows.Scan(&c.ID, &c.Value); err != nil {
+			c, err := spec.scanCursor(rows, q.Desc)
+			if err != nil {
 				rows.Close()
 				return page, err
 			}
