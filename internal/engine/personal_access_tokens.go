@@ -246,9 +246,6 @@ func (s *Engine) ResolvePersonalAccessToken(ctx context.Context, token string) (
 	if !ok || !config.Mounted(s.cfg, iam.RoutePersonalAccessTokens) {
 		return out, iam.ErrPersonalAccessTokenInvalid
 	}
-	if err := s.requirePG(); err != nil {
-		return out, err
-	}
 	row, err := s.q.PersonalTokenByLookupID(ctx, db.PersonalTokenByLookupIDParams{LookupID: lookup, Issuer: s.cfg.Issuer})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, iam.ErrPersonalAccessTokenInvalid

@@ -83,9 +83,6 @@ func requireProvenContactOn(ctx context.Context, q db.DBTX, userID string) error
 
 // RequireProvenContact is the pre-flight form of the login-method gate.
 func (s *Engine) RequireProvenContact(ctx context.Context, userID string) error {
-	if err := s.requirePG(); err != nil {
-		return err
-	}
 	return requireProvenContactOn(ctx, s.pg, userID)
 }
 

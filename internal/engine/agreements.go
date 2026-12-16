@@ -146,9 +146,6 @@ func (s *Engine) RecordAgreements(ctx context.Context, userID string, refs []iam
 	if err := s.requireTenantUser(ctx, s.q, userID); err != nil {
 		return err
 	}
-	if err := s.requirePG(); err != nil {
-		return err
-	}
 	userID, ok := canonicalUUID(userID)
 	if !ok {
 		return iam.ErrUserNotFound
@@ -181,9 +178,6 @@ func (s *Engine) RecordAgreements(ctx context.Context, userID string, refs []iam
 // UserAgreements returns userID's acceptances, every version, by key.
 func (s *Engine) UserAgreements(ctx context.Context, userID string) ([]iam.AgreementAcceptance, error) {
 	if err := s.requireTenantUser(ctx, s.q, userID); err != nil {
-		return nil, err
-	}
-	if err := s.requirePG(); err != nil {
 		return nil, err
 	}
 	userID, ok := canonicalUUID(userID)

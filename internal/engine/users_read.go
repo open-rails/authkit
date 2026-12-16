@@ -32,9 +32,6 @@ func (s *Engine) User(ctx context.Context, ref iam.UserRef, opts ...ops.Option) 
 	if err != nil {
 		return iam.User{}, err
 	}
-	if err := s.requirePG(); err != nil {
-		return iam.User{}, err
-	}
 	value := ref.Value()
 	if value == "" {
 		return iam.User{}, iam.ErrUserNotFound
@@ -81,9 +78,6 @@ func (s *Engine) Users(ctx context.Context, ids []string) (map[string]iam.User, 
 	if len(ids) == 0 {
 		return out, nil
 	}
-	if err := s.requirePG(); err != nil {
-		return nil, err
-	}
 	now := time.Now()
 	err := inBatches(ids, func(batch []string) error {
 		rows, err := s.q.TenantUsersByIDs(ctx, db.TenantUsersByIDsParams{TenantID: s.tenantKey(ctx), Ids: batch})
@@ -113,9 +107,6 @@ func (s *Engine) publicUsers(ctx context.Context, queries *db.Queries, ids []str
 	ids = uuidsOnly(ids)
 	if len(ids) == 0 {
 		return out, nil
-	}
-	if err := s.requirePG(); err != nil {
-		return nil, err
 	}
 	err := inBatches(ids, func(batch []string) error {
 		rows, err := queries.IdentityPublicUsersByIDs(ctx, db.IdentityPublicUsersByIDsParams{TenantID: s.tenantKey(ctx), Ids: batch})
@@ -158,9 +149,6 @@ func (s *Engine) Sessions(ctx context.Context, userID string) ([]iam.Session, er
 	if !isUUID(strings.TrimSpace(userID)) {
 		return nil, iam.ErrUserNotFound
 	}
-	if s.pg == nil {
-		return nil, nil
-	}
 	rows, err := s.q.SessionsListByUser(ctx, db.SessionsListByUserParams{UserID: strings.TrimSpace(userID), Issuer: s.cfg.Issuer})
 	if err != nil {
 		return nil, err
@@ -174,9 +162,6 @@ func (s *Engine) Sessions(ctx context.Context, userID string) ([]iam.Session, er
 
 // HasUsableMFA reports whether the account has 2FA enabled with a factor.
 func (s *Engine) HasUsableMFA(ctx context.Context, userID string) (bool, error) {
-	if err := s.requirePG(); err != nil {
-		return false, err
-	}
 	held, err := s.q.MFAUsable(ctx, userID)
 	if err != nil || held {
 		return held, err
@@ -267,9 +252,6 @@ func (sp userSortSpec) scanCursor(rows pgx.Rows, desc bool) (userCursor, error) 
 // q.Total counts every match.
 func (s *Engine) ListUsers(ctx context.Context, q iam.UserQuery) (iam.ListPage[iam.UserEntry], error) {
 	page := iam.ListPage[iam.UserEntry]{Items: []iam.UserEntry{}}
-	if err := s.requirePG(); err != nil {
-		return page, err
-	}
 	tenant, err := s.tenantID(ctx)
 	if err != nil {
 		return page, err

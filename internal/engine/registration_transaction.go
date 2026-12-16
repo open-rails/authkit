@@ -46,9 +46,6 @@ func (s *Engine) registerAccount(ctx context.Context, in accountRegistration) (r
 }
 
 func (s *Engine) registerAccountOnce(ctx context.Context, in accountRegistration) (registeredAccount, error) {
-	if err := s.requirePG(); err != nil {
-		return registeredAccount{}, err
-	}
 	agreements, err := s.acceptable(in.Agreements)
 	if err != nil {
 		return registeredAccount{}, err

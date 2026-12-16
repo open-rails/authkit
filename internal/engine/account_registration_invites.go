@@ -98,9 +98,6 @@ func (s *Engine) presentedInvite(ctx context.Context, token string) (*signUpInvi
 	if token == "" {
 		return nil, nil
 	}
-	if err := s.requirePG(); err != nil {
-		return nil, err
-	}
 	return s.liveInvite(ctx, s.groupStore(), token)
 }
 

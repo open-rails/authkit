@@ -56,12 +56,18 @@ WHERE user_id = sqlc.arg(user_id)::uuid
 ORDER BY provider_slug;
 
 -- name: UserProvidersLinked :many
--- The account's verified provider links, with the email each provider reported.
-SELECT provider_slug::text AS provider_slug, email_at_provider, created_at
+-- The account's verified provider links plus any link for the Solana issuer
+-- so UserProfile reads user_providers once.
+SELECT issuer,
+       COALESCE(provider_slug::text, '') AS provider_slug,
+       subject,
+       email_at_provider,
+       created_at,
+       verified_at,
+       COALESCE(profile, '{}'::jsonb)::text AS profile
 FROM user_providers
 WHERE user_id = sqlc.arg(user_id)::uuid
-  AND provider_slug IS NOT NULL
-  AND verified_at IS NOT NULL
+  AND ((provider_slug IS NOT NULL AND verified_at IS NOT NULL) OR issuer = sqlc.arg(solana_issuer)::text)
 ORDER BY provider_slug, created_at;
 
 -- name: UserProviderUnverifiedForUpdate :one

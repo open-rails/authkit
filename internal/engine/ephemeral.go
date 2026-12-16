@@ -183,14 +183,7 @@ func ephemeralValue(v []byte, err error) ([]byte, bool, error) {
 	return v, true, nil
 }
 
-func (s *Engine) useEphemeralStore() bool {
-	return s != nil && s.ephemeral != nil
-}
-
 func (s *Engine) ephemSetJSON(ctx context.Context, key string, value any, ttl time.Duration) error {
-	if !s.useEphemeralStore() {
-		return fmt.Errorf("ephemeral store unavailable")
-	}
 	b, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -205,9 +198,6 @@ func (s *Engine) ephemGetJSON(ctx context.Context, key string, out any) (bool, e
 
 // ephemReadJSON retains the exact bytes for a later conditional claim.
 func (s *Engine) ephemReadJSON(ctx context.Context, key string, out any) ([]byte, bool, error) {
-	if !s.useEphemeralStore() {
-		return nil, false, fmt.Errorf("ephemeral store unavailable")
-	}
 	raw, ok, err := s.ephemeral.Get(ctx, key)
 	if err != nil || !ok {
 		return nil, false, err
@@ -219,7 +209,7 @@ func (s *Engine) ephemReadJSON(ctx context.Context, key string, out any) ([]byte
 }
 
 func (s *Engine) claimProof(ctx context.Context, key string, expected []byte) error {
-	if !s.useEphemeralStore() || len(expected) == 0 {
+	if len(expected) == 0 {
 		return authflow.ErrProofUnverifiable
 	}
 	claimed, err := s.ephemeral.CompareAndConsume(ctx, key, expected)
@@ -233,16 +223,10 @@ func (s *Engine) claimProof(ctx context.Context, key string, expected []byte) er
 }
 
 func (s *Engine) ephemSetString(ctx context.Context, key, value string, ttl time.Duration) error {
-	if !s.useEphemeralStore() {
-		return fmt.Errorf("ephemeral store unavailable")
-	}
 	return s.ephemeral.Set(ctx, key, []byte(value), ttl)
 }
 
 func (s *Engine) ephemGetString(ctx context.Context, key string) (string, bool, error) {
-	if !s.useEphemeralStore() {
-		return "", false, fmt.Errorf("ephemeral store unavailable")
-	}
 	b, ok, err := s.ephemeral.Get(ctx, key)
 	if err != nil || !ok {
 		return "", ok, err
@@ -255,9 +239,6 @@ func (s *Engine) ephemGetString(ctx context.Context, key string) (string, bool, 
 // KEY is the secret (passkey challenge, password-reset token): the atomic consume
 // guarantees at-most-once delivery so concurrent requests cannot replay the same key.
 func (s *Engine) ephemConsumeJSON(ctx context.Context, key string, out any) (bool, error) {
-	if !s.useEphemeralStore() {
-		return false, fmt.Errorf("ephemeral store unavailable")
-	}
 	b, ok, err := s.ephemeral.Consume(ctx, key)
 	if err != nil || !ok {
 		return false, err
@@ -269,9 +250,6 @@ func (s *Engine) ephemConsumeJSON(ctx context.Context, key string, out any) (boo
 // (zero when absent): edit changes it and reports whether to write it, which
 // renews ttl. A concurrent writer makes it re-read and edit again.
 func updateEphemeralJSON[T any](ctx context.Context, s *Engine, key string, ttl time.Duration, edit func(*T) bool) error {
-	if !s.useEphemeralStore() {
-		return fmt.Errorf("ephemeral store unavailable")
-	}
 	for range 16 {
 		var v T
 		raw, _, err := s.ephemReadJSON(ctx, key, &v)
@@ -293,16 +271,10 @@ func updateEphemeralJSON[T any](ctx context.Context, s *Engine, key string, ttl 
 }
 
 func (s *Engine) ephemIncr(ctx context.Context, key string, ttl time.Duration) (int64, error) {
-	if !s.useEphemeralStore() {
-		return 0, fmt.Errorf("ephemeral store unavailable")
-	}
 	return s.ephemeral.Incr(ctx, key, ttl)
 }
 
 func (s *Engine) ephemDel(ctx context.Context, key string) error {
-	if !s.useEphemeralStore() {
-		return fmt.Errorf("ephemeral store unavailable")
-	}
 	return s.ephemeral.Del(ctx, key)
 }
 

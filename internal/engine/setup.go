@@ -39,7 +39,7 @@ type setupLink struct {
 }
 
 func (s *Engine) setupMounted() bool {
-	return config.Mounted(s.cfg, iam.RouteSetup) && s.useEphemeralStore()
+	return config.Mounted(s.cfg, iam.RouteSetup)
 }
 
 func (s *Engine) setupURL(code string) string {
@@ -105,9 +105,6 @@ func (s *Engine) announceSetup(ctx context.Context) {
 // account is created whether or not administrators exist: a host's
 // break-glass, run from its own shell.
 func (s *Engine) IssueSetupLink(ctx context.Context) (iam.SetupLink, error) {
-	if err := s.requirePG(); err != nil {
-		return iam.SetupLink{}, err
-	}
 	if !s.setupMounted() {
 		return iam.SetupLink{}, errors.New("authkit: IssueSetupLink needs HTTP.Groups to mount iam.RouteSetup")
 	}
@@ -126,9 +123,6 @@ func (s *Engine) IssueSetupLink(ctx context.Context) (iam.SetupLink, error) {
 // stays unproven, as for any host-created account. A link Start issued is
 // refused once a usable account holds a root role.
 func (s *Engine) CompleteSetup(ctx context.Context, code string, n iam.NewUser) (iam.User, error) {
-	if err := s.requirePG(); err != nil {
-		return iam.User{}, err
-	}
 	if !s.setupMounted() {
 		return iam.User{}, iam.ErrSetupLinkInvalid
 	}

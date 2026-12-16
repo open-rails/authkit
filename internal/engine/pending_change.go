@@ -91,9 +91,6 @@ func (rec pendingChange) key() string { return pendingChangeKey(rec.Kind, rec.Ta
 // cleared first, and with it the codes sent for it and its hold. A name held
 // otherwise is ErrUsernameInUse, and nothing is stored.
 func (s *Engine) storePendingChange(ctx context.Context, rec pendingChange, ttl time.Duration) (pendingChange, error) {
-	if !s.useEphemeralStore() {
-		return rec, fmt.Errorf("ephemeral store not configured")
-	}
 	if !rec.Kind.isRegister() {
 		return rec, fmt.Errorf("pending change of kind %s is not stored", rec.Kind)
 	}
@@ -221,7 +218,7 @@ func (s *Engine) deletePendingChange(ctx context.Context, key string) error {
 }
 
 func (s *Engine) deletePendingChangeByTarget(ctx context.Context, kind pendingChangeKind, target string) error {
-	if !s.useEphemeralStore() || !kind.isRegister() {
+	if !kind.isRegister() {
 		return nil
 	}
 	return s.deletePendingChange(ctx, pendingChangeKey(kind, normalizePendingTarget(kind, target)))

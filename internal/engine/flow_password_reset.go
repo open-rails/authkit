@@ -20,9 +20,6 @@ import (
 // RequestPasswordReset creates a password reset token and dispatches a reset link via email.
 // Returns nil for unknown emails to prevent user enumeration (202-like behavior).
 func (s *Engine) RequestPasswordReset(ctx context.Context, email string, ttl time.Duration, ip *string, ua *string) error {
-	if s.pg == nil {
-		return nil
-	}
 	// Refused before the lookup, so the answer never depends on the account.
 	if s.email == nil {
 		return errEmailNotConfigured
@@ -68,9 +65,6 @@ func (s *Engine) RequestPasswordReset(ctx context.Context, email string, ttl tim
 
 // ConfirmPasswordReset verifies token and sets a new password.
 func (s *Engine) ConfirmPasswordReset(ctx context.Context, token, newPassword string) (string, error) {
-	if s.pg == nil {
-		return "", authflow.ErrProofUnverifiable
-	}
 	tokenHash := secret.Hash(token)
 	var err error
 	ctx, err = s.proofContext(ctx, "password-reset", tokenHash)

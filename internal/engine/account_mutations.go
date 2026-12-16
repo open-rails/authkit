@@ -61,9 +61,6 @@ func (s *Engine) withAccountMutationIn(ctx context.Context, a auth.Identity, hos
 	if err := requireIdentity(a); err != nil {
 		return err
 	}
-	if err := s.requirePG(); err != nil {
-		return err
-	}
 	userID, ok := canonicalUUID(userID)
 	if !ok {
 		return iam.ErrUserNotFound
@@ -145,9 +142,6 @@ func (s *Engine) CreateUser(ctx context.Context, n iam.NewUser, opts ...ops.Opti
 	}
 	host, err := hostTx("CreateUser", opts)
 	if err != nil {
-		return iam.User{}, err
-	}
-	if err := s.requirePG(); err != nil {
 		return iam.User{}, err
 	}
 	acct, err := s.prepareUser(ctx, n)

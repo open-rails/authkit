@@ -10,9 +10,6 @@ import (
 // A remote directory is owned through its immutable concrete group. Its
 // issuer's subjects remain remote identities, never native account members.
 func (s *Engine) remoteDirectoryContext(ctx context.Context, groupID string) (context.Context, iam.TenantID, error) {
-	if err := s.requirePG(); err != nil {
-		return nil, iam.TenantID{}, err
-	}
 	group, err := s.resolveGroup(ctx, s.groupStore(), iam.GroupByID(groupID))
 	if err != nil {
 		return nil, iam.TenantID{}, err
@@ -38,9 +35,6 @@ func (s *Engine) remoteGroupContext(ctx context.Context, group groupTarget) (con
 // tenant's account membership. Source authentication and group administration
 // use remoteDirectoryContext instead and retain their global root scope.
 func (s *Engine) remoteLookupContext(ctx context.Context, groupID string) (context.Context, iam.TenantID, error) {
-	if err := s.requirePG(); err != nil {
-		return nil, iam.TenantID{}, err
-	}
 	group, err := s.resolveGroup(ctx, s.readGroupStore(), iam.GroupByID(groupID))
 	if err != nil {
 		return nil, iam.TenantID{}, err

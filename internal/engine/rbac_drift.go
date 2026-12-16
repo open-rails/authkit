@@ -21,7 +21,7 @@ func (r rbacDriftReport) Total() int {
 }
 
 func (s *Engine) driftReport(ctx context.Context) (rbacDriftReport, error) {
-	if s == nil || s.pg == nil {
+	if s == nil {
 		return rbacDriftReport{}, nil
 	}
 	userRoles, err := s.q.GroupUserRoleCounts(ctx)

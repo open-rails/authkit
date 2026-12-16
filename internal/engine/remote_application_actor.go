@@ -37,9 +37,6 @@ func (s *Engine) UpsertRemoteApplication(ctx context.Context, who auth.Identity,
 	if err := requireIdentity(who); err != nil {
 		return iam.RemoteApplication{}, err
 	}
-	if err := s.requirePG(); err != nil {
-		return iam.RemoteApplication{}, err
-	}
 	system := stateOf(who).IsSystem()
 	if _, err := credentialIssuer(who); err != nil {
 		return iam.RemoteApplication{}, err
@@ -141,9 +138,6 @@ func (s *Engine) DeleteRemoteApplication(ctx context.Context, who auth.Identity,
 	if err := requireIdentity(who); err != nil {
 		return err
 	}
-	if err := s.requirePG(); err != nil {
-		return err
-	}
 	id = strings.TrimSpace(id)
 	var deletedIssuer string
 	err = s.withGroupMutationIn(ctx, who, host, ref, func(st *permissionGroupStore, g groupTarget) error {
@@ -223,9 +217,6 @@ func validTrustRoot(t iam.ApplicationTrustRoot) bool {
 // first, with their roles.
 func (s *Engine) ListRemoteApplications(ctx context.Context, ref iam.GroupRef, page iam.PageRequest) (iam.ListPage[iam.RemoteApplication], error) {
 	var out iam.ListPage[iam.RemoteApplication]
-	if err := s.requirePG(); err != nil {
-		return out, err
-	}
 	after, err := idCursor(page)
 	if err != nil {
 		return out, err

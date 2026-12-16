@@ -14,7 +14,7 @@ import (
 // The account lock serializes credential and account-state changes; the session lock
 // serializes every revocation path. Linking never mints a replacement session.
 func (s *Engine) completeProviderLink(ctx context.Context, link authflow.ExternalLinkAuthorization, id authflow.ExternalIdentity, email *string) error {
-	if s.pg == nil || link.UserID == "" || link.SessionID == "" || link.AuthenticatedAt.IsZero() {
+	if link.UserID == "" || link.SessionID == "" || link.AuthenticatedAt.IsZero() {
 		return errmodel.E(errmodel.CodeAuthRequiredForLink)
 	}
 	tx, err := s.pg.Begin(ctx)

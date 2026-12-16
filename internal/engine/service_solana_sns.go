@@ -181,9 +181,6 @@ func normalizeSolanaSNSName(name string) (string, error) {
 // a slow or unavailable resolver never delays the link or login that
 // triggered it. Concurrent triggers for one user coalesce.
 func (s *Engine) maybeResolveSolanaSNSAfterLink(ctx context.Context, userID, address string) {
-	if s.pg == nil {
-		return
-	}
 	if !s.sns.tryStart(userID) {
 		return
 	}
@@ -202,9 +199,6 @@ func (s *Engine) resolveAndStoreSolanaSNS(ctx context.Context, userID, address s
 		Address:             address,
 		Verified:            true,
 		SNSResolutionStatus: solanaSNSStatusPending,
-	}
-	if s.pg == nil {
-		return account, nil
 	}
 
 	resolveCtx, cancel := context.WithTimeout(ctx, defaultSolanaSNSLookupTimeout)
@@ -255,10 +249,6 @@ func (s *Engine) resolveAndStoreSolanaSNS(ctx context.Context, userID, address s
 
 // getSolanaLinkedAccount retrieves the SIWS-linked wallet and its AuthKit-owned metadata.
 func (s *Engine) getSolanaLinkedAccount(ctx context.Context, userID string) (*authflow.SolanaLinkedAccount, error) {
-	if s.pg == nil {
-		return nil, nil
-	}
-
 	row, err := s.q.UserProviderSubjectProfileByIssuer(ctx, db.UserProviderSubjectProfileByIssuerParams{UserID: userID, Issuer: s.solanaIssuer()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -266,14 +256,16 @@ func (s *Engine) getSolanaLinkedAccount(ctx context.Context, userID string) (*au
 	if err != nil {
 		return nil, err
 	}
-	address := row.Subject
+	return s.projectSolanaLinkedAccount(ctx, userID, row.Subject, row.VerifiedAt, row.Profile), nil
+}
 
+func (s *Engine) projectSolanaLinkedAccount(ctx context.Context, userID, address string, verifiedAtRow *time.Time, rawProfile string) *authflow.SolanaLinkedAccount {
 	var profile solanaSNSProfile
-	if strings.TrimSpace(row.Profile) != "" {
-		_ = json.Unmarshal([]byte(row.Profile), &profile)
+	if strings.TrimSpace(rawProfile) != "" {
+		_ = json.Unmarshal([]byte(rawProfile), &profile)
 	}
 
-	if row.VerifiedAt == nil {
+	if verifiedAtRow == nil {
 		return &authflow.SolanaLinkedAccount{
 			Provider:            solanaProviderSlug,
 			Issuer:              s.solanaIssuer(),
@@ -281,10 +273,10 @@ func (s *Engine) getSolanaLinkedAccount(ctx context.Context, userID string) (*au
 			Verified:            false,
 			VerifiedAt:          nil,
 			SNSResolutionStatus: solanaSNSStatusPending,
-		}, nil
+		}
 	}
 
-	verifiedAt := row.VerifiedAt.UTC()
+	verifiedAt := verifiedAtRow.UTC()
 	status := strings.TrimSpace(profile.ResolutionStatus)
 	if status == "" {
 		status = solanaSNSStatusPending
@@ -312,5 +304,5 @@ func (s *Engine) getSolanaLinkedAccount(ctx context.Context, userID string) (*au
 		SNSResolvedAt:       profile.ResolvedAt,
 		SNSStale:            stale,
 		SNSError:            profile.Error,
-	}, nil
+	}
 }

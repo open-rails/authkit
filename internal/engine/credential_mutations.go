@@ -17,9 +17,6 @@ import (
 // mutateCredentials owns the account lock and the transaction for credential
 // writes. No caller may authorize from a password/version read before this lock.
 func (s *Engine) mutateCredentials(ctx context.Context, userID string, keepSessionID *string, reason authflow.SessionRevokeReason, apply func(pgx.Tx, *db.Queries, db.UserCredentialVersionForUpdateRow) error) error {
-	if s.pg == nil {
-		return authflow.ErrProofUnverifiable
-	}
 	tx, err := s.pg.Begin(ctx)
 	if err != nil {
 		return err

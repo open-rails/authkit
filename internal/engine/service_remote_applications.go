@@ -315,9 +315,6 @@ func issuerKey(issuer string) string {
 
 // GetRemoteApplication returns a remote_application by OIDC issuer URL.
 func (s *Engine) GetRemoteApplication(ctx context.Context, issuer string) (*iam.RemoteApplication, error) {
-	if err := s.requirePG(); err != nil {
-		return nil, err
-	}
 	issuer = strings.TrimSpace(issuer)
 	if issuer == "" {
 		return nil, iam.ErrInvalidRemoteApplication
@@ -349,9 +346,6 @@ func (s *Engine) GetRemoteApplication(ctx context.Context, issuer string) (*iam.
 // issuer, disabled or in a retired group included, with its role and the
 // permissions it confers now.
 func (s *Engine) RemoteApplication(ctx context.Context, ref iam.AppRef) (iam.RemoteApplication, error) {
-	if err := s.requirePG(); err != nil {
-		return iam.RemoteApplication{}, err
-	}
 	var row db.RemoteApplication
 	var err error
 	switch {

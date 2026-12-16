@@ -70,9 +70,6 @@ func (s *Engine) groupStoreFor(q db.DBTX) *permissionGroupStore {
 // or restores revoked authority. The shared authority lock and transaction
 // keep concurrent construction atomic.
 func (s *Engine) initializeGroups(ctx context.Context) error {
-	if s.pg == nil {
-		return nil
-	}
 	if err := s.withAuthorityMutation(ctx, auth.Identity{}, func(st *permissionGroupStore) error {
 		_, err := st.ensureRootGroup(ctx)
 		return err
@@ -137,9 +134,6 @@ func (s *Engine) can(ctx context.Context, a auth.Identity, ref iam.GroupRef, per
 	if _, ok := iam.StateOf(a); !ok {
 		return false, nil
 	}
-	if err := s.requirePG(); err != nil {
-		return false, err
-	}
 	st := s.groupStore()
 	st.memo = reqmemo.From(ctx)
 	if direct && st.memo == nil {
@@ -201,9 +195,6 @@ func (s *Engine) CanBatch(ctx context.Context, a auth.Identity, checks []iam.Per
 	cs, ok := iam.StateOf(a)
 	if !ok || len(checks) == 0 {
 		return out, nil
-	}
-	if err := s.requirePG(); err != nil {
-		return nil, err
 	}
 	st := s.groupStore()
 	st.memo = reqmemo.From(ctx)
@@ -377,9 +368,6 @@ func (s *Engine) AssignedGroupIDs(ctx context.Context, a auth.Identity) ([]strin
 	if !ok || cs.IsSystem() {
 		return nil, nil
 	}
-	if err := s.requirePG(); err != nil {
-		return nil, err
-	}
 	st := s.groupStore()
 	st.memo = reqmemo.From(ctx)
 	pin := cs.Group()
@@ -480,9 +468,6 @@ func (s *Engine) EffectivePermissionsWithRoles(ctx context.Context, a auth.Ident
 	roles := map[string]iam.Role{}
 	if _, ok := iam.StateOf(a); !ok || len(refs) == 0 {
 		return out, roles, nil
-	}
-	if err := s.requirePG(); err != nil {
-		return nil, nil, err
 	}
 	st := s.groupStore()
 	st.memo = reqmemo.From(ctx)

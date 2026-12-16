@@ -47,9 +47,6 @@ func (s *Engine) AuthenticateResource(r *http.Request) (auth.Verified, error) {
 	}
 	cl := access.Claims
 	if access.Application == nil && cl.Kind == verify.TokenUser {
-		if err := s.requirePG(); err != nil {
-			return nil, errors.Join(auth.ErrUnavailable, err)
-		}
 		owner, err := s.credentialTenant(r.Context(), s.q, cl.Subject, cl.TenantID)
 		if err != nil {
 			if errors.Is(err, iam.ErrTenantMismatch) || errors.Is(err, pgx.ErrNoRows) {

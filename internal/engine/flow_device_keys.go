@@ -95,12 +95,6 @@ func (s *Engine) BeginDeviceKeyEnrollment(ctx context.Context, email, publicKey,
 	if err := s.deviceKeysEnabled(); err != nil {
 		return authflow.DeviceKeyChallenge{}, err
 	}
-	if s.pg == nil {
-		return authflow.DeviceKeyChallenge{}, s.requirePG()
-	}
-	if !s.useEphemeralStore() {
-		return authflow.DeviceKeyChallenge{}, authflow.ErrProofUnverifiable
-	}
 	email = contact.NormalizeEmail(email)
 	if err := contact.ValidateEmail(email); err != nil {
 		return authflow.DeviceKeyChallenge{}, err
@@ -514,7 +508,7 @@ func (s *Engine) enrollDeviceKey(ctx context.Context, record deviceKeyEnrollment
 // RecordFailedDeviceKeyEnrollment bounds online guessing without consuming a valid ceremony on one typo.
 func (s *Engine) RecordFailedDeviceKeyEnrollment(ctx context.Context, enrollmentID string) {
 	enrollmentID = strings.TrimSpace(enrollmentID)
-	if enrollmentID == "" || !s.useEphemeralStore() {
+	if enrollmentID == "" {
 		return
 	}
 	if s.recordFailedAttempt(ctx, keyDeviceKeyEnrollmentAttempt+enrollmentID, deviceKeyChallengeTTL, deviceKeyMaxCodeAttempts) {
@@ -527,15 +521,9 @@ func (s *Engine) BeginDeviceKeyLogin(ctx context.Context, deviceKeyID string) (a
 	if err := s.deviceKeysEnabled(); err != nil {
 		return authflow.DeviceKeyChallenge{}, err
 	}
-	if s.pg == nil {
-		return authflow.DeviceKeyChallenge{}, s.requirePG()
-	}
 	deviceKeyID = strings.TrimSpace(deviceKeyID)
 	if _, err := uuid.Parse(deviceKeyID); err != nil {
 		return authflow.DeviceKeyChallenge{}, errDeviceKeyInvalid
-	}
-	if !s.useEphemeralStore() {
-		return authflow.DeviceKeyChallenge{}, authflow.ErrProofUnverifiable
 	}
 	record := deviceKeyLogin{DeviceKeyID: deviceKeyID}
 	if key, err := s.q.DeviceKeyActive(ctx, deviceKeyID); err == nil {

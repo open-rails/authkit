@@ -40,9 +40,6 @@ func (s *Engine) RemoteUserInfoTx(ctx context.Context, host pgx.Tx, ref iam.Grou
 }
 
 func (s *Engine) userInfoTransaction(ctx context.Context, host pgx.Tx, read func(pgx.Tx) (map[string]userinfo.User, error)) (map[string]userinfo.User, error) {
-	if err := s.requirePG(); err != nil {
-		return nil, err
-	}
 	if host == nil {
 		return nil, errors.New("authkit: directory GetTx requires a transaction")
 	}

@@ -125,13 +125,28 @@ func (s *Engine) finishFirstFactorTx(ctx context.Context, tx pgx.Tx, proof login
 	// providers. A verified UV passkey has already completed MFA itself.
 	completedMFA := hasAuthMethod(proof.Input.AuthMethods, "mfa") && (!required || policyMFAProof(proof.Input.AuthMethods))
 	needsChallenge := s.TwoFactorEnabled() && status.Enabled && status.Satisfied && !completedMFA
+	var (
+		passkeyLoaded bool
+		hasAnyPasskey bool
+	)
+	loadPasskey := func() (bool, error) {
+		if !passkeyLoaded {
+			var err error
+			hasAnyPasskey, err = s.holdsAnyPasskey(ctx, tx, user.ID)
+			if err != nil {
+				return false, err
+			}
+			passkeyLoaded = true
+		}
+		return hasAnyPasskey, nil
+	}
 	if required && !completedMFA && !needsChallenge {
 		available, err := recoveryCodesAvailable(settings, settingsErr)
 		if err != nil {
 			return authflow.LoginOutcome{}, err
 		}
 		if available {
-			held, err := s.holdsAnyPasskey(ctx, tx, user.ID)
+			held, err := loadPasskey()
 			if err != nil {
 				return authflow.LoginOutcome{}, err
 			}
@@ -160,10 +175,25 @@ func (s *Engine) finishFirstFactorTx(ctx context.Context, tx pgx.Tx, proof login
 		proof.Input.NewDevice = proof.Input.NewDevice || admitted.newBrowser
 	}
 	proof.DeviceCode = false
-	gateErr := s.requireSessionMFAStateOn(ctx, tx, user.ID, proof.Input.AuthMethods, status, nil)
-	if gateErr != nil && !errors.Is(gateErr, iam.ErrTwoFAEnrollmentRequired) && !errors.Is(gateErr, errTwoFARequired) {
-		return authflow.LoginOutcome{}, gateErr
+	policyEnrolled := false
+	if s.TwoFactorEnabled() && required && !(hasAuthMethod(proof.Input.AuthMethods, "swk") && hasAuthMethod(proof.Input.AuthMethods, "mfa")) {
+		policyEnrolled = s.hasStrongConfiguredFactor(settings)
+		if !policyEnrolled && s.PasskeysEnabled() {
+			held, err := loadPasskey()
+			if err != nil {
+				return authflow.LoginOutcome{}, err
+			}
+			policyEnrolled = held
+		}
 	}
+	gateErr := evaluateMFAPolicy(mfaPolicyState{
+		TwoFactorEnabled: s.TwoFactorEnabled(),
+		Required:         required,
+		PolicyEnrolled:   policyEnrolled,
+		StatusEnabled:    status.Enabled,
+		StatusSatisfied:  status.Satisfied,
+		AuthMethods:      proof.Input.AuthMethods,
+	}).err()
 	tenant, _ := iam.ParseTenantID(user.TenantID)
 	out := authflow.LoginOutcome{TenantID: tenant, UserID: user.ID, ReturnTo: proof.ReturnTo, Created: proof.Created}
 	if needsChallenge || gateErr != nil {
@@ -175,7 +205,7 @@ func (s *Engine) finishFirstFactorTx(ctx context.Context, tx pgx.Tx, proof login
 		// An account holding a passkey proves MFA with it; a weaker first
 		// factor never enrolls a new second factor over it (P7).
 		if !needsChallenge {
-			if held, err := s.holdsAnyPasskey(ctx, tx, user.ID); err != nil || held {
+			if held, err := loadPasskey(); err != nil || held {
 				if err == nil {
 					err = errmodel.ErrPasskeyRequired
 				}

@@ -230,9 +230,6 @@ func (s *Engine) requireAssignableSubject(ctx context.Context, st *permissionGro
 // omitted.
 func (s *Engine) GroupRoles(ctx context.Context, ref iam.GroupRef, subjects []iam.Subject) (map[iam.Subject]iam.Role, error) {
 	out := map[iam.Subject]iam.Role{}
-	if err := s.requirePG(); err != nil {
-		return nil, err
-	}
 	st := s.groupStore()
 	g, err := s.viewGroup(ctx, st, ref)
 	if err != nil {

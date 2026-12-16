@@ -52,9 +52,6 @@ func (s *Engine) gcDeadSessions(ctx context.Context, batchSize int64) (int, erro
 // history past the session-event retention (365 days) (#245) and account
 // activity past its retention (400 days).
 func (s *Engine) cleanupExpiredAuthState(ctx context.Context) error {
-	if err := s.requirePG(); err != nil {
-		return err
-	}
 	if _, err := s.purgeExpiredEphemeral(ctx); err != nil {
 		return err
 	}

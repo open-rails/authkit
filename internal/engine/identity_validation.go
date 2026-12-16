@@ -76,9 +76,6 @@ func (s *Engine) validateUsernameForUser(ctx context.Context, username, userID s
 		return "", "", err
 	}
 	slug = strings.TrimSpace(username)
-	if s.pg == nil {
-		return slug, "", nil
-	}
 	existing, err := s.getUserByUsername(ctx, username)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", err

@@ -338,9 +338,6 @@ func (s *Engine) exchangeGroup(ctx context.Context, userID, id string) (string, 
 	if !ok {
 		return "", refused
 	}
-	if err := s.requirePG(); err != nil {
-		return "", err
-	}
 	st := s.groupStore()
 	g, err := st.groupByID(ctx, gid)
 	switch {

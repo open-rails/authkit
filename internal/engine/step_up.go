@@ -38,32 +38,29 @@ type siwsStepUp struct {
 }
 
 // stepUpMethods lists how userID can step up now.
-func (s *Engine) stepUpMethods(ctx context.Context, userID string, settings *authflow.TwoFactorSettings) ([]string, error) {
-	required, err := s.userRequiresMFA(ctx, s.pg, userID)
-	if err != nil {
-		return nil, err
-	}
+func (s *Engine) stepUpMethodsWith(ctx context.Context, userID string, settings *authflow.TwoFactorSettings, required bool) ([]string, bool, error) {
 	if required {
 		settings = policyFactorSettings(settings)
 	}
 	c := authflow.StepUpCredentials{SecondFactor: len(authflow.StepUpFactors(settings)) > 0}
+	var err error
 	if c.Password, err = s.HasPassword(ctx, userID); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if c.Passkey, err = s.holdsPasskey(ctx, s.pg, userID); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if required && !c.SecondFactor {
 		// Password/contact possession cannot replace a required key. Recovery
 		// uses a fresh primary sign-in and a backup code through login.
 		if c.Passkey {
-			return []string{"passkey"}, nil
+			return []string{"passkey"}, true, nil
 		}
-		return []string{}, nil
+		return []string{}, false, nil
 	}
 	u, err := s.getUserByID(ctx, userID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	_, email := provenAddress(u, passwordlessChannelEmail)
 	_, sms := provenAddress(u, passwordlessChannelSMS)
@@ -71,18 +68,18 @@ func (s *Engine) stepUpMethods(ctx context.Context, userID string, settings *aut
 	if _, err := s.linkedSolanaAddress(ctx, userID); err == nil {
 		c.Solana = true
 	} else if !errors.Is(err, errmodel.ErrProviderNotLinked) {
-		return nil, err
+		return nil, false, err
 	}
 	slugs, err := s.ProviderSlugs(ctx, userID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, slug := range slugs {
 		if s.providerSupportsStepUp(slug) {
 			c.Providers = append(c.Providers, slug)
 		}
 	}
-	return c.Methods(), nil
+	return c.Methods(), c.Passkey, nil
 }
 
 // singleFactorStepUp refuses a one-factor step-up for an account with a

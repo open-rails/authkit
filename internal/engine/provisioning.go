@@ -72,9 +72,6 @@ type provisioningTarget struct {
 // initProvisioning builds the targets' clients and registers them, so the
 // users triggers record changes for them from now on.
 func (s *Engine) initProvisioning(ctx context.Context) error {
-	if s.pg == nil {
-		return nil
-	}
 	for _, t := range s.cfg.Provisioning {
 		if _, err := s.Tenant(ctx, t.TenantID); err != nil {
 			return fmt.Errorf("authkit: provisioning target %s tenant: %w", t.Name, err)
@@ -433,9 +430,6 @@ func (s *Engine) DeprovisionUsers(ctx context.Context, target string, userIDs []
 // selection is the selected target named name and the well-formed ids among
 // userIDs.
 func (s *Engine) selection(name string, userIDs []string) (*provisioningTarget, []string, error) {
-	if err := s.requirePG(); err != nil {
-		return nil, nil, err
-	}
 	t := s.provisioningTarget(name)
 	switch {
 	case t == nil:
