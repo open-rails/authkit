@@ -36,14 +36,14 @@ func TestMemoExpiresAndInvalidates(t *testing.T) {
 	m.SetSession(SessionCheck{UserID: "u1", SessionID: "s1", Usable: true, SignedIn: true})
 	m.SetMFA("u1", true)
 	m.SetMFAEnrolled("u1", true)
-	m.SetGrants("user", "u1", "g1", []string{"app:read", "root:read"}, []string{"app:read"})
+	m.SetGrants("user", "u1", "g1", []string{"app:read", "root:read"}, []string{"app:read"}, "app:admin")
 	m.SetGroup("g1", "app", "t1", true)
 
 	if enrolled, ok := m.MFAEnrolled("u1"); !ok || !enrolled {
 		t.Fatalf("expected fresh MFAEnrolled hit, got (%v, %v)", enrolled, ok)
 	}
-	if eff, ok := m.Grants("user", "u1", "g1", false); !ok || len(eff) != 2 {
-		t.Fatalf("expected effective grants hit, got (%v, %v)", eff, ok)
+	if eff, role, ok := m.GrantsWithRole("user", "u1", "g1", false); !ok || len(eff) != 2 || role != "app:admin" {
+		t.Fatalf("expected effective grants+role hit, got (%v, %q, %v)", eff, role, ok)
 	}
 	if dir, ok := m.Grants("user", "u1", "g1", true); !ok || len(dir) != 1 || dir[0] != "app:read" {
 		t.Fatalf("expected direct grants hit, got (%v, %v)", dir, ok)

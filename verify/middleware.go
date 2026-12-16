@@ -204,7 +204,7 @@ func liveGate(a Authority, check func(context.Context, Claims) error) func(http.
 // a's Logger when it has one (authkit.Client does). It panics at construction
 // on a perm a does not register.
 func RequirePermission(a Authority, perm iam.Perm) func(http.Handler) http.Handler {
-	return requirePermission(a, perm, iam.GroupRef{})
+	return requireAnyPermission(a, "RequirePermission", PermissionRequirement{Permission: perm})
 }
 
 // RequirePermissionOn is RequirePermission in one fixed group, such as
@@ -213,56 +213,7 @@ func RequirePermissionOn(a Authority, ref iam.GroupRef, perm iam.Perm) func(http
 	if ref.IsZero() {
 		panic("authkit: RequirePermissionOn: the zero GroupRef addresses no group")
 	}
-	return requirePermission(a, perm, ref)
-}
-
-func requirePermission(a Authority, perm iam.Perm, fixed iam.GroupRef) func(http.Handler) http.Handler {
-	mustAuthenticator(a)
-	if !a.KnownPermission(perm) {
-		panic(fmt.Sprintf("authkit: RequirePermission: permission %q is not registered in any persona catalog", perm))
-	}
-	required := Required(a)
-	log := authorityLogger(a)
-	return func(next http.Handler) http.Handler {
-		return required(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ref, ok := fixed, !fixed.IsZero()
-			if !ok {
-				ref, ok = r.Context().Value(groupKey{}).(iam.GroupRef)
-				ok = ok && !ref.IsZero()
-			}
-			if !ok {
-				route := r.Pattern
-				if route == "" {
-					route = r.Method + " " + r.URL.Path
-				}
-				log.ErrorContext(r.Context(), "authkit: RequirePermission found no group on the request; attach one with verify.WithGroup or the adapter's SetGroup before it, or use RequirePermissionOn",
-					"permission", perm.String(), "route", route)
-				iam.WriteError(w, errmodel.E(errmodel.CodeInternalError))
-				return
-			}
-			identity, _ := IdentityFromContext(r.Context())
-			if _, bound := iam.StateOf(identity); !bound {
-				iam.WriteError(w, errmodel.E(errmodel.CodeForbidden))
-				return
-			}
-			allowed, err := a.Can(r.Context(), identity, ref, perm)
-			switch {
-			case errors.Is(err, iam.ErrSessionRevoked):
-				iam.WriteError(w, err)
-			case err != nil:
-				if e := errmodel.As(err); e != nil && e.Status() < 500 {
-					iam.WriteError(w, err)
-					return
-				}
-				log.ErrorContext(r.Context(), "authkit: RequirePermission check failed", "permission", perm.String(), "error", err)
-				iam.WriteError(w, errmodel.E(errmodel.CodeInternalError))
-			case !allowed:
-				iam.WriteError(w, errmodel.E(errmodel.CodeForbidden))
-			default:
-				next.ServeHTTP(w, r)
-			}
-		}))
-	}
+	return requireAnyPermission(a, "RequirePermission", PermissionRequirement{Group: ref, Permission: perm})
 }
 
 // PermissionRequirement pairs an optional fixed permission group with a
@@ -281,6 +232,10 @@ type PermissionRequirement struct {
 // the request is refused with 403 forbidden. It panics at construction when a
 // is nil, reqs is empty, or any permission is not registered.
 func RequireAnyPermission(a Authority, reqs ...PermissionRequirement) func(http.Handler) http.Handler {
+	return requireAnyPermission(a, "RequireAnyPermission", reqs...)
+}
+
+func requireAnyPermission(a Authority, opName string, reqs ...PermissionRequirement) func(http.Handler) http.Handler {
 	mustAuthenticator(a)
 	if len(reqs) == 0 {
 		panic("authkit: RequireAnyPermission requires at least one PermissionRequirement")
@@ -288,7 +243,7 @@ func RequireAnyPermission(a Authority, reqs ...PermissionRequirement) func(http.
 	checked := slices.Clone(reqs)
 	for _, req := range checked {
 		if !a.KnownPermission(req.Permission) {
-			panic(fmt.Sprintf("authkit: RequireAnyPermission: permission %q is not registered in any persona catalog", req.Permission))
+			panic(fmt.Sprintf("authkit: %s: permission %q is not registered in any persona catalog", opName, req.Permission))
 		}
 	}
 	required := Required(a)
@@ -328,7 +283,7 @@ func RequireAnyPermission(a Authority, reqs ...PermissionRequirement) func(http.
 							iam.WriteError(w, err)
 							return
 						}
-						log.ErrorContext(r.Context(), "authkit: RequireAnyPermission check failed", "error", err)
+						log.ErrorContext(r.Context(), fmt.Sprintf("authkit: %s check failed", opName), "error", err)
 						iam.WriteError(w, errmodel.E(errmodel.CodeInternalError))
 						return
 					}
@@ -344,7 +299,7 @@ func RequireAnyPermission(a Authority, reqs ...PermissionRequirement) func(http.
 					if route == "" {
 						route = r.Method + " " + r.URL.Path
 					}
-					log.ErrorContext(r.Context(), "authkit: RequireAnyPermission found no group on the request; attach one with verify.WithGroup or the adapter's SetGroup before it, or set PermissionRequirement.Group",
+					log.ErrorContext(r.Context(), fmt.Sprintf("authkit: %s found no group on the request; attach one with verify.WithGroup or the adapter's SetGroup before it, or set PermissionRequirement.Group", opName),
 						"permission", checked[missingIdx].Permission.String(), "route", route)
 					iam.WriteError(w, errmodel.E(errmodel.CodeInternalError))
 					return
@@ -362,7 +317,7 @@ func RequireAnyPermission(a Authority, reqs ...PermissionRequirement) func(http.
 						if route == "" {
 							route = r.Method + " " + r.URL.Path
 						}
-						log.ErrorContext(r.Context(), "authkit: RequireAnyPermission found no group on the request; attach one with verify.WithGroup or the adapter's SetGroup before it, or set PermissionRequirement.Group",
+						log.ErrorContext(r.Context(), "authkit: "+opName+" found no group on the request; attach one with verify.WithGroup or the adapter's SetGroup before it, or set PermissionRequirement.Group",
 							"permission", req.Permission.String(), "route", route)
 						iam.WriteError(w, errmodel.E(errmodel.CodeInternalError))
 						return
@@ -378,7 +333,7 @@ func RequireAnyPermission(a Authority, reqs ...PermissionRequirement) func(http.
 						iam.WriteError(w, err)
 						return
 					}
-					log.ErrorContext(r.Context(), "authkit: RequireAnyPermission check failed", "permission", req.Permission.String(), "error", err)
+					log.ErrorContext(r.Context(), "authkit: "+opName+" check failed", "permission", req.Permission.String(), "error", err)
 					iam.WriteError(w, errmodel.E(errmodel.CodeInternalError))
 					return
 				case allowed:

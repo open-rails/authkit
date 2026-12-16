@@ -22,16 +22,16 @@ import (
 // not not_found, so it does not enumerate groups.
 var groupScopeCodes = map[error]errmodel.Code{iam.ErrGroupNotFound: errmodel.CodeForbidden}
 
-// GroupHandler returns the handler for one group route. It:
+// groupHandler returns the handler for one declarative group route. It:
 //  1. derives the caller's identity (401 if none);
 //  2. resolves :group_id (`root` is the root group) to a live group;
 //  3. refuses a group whose persona lacks the route, like an unknown group;
 //  4. authorizes the route's permission on the group with the engine's live
 //     Can, for every identity kind (403 on deny);
-//  5. for a change to the root group, requires a user who signed in
-//     recently (M7): 401 step_up_required otherwise, 403 for any other identity;
-//  6. performs the operation, whose engine call applies its own rules.
-func (s *Service) GroupHandler(op GroupOp) http.HandlerFunc {
+//  5. for a change to the root/tenant group or a fresh-sign-in operation,
+//     requires a user who signed in recently (M7);
+//  6. invokes the route's handler directly.
+func (s *Service) groupHandler(spec groupRoute) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		who, ok := verify.IdentityFromContext(r.Context())
 		if !ok {
@@ -51,19 +51,19 @@ func (s *Service) GroupHandler(op GroupOp) http.HandlerFunc {
 			return
 		}
 		persona, ok := s.svc.PermissionGroupSchema().Persona(g.Persona)
-		if !ok || !op.Available(persona) {
+		if !ok || !spec.available(persona) {
 			s.fail(w, errmodel.CodeForbidden)
 			return
 		}
 		group := iam.GroupByID(g.ID)
 		allowed := false
-		for _, perm := range op.Perms(persona) {
+		for _, perm := range spec.perms(persona) {
 			if allowed, err = s.svc.Can(r.Context(), who, group, perm); err != nil || allowed {
 				break
 			}
 		}
 		globalAccountInvite := false
-		if !allowed && err == nil && g.Persona == iam.TenantPersona() && (op == OpInvitationCreate || op == OpInvitationRevoke) {
+		if !allowed && err == nil && spec.allowRootInvite && g.Persona == iam.TenantPersona() {
 			allowed, err = s.svc.Can(r.Context(), who, iam.RootGroup(), ident.RootUsersInvite)
 			globalAccountInvite = allowed
 		}
@@ -79,62 +79,10 @@ func (s *Service) GroupHandler(op GroupOp) http.HandlerFunc {
 			s.fail(w, errmodel.CodeForbidden)
 			return
 		}
-		if op.Mutates() && (g.Persona == iam.RootPersona() || g.Persona == iam.TenantPersona() || op.SignInFresh() || globalAccountInvite) && !s.recentUserSignIn(w, r, who) {
+		if spec.mutates && (g.Persona == iam.RootPersona() || g.Persona == iam.TenantPersona() || spec.signInFresh || globalAccountInvite) && !s.recentUserSignIn(w, r, who) {
 			return
 		}
-
-		switch op {
-		case OpMembersList:
-			s.groupMembersList(w, r, g)
-		case OpMemberSet:
-			s.groupMemberSet(w, r, g, who)
-		case OpMemberRemove:
-			s.groupMemberRemove(w, r, g, who)
-		case OpRolesList:
-			s.groupRolesList(w, r, g)
-		case OpRoleGet:
-			s.groupRoleGet(w, r, g)
-		case OpRoleCreate:
-			s.groupRoleCreate(w, r, g, who)
-		case OpRoleUpdate:
-			s.groupRoleUpdate(w, r, g, who)
-		case OpRoleDelete:
-			s.groupRoleDelete(w, r, g, who)
-		case OpAPIKeysList:
-			s.groupAPIKeyList(w, r, g)
-		case OpAPIKeyMint:
-			s.groupAPIKeyMint(w, r, g, who)
-		case OpAPIKeyRevoke:
-			s.groupAPIKeyRevoke(w, r, g, who, r.PathValue("id"))
-		case OpInvitationsList:
-			s.groupInvitationsList(w, r, g)
-		case OpInvitationCreate:
-			s.groupInvitationCreate(w, r, g, who)
-		case OpInvitationRevoke:
-			s.groupInvitationRevoke(w, r, g, who, r.PathValue("id"))
-		case OpOAuthClientsList:
-			s.groupOAuthClientsList(w, r, g)
-		case OpOAuthClientGet:
-			s.groupOAuthClientGet(w, r, g)
-		case OpOAuthClientCreate:
-			s.groupOAuthClientCreate(w, r, g, who)
-		case OpOAuthClientUpdate:
-			s.groupOAuthClientUpdate(w, r, g, who)
-		case OpOAuthClientSecret:
-			s.groupOAuthClientSecret(w, r, g, who)
-		case OpOAuthClientDelete:
-			s.groupOAuthClientDelete(w, r, g, who)
-		case OpRemoteAppsList:
-			s.groupRemoteAppsList(w, r, g)
-		case OpRemoteAppCreate:
-			s.groupRemoteAppCreate(w, r, g, who)
-		case OpRemoteAppUpdate:
-			s.groupRemoteAppUpdate(w, r, g, who)
-		case OpRemoteAppDelete:
-			s.groupRemoteAppDelete(w, r, g, who)
-		default:
-			s.fail(w, errmodel.CodeNotImplemented)
-		}
+		spec.handle(s, w, r, g, who)
 	}
 }
 
