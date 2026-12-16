@@ -285,10 +285,8 @@ func TestEvictGroupCredentialsAndIdleIssuers(t *testing.T) {
 	if err := cv.v.AddIssuer("grp_client_2", []string{s.cfg.Issuer}, verify.IssuerOptions{Keys: []iam.RemoteApplicationKey{staticKey}}); err != nil {
 		t.Fatal(err)
 	}
-	cv.mu.Lock()
-	cv.registered["grp_client_1"] = registeredIssuer{updatedAt: now, lastUsedAt: now}
-	cv.registered["grp_client_2"] = registeredIssuer{updatedAt: now, lastUsedAt: now}
-	cv.mu.Unlock()
+	cv.registry.record("grp_client_1", now, now)
+	cv.registry.record("grp_client_2", now, now)
 
 	// Evict group 1's credentials (app1 + grp_client_1).
 	s.evictGroupCredentials([]string{app1.Issuer}, []string{"grp_client_1"})

@@ -42,18 +42,27 @@ func (s *Engine) OAuthRemoteAssertion(ctx context.Context, in authflow.OAuthJWTB
 		return authflow.OAuthTokens{}, invalid("the assertion is invalid, expired or not for this token endpoint")
 	}
 	now := s.nowTime()
-	sub, jti := jose.String(claims, "sub"), jose.String(claims, "jti")
-	exp, ok := jose.Time(claims, "exp")
-	switch {
-	case sub == "" || len(sub) > 255:
+	sub := jose.String(claims, "sub")
+	if sub == "" || len(sub) > 255 {
 		return authflow.OAuthTokens{}, invalid("the assertion names no subject")
-	case len(jti) < 16 || len(jti) > 128:
-		return authflow.OAuthTokens{}, invalid("the assertion's jti must be 16-128 characters")
-	case !ok || !now.Before(exp.Add(authflow.AssertionSkew)):
-		return authflow.OAuthTokens{}, invalid("the assertion is invalid, expired or not for this token endpoint")
-	case exp.After(now.Add(authflow.MaxRemoteAssertionLifetime + authflow.AssertionSkew)):
-		return authflow.OAuthTokens{}, invalid("the assertion expires too far ahead")
-	case in.Resource != "" && in.Resource != s.cfg.Resource.ID:
+	}
+	check := assertionCheck{
+		claims:          claims,
+		now:             now,
+		maxLifetime:     authflow.MaxRemoteAssertionLifetime,
+		replayKeyPrefix: keyOAuthAssertion,
+		replaySubject:   app.ID,
+		hashSubjectJTI:  true,
+		expiredErr:      invalid("the assertion is invalid, expired or not for this token endpoint"),
+		tooLongErr:      invalid("the assertion expires too far ahead"),
+		badJTIErr:       invalid("the assertion's jti must be 16-128 characters"),
+		replayedErr:     invalid("the assertion was already used"),
+	}
+	jti, replayTTL, err := validateAssertionTiming(check)
+	if err != nil {
+		return authflow.OAuthTokens{}, err
+	}
+	if in.Resource != "" && in.Resource != s.cfg.Resource.ID {
 		return authflow.OAuthTokens{}, authflow.NewOAuthError(authflow.OAuthInvalidTarget, "resource must be this deployment's")
 	}
 	for _, scope := range in.Scopes {
@@ -96,7 +105,7 @@ func (s *Engine) OAuthRemoteAssertion(ctx context.Context, in authflow.OAuthJWTB
 	if updated, ok := jose.Time(claims, "updated_at"); ok {
 		at["updated_at"] = updated.Unix()
 	}
-	if err := s.spendAssertion(ctx, app.ID, jti, exp, now, invalid("the assertion was already used")); err != nil {
+	if err := s.claimAssertionReplay(ctx, check, jti, replayTTL); err != nil {
 		return authflow.OAuthTokens{}, err
 	}
 	access, err := jose.Sign(ctx, signer, jose.ResourceAccessTokenType, at)

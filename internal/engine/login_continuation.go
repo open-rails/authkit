@@ -445,46 +445,44 @@ func (s *Engine) CompleteLoginChallenge(ctx context.Context, in authflow.LoginCh
 	return authflow.LoginOutcome{TenantID: tenant, Kind: authflow.LoginSessionIssued, UserID: user.ID, Session: &session, ReturnTo: proof.ReturnTo}, nil
 }
 
-type loginEnrollmentKey struct{}
-
-func (s *Engine) authorizeLoginEnrollment(ctx context.Context, in authflow.TwoFactorEnrollInput) (context.Context, error) {
+func (s *Engine) authorizeLoginEnrollment(ctx context.Context, in authflow.TwoFactorEnrollInput) (*loginProof, error) {
 	if in.Mode != authflow.FirstFactorOnly {
-		return ctx, nil
+		return nil, nil
 	}
 	proof, err := s.loadLoginProof(ctx, in.UserID, in.LoginChallenge)
 	if err != nil || !proof.Enrollment {
-		return ctx, authflow.ErrProofUnverifiable
+		return nil, authflow.ErrProofUnverifiable
 	}
 	version, err := s.q.UserCredentialVersion(ctx, in.UserID)
 	if err != nil {
-		return ctx, err
+		return nil, err
 	}
 	if version.CredentialVersion != proof.Version {
-		return ctx, authflow.ErrProofUnverifiable
+		return nil, authflow.ErrProofUnverifiable
 	}
 	if err := s.validateLoginProofSource(ctx, s.pg, proof); err != nil {
-		return ctx, err
+		return nil, err
 	}
 	if strings.EqualFold(strings.TrimSpace(in.Method), "email") && (version.Email == nil || strings.TrimSpace(*version.Email) == "") {
-		return ctx, errmodel.ErrInvalidTwoFAMethod
+		return nil, errmodel.ErrInvalidTwoFAMethod
 	}
 	if !independentFactor(proof, authflow.MFAFactor{Method: strings.ToLower(strings.TrimSpace(in.Method))}) {
-		return ctx, errmodel.ErrInvalidTwoFAMethod
+		return nil, errmodel.ErrInvalidTwoFAMethod
 	}
-	return context.WithValue(ctx, loginEnrollmentKey{}, proof), nil
+	return &proof, nil
 }
 
-func (s *Engine) completeFactorEnrollment(ctx context.Context, in authflow.TwoFactorEnrollInput, out authflow.TwoFactorEnrollOutcome) (authflow.TwoFactorEnrollOutcome, error) {
-	proof, ok := ctx.Value(loginEnrollmentKey{}).(loginProof)
-	if !ok {
+func (s *Engine) completeFactorEnrollment(ctx context.Context, proof *loginProof, in authflow.TwoFactorEnrollInput, out authflow.TwoFactorEnrollOutcome) (authflow.TwoFactorEnrollOutcome, error) {
+	if proof == nil {
 		return out, nil
 	}
+	p := *proof
 	if out.Method == "totp" || out.Method == "sms" || out.Method == "email" {
-		proof.Input.AuthMethods = append(append([]string(nil), proof.Input.AuthMethods...), out.Method, "otp", "mfa")
+		p.Input.AuthMethods = append(append([]string(nil), p.Input.AuthMethods...), out.Method, "otp", "mfa")
 	}
-	proof.Input.UserAgent = in.UserAgent
-	proof.Input.IP = in.IP
-	login, err := s.finishFirstFactor(ctx, proof)
+	p.Input.UserAgent = in.UserAgent
+	p.Input.IP = in.IP
+	login, err := s.finishFirstFactor(ctx, p)
 	if err != nil {
 		return authflow.TwoFactorEnrollOutcome{}, err
 	}

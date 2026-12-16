@@ -509,29 +509,22 @@ func (s *Service) authenticateOAuthClient(r *http.Request, params url.Values) (a
 		id, secretValue = params.Get("client_id"), params.Get("client_secret")
 	}
 	client, ok, err := s.svc.OAuthClient(r.Context(), id)
-	switch {
-	case err != nil:
+	if err != nil {
 		return authflow.OAuthClient{}, err
-	case !ok:
+	}
+	if !ok {
 		return authflow.OAuthClient{}, invalid
-	case client.ThirdParty():
-		switch client.Group.AuthMethod {
-		case iam.OAuthClientSecretBasic:
-			if !basic || secretValue == "" || !secret.Equal(secret.Hash(secretValue), client.SecretSHA256) {
-				return authflow.OAuthClient{}, invalid
-			}
-		case iam.OAuthClientNone:
-			if basic || secretValue != "" {
-				return authflow.OAuthClient{}, invalid
-			}
-		default:
+	}
+	switch client.AuthMethod() {
+	case iam.OAuthClientSecretBasic:
+		if (client.ThirdParty() && !basic) || secretValue == "" || !secret.Equal(secret.Hash(secretValue), client.SecretSHA256) {
 			return authflow.OAuthClient{}, invalid
 		}
-	case config.OAuthClientConfidential(client.OAuthClientConfig):
-		if secretValue == "" || !secret.Equal(secret.Hash(secretValue), client.SecretSHA256) {
+	case iam.OAuthClientNone:
+		if (client.ThirdParty() && basic) || secretValue != "" {
 			return authflow.OAuthClient{}, invalid
 		}
-	case secretValue != "":
+	default:
 		return authflow.OAuthClient{}, invalid
 	}
 	return client, nil

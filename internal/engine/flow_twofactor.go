@@ -35,6 +35,7 @@ type factorEnable struct {
 	MakeDefault     bool
 	Mode            authflow.FactorEnrollmentMode
 	ProvenSessionID string
+	LoginProof      *loginProof
 }
 
 // enable2FA adds the factor: the outcome carries it, the new plaintext backup
@@ -66,14 +67,14 @@ func (s *Engine) enable2FA(ctx context.Context, in factorEnable) (authflow.TwoFa
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := s.qtx(tx)
-	if proof, ok := ctx.Value(loginEnrollmentKey{}).(loginProof); ok {
-		if _, err := s.lockLoginAccount(ctx, qtx, userID, proof.Version); err != nil {
+	if in.LoginProof != nil {
+		if _, err := s.lockLoginAccount(ctx, qtx, userID, in.LoginProof.Version); err != nil {
 			return authflow.TwoFactorEnrollOutcome{}, err
 		}
-		if _, err := s.loadLoginProof(ctx, userID, proof.nonce); err != nil {
+		if _, err := s.loadLoginProof(ctx, userID, in.LoginProof.nonce); err != nil {
 			return authflow.TwoFactorEnrollOutcome{}, err
 		}
-		if err := s.validateLoginProofSource(ctx, tx, proof); err != nil {
+		if err := s.validateLoginProofSource(ctx, tx, *in.LoginProof); err != nil {
 			return authflow.TwoFactorEnrollOutcome{}, err
 		}
 	} else if _, err := qtx.MFALockUser(ctx, userID); err != nil {
@@ -94,8 +95,7 @@ func (s *Engine) enable2FA(ctx context.Context, in factorEnable) (authflow.TwoFa
 	firstFactor := len(factors) == 0
 	upgrade := false
 	if mode == authflow.FirstFactorOnly && !firstFactor {
-		_, pending := ctx.Value(loginEnrollmentKey{}).(loginProof)
-		upgrade = pending && strongFactorMethod(method)
+		upgrade = in.LoginProof != nil && strongFactorMethod(method)
 		for _, factor := range factors {
 			if strongFactorMethod(factor.Method) {
 				upgrade = false

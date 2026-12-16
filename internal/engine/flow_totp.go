@@ -85,6 +85,7 @@ type totpEnrollment struct {
 	Code        string
 	MakeDefault bool
 	Mode        authflow.FactorEnrollmentMode
+	LoginProof  *loginProof
 }
 
 // enableTOTP2FA also marks provenSessionID 2FA-verified (see enable2FA).
@@ -117,7 +118,7 @@ func (s *Engine) enableTOTP2FA(ctx context.Context, in totpEnrollment, provenSes
 	}
 	return s.enable2FA(ctx, factorEnable{
 		UserID: userID, Method: "totp", TOTPSecret: pending.SealedSecret, LastTOTPStep: &step,
-		MakeDefault: in.MakeDefault, Mode: in.Mode, ProvenSessionID: provenSessionID,
+		MakeDefault: in.MakeDefault, Mode: in.Mode, ProvenSessionID: provenSessionID, LoginProof: in.LoginProof,
 	})
 }
 

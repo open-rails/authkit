@@ -49,7 +49,7 @@ func (s *Engine) BeginTwoFactorEnrollment(ctx context.Context, userID string, en
 // prefix wrapping ErrSMSUnavailable / ErrTwoFASetupCodeSendFailed (with
 // the delivery sentinel) / ErrTwoFAEnableFailed.
 func (s *Engine) EnrollTwoFactor(ctx context.Context, in authflow.TwoFactorEnrollInput) (authflow.TwoFactorEnrollOutcome, error) {
-	ctx, authErr := s.authorizeLoginEnrollment(ctx, in)
+	proof, authErr := s.authorizeLoginEnrollment(ctx, in)
 	if authErr != nil {
 		return authflow.TwoFactorEnrollOutcome{}, authErr
 	}
@@ -117,14 +117,14 @@ func (s *Engine) EnrollTwoFactor(ctx context.Context, in authflow.TwoFactorEnrol
 			}
 			return authflow.TwoFactorEnrollOutcome{Kind: authflow.TwoFactorEnrollTOTPStarted, Method: method, Secret: secret, OTPAuthURI: uri}, nil
 		}
-		enabled, err := s.enableTOTP2FA(ctx, totpEnrollment{UserID: in.UserID, Code: code, MakeDefault: in.MakeDefault, Mode: in.Mode}, sessionID)
+		enabled, err := s.enableTOTP2FA(ctx, totpEnrollment{UserID: in.UserID, Code: code, MakeDefault: in.MakeDefault, Mode: in.Mode, LoginProof: proof}, sessionID)
 		if err != nil {
 			return authflow.TwoFactorEnrollOutcome{}, enrollmentProofError("enable_totp", err)
 		}
-		return s.completeFactorEnrollment(ctx, in, enabled)
+		return s.completeFactorEnrollment(ctx, proof, in, enabled)
 	}
 	enabled, err := s.enable2FA(ctx, factorEnable{
-		UserID: in.UserID, Method: method, Phone: phone, Email: email, MakeDefault: in.MakeDefault, Mode: in.Mode, ProvenSessionID: sessionID,
+		UserID: in.UserID, Method: method, Phone: phone, Email: email, MakeDefault: in.MakeDefault, Mode: in.Mode, ProvenSessionID: sessionID, LoginProof: proof,
 	})
 	if err != nil {
 		if errors.Is(err, errmodel.ErrTwoFAFactorExists) {
@@ -132,7 +132,7 @@ func (s *Engine) EnrollTwoFactor(ctx context.Context, in authflow.TwoFactorEnrol
 		}
 		return authflow.TwoFactorEnrollOutcome{}, stageErr("enable_factor", fmt.Errorf("%w: %w", errmodel.ErrTwoFAEnableFailed, err))
 	}
-	return s.completeFactorEnrollment(ctx, in, enabled)
+	return s.completeFactorEnrollment(ctx, proof, in, enabled)
 }
 
 // startPhoneTwoFactorSetup sends the six-digit SMS setup code. Deliverability
