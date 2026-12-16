@@ -17,6 +17,7 @@ import (
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/ident"
 	"github.com/open-rails/authkit/internal/jose"
+	"github.com/open-rails/authkit/internal/reqmemo"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -35,6 +36,11 @@ func IsResourceTokenRequest(r *http.Request) bool {
 // AuthenticateResource is r's authkit/auth Verified request for an access
 // token minted for Config.Resource.ID (resourceVerified).
 func (s *Engine) AuthenticateResource(r *http.Request) (auth.Verified, error) {
+	m := reqmemo.From(r.Context())
+	if m == nil {
+		m = reqmemo.New()
+		r = r.WithContext(reqmemo.With(r.Context(), m))
+	}
 	access, err := s.VerifyResourceRequest(r)
 	if err != nil {
 		return nil, verify.Refusal(r, err)
@@ -76,7 +82,7 @@ func (s *Engine) AuthenticateResource(r *http.Request) (auth.Verified, error) {
 		// The application's user, in the application's namespace.
 		id.Issuer, id.Invoker = access.Application.Issuer, auth.Invoker{Issuer: access.Application.Issuer, ID: id.Subject}
 	}
-	v := resourceVerified{s: s, access: access, id: id, issuer: s.cfg.Issuer}
+	v := resourceVerified{s: s, access: access, id: id, issuer: s.cfg.Issuer, memo: m}
 	if g := access.Group(); g != "" {
 		v.bound = auth.Scope{Authority: v.issuer, ID: g}
 	}
@@ -126,6 +132,7 @@ type resourceVerified struct {
 	id     auth.Identity
 	issuer string
 	bound  auth.Scope
+	memo   *reqmemo.Memo
 }
 
 var (
@@ -194,12 +201,13 @@ func (v resourceVerified) can(ctx context.Context, scope auth.Scope, permission 
 	if !ok {
 		return false, nil
 	}
+	checkCtx := reqmemo.With(ctx, v.memo)
 	var allowed bool
 	var err error
 	if direct {
-		allowed, err = v.s.CanDirect(ctx, who, iam.GroupByID(scope.ID), perm)
+		allowed, err = v.s.CanDirect(checkCtx, who, iam.GroupByID(scope.ID), perm)
 	} else {
-		allowed, err = v.s.Can(ctx, who, iam.GroupByID(scope.ID), perm)
+		allowed, err = v.s.Can(checkCtx, who, iam.GroupByID(scope.ID), perm)
 	}
 	switch {
 	case errors.Is(err, iam.ErrSessionRevoked):

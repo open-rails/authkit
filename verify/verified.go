@@ -30,11 +30,12 @@ func (v *Verifier) AuthenticateRequest(ctx context.Context, r *http.Request) (au
 // Entitlements() []string is the token's entitlements claim.
 func AuthenticateRequest(ctx context.Context, a Authenticator, r *http.Request) (auth.Verified, error) {
 	m := memoForRequest(ctx, r)
-	cl, err := authenticate(reqmemo.With(ctx, m), a, r)
+	mctx := reqmemo.With(ctx, m)
+	cl, err := authenticate(mctx, a, r)
 	if err != nil {
 		return nil, err
 	}
-	return verifiedOf(a, cl, m)
+	return verifiedOf(mctx, a, cl, m)
 }
 
 // AuthenticateSession is AuthenticateRequest plus RequireSession's session
@@ -60,7 +61,7 @@ func AuthenticateSession(ctx context.Context, a Authority, r *http.Request) (aut
 	default:
 		return nil, errors.Join(auth.ErrUnavailable, err)
 	}
-	return verifiedOf(a, cl, m)
+	return verifiedOf(mctx, a, cl, m)
 }
 
 func memoForRequest(ctx context.Context, r *http.Request) *reqmemo.Memo {
@@ -95,7 +96,7 @@ func authenticate(ctx context.Context, a Authenticator, r *http.Request) (Claims
 
 // verifiedOf is verified claims' authkit/auth Verified request (see
 // AuthenticateRequest for Can).
-func verifiedOf(a Authenticator, cl Claims, memo *reqmemo.Memo) (auth.Verified, error) {
+func verifiedOf(ctx context.Context, a Authenticator, cl Claims, memo *reqmemo.Memo) (auth.Verified, error) {
 	if err := credentialExpiry(cl); err != nil {
 		return nil, err
 	}
@@ -111,6 +112,19 @@ func verifiedOf(a Authenticator, cl Claims, memo *reqmemo.Memo) (auth.Verified, 
 	if _, native := a.(PermissionChecker); native {
 		if bound, ok := boundIdentity(cl); ok {
 			i = bound
+		}
+	}
+	if i.SubjectKind == auth.SubjectUser && i.SelfInvoked() && i.Email == "" && i.Username == "" {
+		if email, emailVerified, username, ok := memo.Contact(i.Subject); ok {
+			i.Username, i.EmailVerified = username, emailVerified
+			if email != nil {
+				i.Email = *email
+			}
+		} else if email, emailVerified, username, ok := reqmemo.LookupContact(ctx, i.Subject); ok {
+			i.Username, i.EmailVerified = username, emailVerified
+			if email != nil {
+				i.Email = *email
+			}
 		}
 	}
 	cl.Permissions = append([]string(nil), cl.Permissions...)

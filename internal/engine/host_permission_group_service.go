@@ -204,6 +204,7 @@ func (s *Engine) EffectivePermissions(ctx context.Context, a auth.Identity, refs
 		return nil, err
 	}
 	st := s.groupStore()
+	st.memo = reqmemo.From(ctx)
 	ids := make([]string, 0, len(refs))
 	for _, ref := range refs {
 		if !ref.IsRoot() {
@@ -223,7 +224,20 @@ func (s *Engine) EffectivePermissions(ctx context.Context, a auth.Identity, refs
 	}
 	if userID, ok := s.subjectUser(a); ok {
 		session, _ := stateOf(a).Session()
-		usable, signedIn, err := userLive(ctx, st.q, userID, session)
+		var usable, signedIn bool
+		var err error
+		if check, hit := st.memo.Session(userID, session.SessionID, session.DeviceKeyID); hit {
+			usable, signedIn = check.Usable, check.SignedIn
+		} else if st.memo != nil {
+			var check reqmemo.SessionCheck
+			check, err = accountLiveCheck(ctx, st.q, userID, session)
+			if err == nil {
+				usable, signedIn = check.Usable, check.SignedIn
+				st.memo.SetSession(check)
+			}
+		} else {
+			usable, signedIn, err = userLive(ctx, st.q, userID, session)
+		}
 		switch {
 		case err != nil:
 			return nil, err
@@ -241,7 +255,7 @@ func (s *Engine) EffectivePermissions(ctx context.Context, a auth.Identity, refs
 		for _, grants := range byGroup {
 			resolved = append(resolved, grants)
 		}
-		if err := s.requireUserMFAEnrollment(ctx, st.q, userID, resolved...); err != nil {
+		if err := s.requireUserMFAEnrollmentMemo(ctx, st.q, st.memo, userID, resolved...); err != nil {
 			return nil, err
 		}
 		for gid, grants := range byGroup {

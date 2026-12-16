@@ -1792,6 +1792,7 @@ pkg authkit/verify, func RequirePermissionOn(Authority, iam.GroupRef, iam.Perm) 
 pkg authkit/verify, func RequireSession(Authority) func(http.Handler) http.Handler
 pkg authkit/verify, func RequireTenantMember(TenantMemberAuthority, iam.TenantID) func(http.Handler) http.Handler
 pkg authkit/verify, func Required(Authenticator) func(http.Handler) http.Handler
+pkg authkit/verify, func ResolveTenantMember(context.Context, *http.Request, TenantMemberAuthority, iam.TenantID) (iam.TenantActor, error)
 pkg authkit/verify, func Sensitive(Authority) func(http.Handler) http.Handler
 pkg authkit/verify, func SetClaims(context.Context, Claims) context.Context
 pkg authkit/verify, func TenantActorFromContext(context.Context) (iam.TenantActor, bool)
@@ -1804,6 +1805,7 @@ pkg authkit/verify, func WithLogger(*slog.Logger) VerifierOption
 pkg authkit/verify, func WithPublicHosts(func(context.Context, string) (bool, error)) VerifierOption
 pkg authkit/verify, func WithPublicURL(string) VerifierOption
 pkg authkit/verify, func WithReplayStore(ReplayStore) VerifierOption
+pkg authkit/verify, func WithRequestMemo(http.Handler) http.Handler
 pkg authkit/verify, func WithSkew(time.Duration) VerifierOption
 pkg authkit/verify, func WithStoredDPoPNonces() VerifierOption
 pkg authkit/verify, method (*Verifier) AddIssuer(string, []string, IssuerOptions) error

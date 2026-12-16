@@ -15,6 +15,7 @@ import (
 	"github.com/open-rails/authkit/auth"
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/verify"
 	"github.com/open-rails/helpers/message"
 )
 
@@ -151,6 +152,37 @@ func TestCriticalQueryEfficiency(t *testing.T) {
 			if strings.Contains(r.sql, "users_with_login_state") || strings.Contains(r.sql, "usable_users") {
 				t.Fatalf("hot auth query unexpectedly referenced users_with_login_state or usable_users: %s (%s)", r.name, r.sql)
 			}
+		}
+
+		// WithRequestMemo shares one memo across Authenticate -> Can -> EffectivePermissions.
+		rec.reset()
+		var memoPerms map[string][]iam.Perm
+		var memoErr error
+		verify.WithRequestMemo(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			var v2 auth.Verified
+			v2, memoErr = f.auth.Authenticator().Authenticate(r)
+			if memoErr != nil {
+				return
+			}
+			_, memoErr = v2.(auth.PermissionChecker).Can(r.Context(), scope, f.read.String())
+			if memoErr != nil {
+				return
+			}
+			memoPerms, memoErr = f.auth.EffectivePermissions(r.Context(), v2.Identity(), []iam.GroupRef{iam.GroupByID(g.ID)})
+		})).ServeHTTP(nil, makeReq())
+		noError(t, memoErr)
+		if len(memoPerms[g.ID]) == 0 {
+			t.Fatalf("EffectivePermissions returned empty grants for group %s", g.ID)
+		}
+		memoRecords := rec.snapshot()
+		if got := countQuery(memoRecords, "AccountSessionLive"); got != 1 {
+			t.Fatalf("WithRequestMemo Authenticate + Can + EffectivePermissions ran AccountSessionLive %d times, want 1: %v", got, queryNames(memoRecords))
+		}
+		if got := countQuery(memoRecords, "UserSessionLive"); got != 0 {
+			t.Fatalf("WithRequestMemo Authenticate + Can + EffectivePermissions ran UserSessionLive %d times, want 0: %v", got, queryNames(memoRecords))
+		}
+		if got := countQuery(memoRecords, "UserMFAPolicy"); got != 1 {
+			t.Fatalf("WithRequestMemo Authenticate + Can + EffectivePermissions ran UserMFAPolicy %d times, want 1: %v", got, queryNames(memoRecords))
 		}
 
 		// Security invariant: revoking the session must still be observed live by

@@ -19,6 +19,33 @@ const MaxAge = 250 * time.Millisecond
 
 type key struct{}
 
+type contactLookupKey struct{}
+
+// ContactLookup resolves basic account contact fields when a request's session
+// check did not populate them (e.g., foreign-audience tokens without a native
+// session lookup).
+type ContactLookup func(ctx context.Context, userID string) (email *string, emailVerified bool, username string, ok bool)
+
+// WithContactLookup attaches a fallback contact resolver to ctx.
+func WithContactLookup(ctx context.Context, fn ContactLookup) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, contactLookupKey{}, fn)
+}
+
+// LookupContact invokes any fallback contact resolver attached to ctx.
+func LookupContact(ctx context.Context, userID string) (email *string, emailVerified bool, username string, ok bool) {
+	if ctx == nil {
+		return nil, false, "", false
+	}
+	fn, _ := ctx.Value(contactLookupKey{}).(ContactLookup)
+	if fn == nil {
+		return nil, false, "", false
+	}
+	return fn(ctx, userID)
+}
+
 // SessionCheck caches one AccountSessionLive probe within a single request,
 // including basic contact fields read from the same users PK lookup.
 type SessionCheck struct {

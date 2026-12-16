@@ -544,13 +544,37 @@ func (s *Engine) checkSession(ctx context.Context, cl verify.Claims, memo *reqme
 	}
 	ref := iam.SessionRef{SessionID: cl.SessionID, DeviceKeyID: cl.DeviceKeyID}
 	if ref.IsZero() {
-		if err := sessionTenant(s.credentialTenant(ctx, s.q, userID, cl.TenantID)); err != nil {
+		if cl.Group == nil {
+			if err := sessionTenant(s.credentialTenant(ctx, s.q, userID, cl.TenantID)); err != nil {
+				return err
+			}
+			return iam.ErrSessionRevoked
+		}
+		check, hit := memo.Session(userID, "", "")
+		if !hit {
+			var err error
+			check, err = accountLiveCheck(ctx, s.pg, userID, iam.SessionRef{})
+			if err != nil {
+				return err
+			}
+			memo.SetSession(check)
+		}
+		if err := sessionTenant(s.ownedTenant(check.TenantID, cl.TenantID)); err != nil {
 			return err
 		}
-		if cl.Group != nil {
-			return s.groupTokenStands(ctx, userID, cl.Group.GroupID)
+		if !check.Usable {
+			return iam.ErrSessionRevoked
 		}
-		return iam.ErrSessionRevoked
+		g, err := s.groupStore().groupByID(ctx, cl.Group.GroupID)
+		switch {
+		case errors.Is(err, iam.ErrGroupNotFound):
+			return iam.ErrSessionRevoked
+		case err != nil:
+			return err
+		case g.DeletedAt != nil:
+			return iam.ErrSessionRevoked
+		}
+		return nil
 	}
 	check, hit := memo.Session(userID, ref.SessionID, ref.DeviceKeyID)
 	if !hit {
@@ -578,25 +602,6 @@ func sessionTenant(_ iam.TenantID, err error) error {
 		return iam.ErrSessionRevoked
 	}
 	return err
-}
-
-// groupTokenStands is CheckSession for a host's group-bound mint, which
-// stands on no sign-in: its user still usable and its group live.
-func (s *Engine) groupTokenStands(ctx context.Context, userID, groupID string) error {
-	usable, err := db.New(s.pg).UserUsable(ctx, userID)
-	if err != nil {
-		return err
-	}
-	g, err := s.groupStore().groupByID(ctx, groupID)
-	switch {
-	case errors.Is(err, iam.ErrGroupNotFound):
-		return iam.ErrSessionRevoked
-	case err != nil:
-		return err
-	case !usable || g.DeletedAt != nil:
-		return iam.ErrSessionRevoked
-	}
-	return nil
 }
 
 // signedInUser is the account whose sign-in cl stands on: a user's own

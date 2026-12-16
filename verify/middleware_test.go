@@ -540,3 +540,127 @@ func TestRequireTenantMemberBehavior(t *testing.T) {
 		}
 	})
 }
+
+func TestWithRequestMemo(t *testing.T) {
+	t.Run("installs a memo and reuses an existing one", func(t *testing.T) {
+		var sawCtx context.Context
+		inner := verify.WithRequestMemo(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sawCtx = r.Context()
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		outer := verify.WithRequestMemo(inner)
+
+		req := httptest.NewRequest(http.MethodGet, "/test", nil)
+		rec := httptest.NewRecorder()
+		outer.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204", rec.Code)
+		}
+		if sawCtx == nil || sawCtx == req.Context() {
+			t.Fatal("WithRequestMemo did not attach a memo to request context")
+		}
+	})
+
+	t.Run("Optional attaches a memo even without Authorization header", func(t *testing.T) {
+		a := &stubAuthority{cl: nativeUserClaims()}
+		var sawCtx context.Context
+		h := verify.Optional(a)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sawCtx = r.Context()
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/public", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204", rec.Code)
+		}
+		if sawCtx == nil || sawCtx == req.Context() {
+			t.Fatal("Optional did not attach a request memo for anonymous requests")
+		}
+	})
+}
+
+func TestResolveTenantMember(t *testing.T) {
+	tenantA := iam.NewTenantID()
+	tenantB := iam.NewTenantID()
+
+	t.Run("direct call authenticates and enforces tenant", func(t *testing.T) {
+		a := &stubTenantAuthority{
+			authFn: func(*http.Request) (auth.Verified, error) {
+				return stubVerified{id: auth.Identity{Issuer: "https://auth.example", Subject: "acct-1", SubjectKind: auth.SubjectUser}}, nil
+			},
+			resolveFn: func(context.Context, auth.Verified) (iam.TenantActor, error) {
+				return iam.TenantActor{AccountID: "acct-1", TenantID: tenantA}, nil
+			},
+		}
+		req := httptest.NewRequest(http.MethodGet, "/profile", nil)
+		req.Header.Set("Authorization", "Bearer tok-1")
+
+		actor, err := verify.ResolveTenantMember(req.Context(), req, a, tenantA)
+		if err != nil {
+			t.Fatalf("ResolveTenantMember error: %v", err)
+		}
+		if actor != (iam.TenantActor{AccountID: "acct-1", TenantID: tenantA}) {
+			t.Fatalf("actor = %+v", actor)
+		}
+		if a.authCalls != 1 || a.resCalls != 1 {
+			t.Fatalf("authCalls=%d resCalls=%d, want 1/1", a.authCalls, a.resCalls)
+		}
+	})
+
+	t.Run("reuses memoized actor behind RequireTenantMember", func(t *testing.T) {
+		a := &stubTenantAuthority{
+			authFn: func(*http.Request) (auth.Verified, error) {
+				return stubVerified{id: auth.Identity{Subject: "acct-1"}}, nil
+			},
+			resolveFn: func(context.Context, auth.Verified) (iam.TenantActor, error) {
+				return iam.TenantActor{AccountID: "acct-1", TenantID: tenantA}, nil
+			},
+		}
+		var resolved iam.TenantActor
+		var resolveErr error
+		h := verify.RequireTenantMember(a, tenantA)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			resolved, resolveErr = verify.ResolveTenantMember(r.Context(), r, a, tenantA)
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/profile", nil)
+		req.Header.Set("Authorization", "Bearer tok-1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusNoContent || resolveErr != nil {
+			t.Fatalf("code=%d err=%v", rec.Code, resolveErr)
+		}
+		if resolved != (iam.TenantActor{AccountID: "acct-1", TenantID: tenantA}) {
+			t.Fatalf("resolved = %+v", resolved)
+		}
+		if a.authCalls != 1 || a.resCalls != 1 {
+			t.Fatalf("expected cached reuse, got authCalls=%d resCalls=%d", a.authCalls, a.resCalls)
+		}
+	})
+
+	t.Run("enforces tenant mismatch and validates nil inputs", func(t *testing.T) {
+		a := &stubTenantAuthority{
+			authFn: func(*http.Request) (auth.Verified, error) {
+				return stubVerified{id: auth.Identity{Subject: "acct-1"}}, nil
+			},
+			resolveFn: func(context.Context, auth.Verified) (iam.TenantActor, error) {
+				return iam.TenantActor{AccountID: "acct-1", TenantID: tenantB}, nil
+			},
+		}
+		req := httptest.NewRequest(http.MethodGet, "/profile", nil)
+
+		if _, err := verify.ResolveTenantMember(req.Context(), req, a, tenantA); !errors.Is(err, iam.ErrTenantMismatch) || !errors.Is(err, auth.ErrForbidden) {
+			t.Fatalf("mismatch err = %v, want ErrForbidden+ErrTenantMismatch", err)
+		}
+		if _, err := verify.ResolveTenantMember(req.Context(), req, nil, tenantA); !errors.Is(err, auth.ErrUnavailable) {
+			t.Fatalf("nil authority err = %v, want ErrUnavailable", err)
+		}
+		if _, err := verify.ResolveTenantMember(req.Context(), nil, a, tenantA); !errors.Is(err, auth.ErrUnauthenticated) {
+			t.Fatalf("nil request err = %v, want ErrUnauthenticated", err)
+		}
+		if _, err := verify.ResolveTenantMember(req.Context(), req, a, iam.TenantID{}); !errors.Is(err, iam.ErrTenantMismatch) {
+			t.Fatalf("zero tenant err = %v, want ErrTenantMismatch", err)
+		}
+	})
+}
