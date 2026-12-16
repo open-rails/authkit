@@ -11,8 +11,6 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/config"
-	"github.com/open-rails/authkit/internal/dpop"
-	"github.com/open-rails/authkit/internal/jose"
 	"github.com/open-rails/authkit/internal/scim"
 )
 
@@ -42,34 +40,18 @@ func scimFail(w http.ResponseWriter, status int, scimType, detail string) {
 // token's challenge.
 func scimRead(f func(*Service, http.ResponseWriter, *http.Request)) func(*Service) http.Handler {
 	return handle(func(s *Service, w http.ResponseWriter, r *http.Request) {
-		token, isDPoP := jose.RequestToken(r)
-		scheme := "Bearer"
-		if isDPoP {
-			scheme = "DPoP"
-		}
+		token, scheme, jkt, fail, _ := s.verifyRequestTokenDPoP(w, r, s.oauthURL(strings.TrimPrefix(r.URL.Path, s.surface.Base)))
 		refuse := func(code, description string, status int) {
 			w.Header().Set("WWW-Authenticate", scheme+` error="`+code+`"`)
 			scimFail(w, status, "", description)
 		}
-		if token == "" {
-			refuse(authflow.OAuthInvalidToken, "an access token is required", http.StatusUnauthorized)
-			return
-		}
-		jkt := ""
-		if isDPoP {
-			var err error
-			jkt, err = s.verifyDPoP(w, r, dpop.Check{URL: s.oauthURL(strings.TrimPrefix(r.URL.Path, s.surface.Base)), AccessToken: token})
-			switch {
-			case errors.Is(err, dpop.ErrReplayUnavailable):
-				scimFail(w, http.StatusServiceUnavailable, "", "the DPoP proof cannot be checked now")
-				return
-			case errors.Is(err, dpop.ErrNonceRequired):
-				refuse(authflow.OAuthUseDPoPNonce, "Resource server requires nonce in DPoP proof", http.StatusUnauthorized)
-				return
-			case err != nil:
-				refuse(authflow.OAuthInvalidDPoPProof, "the DPoP proof is invalid or already used", http.StatusUnauthorized)
+		if fail != nil {
+			if fail.unavailable {
+				scimFail(w, http.StatusServiceUnavailable, "", fail.description)
 				return
 			}
+			refuse(fail.oauthCode, fail.description, http.StatusUnauthorized)
+			return
 		}
 		if err := s.svc.AuthorizeSCIM(r.Context(), token, jkt); err != nil {
 			var oe *authflow.OAuthError

@@ -9,6 +9,7 @@ import (
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/dpop"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/jose"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -33,6 +34,69 @@ func (s *Service) guardJSONAPI(next http.Handler) http.Handler {
 	})
 }
 
+type dpopFailure struct {
+	unavailable     bool
+	oauthCode       string
+	description     string
+	wwwAuthenticate string
+	apiCode         errmodel.Code
+}
+
+// classifyDPoPError maps a dpop.Verify failure onto both OAuth/SCIM and
+// AuthKit JSON error/challenge representations in one place.
+func classifyDPoPError(err error, resourceServer bool) dpopFailure {
+	switch {
+	case errors.Is(err, dpop.ErrReplayUnavailable):
+		return dpopFailure{
+			unavailable: true,
+			description: "the DPoP proof cannot be checked now",
+		}
+	case errors.Is(err, dpop.ErrNonceRequired):
+		desc := "Authorization server requires nonce in DPoP proof"
+		if resourceServer {
+			desc = "Resource server requires nonce in DPoP proof"
+		}
+		return dpopFailure{
+			oauthCode:       authflow.OAuthUseDPoPNonce,
+			description:     desc,
+			wwwAuthenticate: `DPoP error="use_dpop_nonce", algs="ES256"`,
+			apiCode:         errmodel.CodeUseDPoPNonce,
+		}
+	default:
+		return dpopFailure{
+			oauthCode:       authflow.OAuthInvalidDPoPProof,
+			description:     "the DPoP proof is invalid or already used",
+			wwwAuthenticate: `DPoP error="invalid_dpop_proof", algs="ES256"`,
+			apiCode:         errmodel.CodeSenderProofRequired,
+		}
+	}
+}
+
+// verifyRequestTokenDPoP extracts an Authorization token (Bearer or DPoP) and,
+// when DPoP-bound, verifies its DPoP proof against targetURL.
+func (s *Service) verifyRequestTokenDPoP(w http.ResponseWriter, r *http.Request, targetURL string) (token, scheme, jkt string, fail *dpopFailure, rawErr error) {
+	token, isDPoP := jose.RequestToken(r)
+	scheme = "Bearer"
+	if isDPoP {
+		scheme = "DPoP"
+	}
+	if token == "" {
+		return "", scheme, "", &dpopFailure{
+			oauthCode:   authflow.OAuthInvalidToken,
+			description: "an access token is required",
+		}, nil
+	}
+	if !isDPoP {
+		return token, scheme, "", nil, nil
+	}
+	jkt, err := s.verifyDPoP(w, r, dpop.Check{URL: targetURL, AccessToken: token})
+	if err != nil {
+		f := classifyDPoPError(err, true)
+		return token, scheme, "", &f, err
+	}
+	return token, scheme, jkt, nil, nil
+}
+
 // signInKey verifies the DPoP proof of an unauthenticated sign-in or refresh
 // request (RFC 9449 §5), and records its key for the session the request issues
 // or rotates. It never trusts an unverified Authorization header: an
@@ -43,17 +107,14 @@ func (s *Service) signInKey(w http.ResponseWriter, r *http.Request) (*http.Reque
 		return r, true
 	}
 	jkt, err := s.verifyDPoP(w, r, dpop.Check{URL: s.requestURL(r)})
-	switch {
-	case errors.Is(err, dpop.ErrReplayUnavailable):
-		s.serverErr(w, "dpop_replay_unavailable", err)
-		return r, false
-	case errors.Is(err, dpop.ErrNonceRequired):
-		w.Header().Set("WWW-Authenticate", `DPoP error="use_dpop_nonce", algs="ES256"`)
-		s.fail(w, errmodel.CodeUseDPoPNonce)
-		return r, false
-	case err != nil:
-		w.Header().Set("WWW-Authenticate", `DPoP error="invalid_dpop_proof", algs="ES256"`)
-		s.fail(w, errmodel.CodeSenderProofRequired)
+	if err != nil {
+		f := classifyDPoPError(err, false)
+		if f.unavailable {
+			s.serverErr(w, "dpop_replay_unavailable", err)
+			return r, false
+		}
+		w.Header().Set("WWW-Authenticate", f.wwwAuthenticate)
+		s.fail(w, f.apiCode)
 		return r, false
 	}
 	return r.WithContext(authflow.WithDPoPKey(r.Context(), jkt)), true

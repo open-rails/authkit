@@ -294,6 +294,47 @@ func tenantNameError(err error) error {
 	return err
 }
 
+type tenantActorClaim struct {
+	userID        string
+	claimedTenant string
+	session       iam.SessionRef
+	validUntil    time.Time
+	fromResource  bool
+}
+
+func (s *Engine) extractTenantActorClaim(verified auth.Verified) (tenantActorClaim, error) {
+	if resource, ok := verified.(resourceVerified); ok && resource.access.Application == nil {
+		cl := resource.access.Claims
+		if cl.Kind != verify.TokenUser || cl.Issuer != s.cfg.Issuer {
+			return tenantActorClaim{}, auth.ErrForbidden
+		}
+		return tenantActorClaim{
+			userID:        cl.Subject,
+			claimedTenant: cl.TenantID,
+			session:       iam.SessionRef{SessionID: cl.SessionID, DeviceKeyID: cl.DeviceKeyID},
+			validUntil:    cl.ValidUntil,
+			fromResource:  true,
+		}, nil
+	}
+	id := verified.Identity()
+	state, ok := iam.StateOf(id)
+	if !ok || !state.IsUser() || id.SubjectKind != auth.SubjectUser ||
+		(id.Issuer != s.cfg.Issuer && !slices.Contains(s.cfg.AccountIssuers, id.Issuer)) {
+		return tenantActorClaim{}, auth.ErrForbidden
+	}
+	session, _ := state.Session()
+	claimed := ""
+	if tid := state.TenantID(); !tid.IsZero() {
+		claimed = tid.String()
+	}
+	return tenantActorClaim{
+		userID:        state.ID(),
+		claimedTenant: claimed,
+		session:       session,
+		validUntil:    state.ValidUntil(),
+	}, nil
+}
+
 // ResolveTenantActor resolves the live source account, independently of the
 // request's target tenant and without creating a target account for operators.
 func (s *Engine) ResolveTenantActor(ctx context.Context, verified auth.Verified) (iam.TenantActor, error) {
@@ -303,65 +344,39 @@ func (s *Engine) ResolveTenantActor(ctx context.Context, verified auth.Verified)
 	if err := s.requirePG(); err != nil {
 		return iam.TenantActor{}, err
 	}
-	if resource, ok := verified.(resourceVerified); ok && resource.access.Application == nil {
-		cl := resource.access.Claims
-		if cl.Kind != verify.TokenUser || cl.Issuer != s.cfg.Issuer {
-			return iam.TenantActor{}, auth.ErrForbidden
-		}
-		if !cl.ValidUntil.IsZero() && time.Now().After(cl.ValidUntil) {
-			return iam.TenantActor{}, errors.Join(auth.ErrUnauthenticated, auth.ErrExpired, iam.ErrTokenExpired)
-		}
-		account, usable, live, err := accountLive(ctx, s.pg, cl.Subject, iam.SessionRef{SessionID: cl.SessionID, DeviceKeyID: cl.DeviceKeyID})
-		if err != nil {
-			return iam.TenantActor{}, err
-		}
-		owner, err := s.ownedTenant(account, cl.TenantID)
+	claim, err := s.extractTenantActorClaim(verified)
+	if err != nil {
+		return iam.TenantActor{}, err
+	}
+	if !claim.validUntil.IsZero() && time.Now().After(claim.validUntil) {
+		return iam.TenantActor{}, errors.Join(auth.ErrUnauthenticated, auth.ErrExpired, iam.ErrTokenExpired)
+	}
+	if !claim.fromResource && (!isUUID(claim.userID) || malformedSession(claim.session)) {
+		return iam.TenantActor{}, auth.ErrUnauthenticated
+	}
+	ownerText, usable, live, err := accountLive(ctx, s.pg, claim.userID, claim.session)
+	if err != nil {
+		return iam.TenantActor{}, err
+	}
+	if claim.fromResource {
+		owner, err := s.ownedTenant(ownerText, claim.claimedTenant)
 		if err != nil {
 			return iam.TenantActor{}, err
 		}
 		if !usable || !live {
 			return iam.TenantActor{}, auth.ErrUnauthenticated
 		}
-		return iam.TenantActor{AccountID: cl.Subject, TenantID: owner}, nil
+		return iam.TenantActor{AccountID: claim.userID, TenantID: owner}, nil
 	}
-	id := verified.Identity()
-	state, ok := iam.StateOf(id)
-	if !ok || !state.IsUser() || id.SubjectKind != auth.SubjectUser ||
-		(id.Issuer != s.cfg.Issuer && !slices.Contains(s.cfg.AccountIssuers, id.Issuer)) {
-		return iam.TenantActor{}, auth.ErrForbidden
-	}
-	if deadline := state.ValidUntil(); !deadline.IsZero() && time.Now().After(deadline) {
-		return iam.TenantActor{}, errors.Join(auth.ErrUnauthenticated, auth.ErrExpired, iam.ErrTokenExpired)
-	}
-	if err := s.requirePG(); err != nil {
-		return iam.TenantActor{}, err
-	}
-	session, _ := state.Session()
-	if !isUUID(state.ID()) || malformedSession(session) {
+	if !usable || !live {
 		return iam.TenantActor{}, auth.ErrUnauthenticated
 	}
-	owner, usable, signedIn, err := accountLive(ctx, s.pg, state.ID(), session)
+	owner, err := s.ownedTenant(ownerText, claim.claimedTenant)
+	if errors.Is(err, iam.ErrTenantMismatch) {
+		return iam.TenantActor{}, auth.ErrForbidden
+	}
 	if err != nil {
 		return iam.TenantActor{}, err
 	}
-	if !usable || !signedIn {
-		return iam.TenantActor{}, auth.ErrUnauthenticated
-	}
-	if owner == "" {
-		return iam.TenantActor{}, pgx.ErrNoRows
-	}
-	tenant, err := iam.ParseTenantID(owner)
-	if err != nil {
-		return iam.TenantActor{}, err
-	}
-	// Claimless legacy identities may only retain their explicitly configured
-	// default directory. A target selector is never a source-tenant fallback.
-	claimed := state.TenantID()
-	if claimed.IsZero() {
-		claimed = s.cfg.DefaultTenantID
-	}
-	if claimed.IsZero() || claimed != tenant {
-		return iam.TenantActor{}, auth.ErrForbidden
-	}
-	return iam.TenantActor{AccountID: state.ID(), TenantID: tenant}, nil
+	return iam.TenantActor{AccountID: claim.userID, TenantID: owner}, nil
 }

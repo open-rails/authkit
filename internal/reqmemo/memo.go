@@ -80,9 +80,10 @@ type grantsKey struct {
 }
 
 type grantsEntry struct {
-	effective []string
-	direct    []string
-	at        time.Time
+	effective  []string
+	direct     []string
+	directRole string
+	at         time.Time
 }
 
 type groupEntry struct {
@@ -222,15 +223,17 @@ func (m *Memo) MFAEnrolled(userID string) (bool, bool) {
 	return m.mfaEnrolled.enrolled, true
 }
 
-// SetGrants stores resolved effective and direct grants for (subject, groupID) on m.
-func (m *Memo) SetGrants(subjectKind, subjectID, groupID string, effective, direct []string) {
+// SetGrants stores resolved effective and direct grants plus any direct role
+// for (subject, groupID) on m.
+func (m *Memo) SetGrants(subjectKind, subjectID, groupID string, effective, direct []string, directRole string) {
 	if m == nil || groupID == "" {
 		return
 	}
 	entry := grantsEntry{
-		effective: slices.Clone(effective),
-		direct:    slices.Clone(direct),
-		at:        time.Now(),
+		effective:  slices.Clone(effective),
+		direct:     slices.Clone(direct),
+		directRole: directRole,
+		at:         time.Now(),
 	}
 	k := grantsKey{subjectKind: subjectKind, subjectID: subjectID, groupID: groupID}
 	m.mu.Lock()
@@ -241,22 +244,29 @@ func (m *Memo) SetGrants(subjectKind, subjectID, groupID string, effective, dire
 	m.mu.Unlock()
 }
 
-// Grants returns fresh memoized effective or direct grants for (subject, groupID).
-func (m *Memo) Grants(subjectKind, subjectID, groupID string, direct bool) ([]string, bool) {
+// GrantsWithRole returns fresh memoized effective or direct grants and any
+// direct role for (subject, groupID).
+func (m *Memo) GrantsWithRole(subjectKind, subjectID, groupID string, direct bool) ([]string, string, bool) {
 	if m == nil || groupID == "" {
-		return nil, false
+		return nil, "", false
 	}
 	k := grantsKey{subjectKind: subjectKind, subjectID: subjectID, groupID: groupID}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e, ok := m.grants[k]
 	if !ok || time.Since(e.at) > MaxAge {
-		return nil, false
+		return nil, "", false
 	}
 	if direct {
-		return slices.Clone(e.direct), true
+		return slices.Clone(e.direct), e.directRole, true
 	}
-	return slices.Clone(e.effective), true
+	return slices.Clone(e.effective), e.directRole, true
+}
+
+// Grants returns fresh memoized effective or direct grants for (subject, groupID).
+func (m *Memo) Grants(subjectKind, subjectID, groupID string, direct bool) ([]string, bool) {
+	grants, _, ok := m.GrantsWithRole(subjectKind, subjectID, groupID, direct)
+	return grants, ok
 }
 
 // SetGroup stores resolved live group metadata (or not-found) for groupID on m.

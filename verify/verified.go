@@ -52,14 +52,8 @@ func AuthenticateSession(ctx context.Context, a Authority, r *http.Request) (aut
 	if err != nil {
 		return nil, err
 	}
-	switch err := a.CheckSession(mctx, cl); {
-	case err == nil, errmodel.CodeOf(err) == errmodel.CodeForbidden:
-	case errors.Is(err, iam.ErrTokenExpired):
-		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrExpired, err)
-	case errors.Is(err, iam.ErrSessionRevoked):
-		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrRevoked, err)
-	default:
-		return nil, errors.Join(auth.ErrUnavailable, err)
+	if err := a.CheckSession(mctx, cl); err != nil && errmodel.CodeOf(err) != errmodel.CodeForbidden {
+		return nil, mapAuthorityErr(err)
 	}
 	return verifiedOf(mctx, a, cl, m)
 }
@@ -229,11 +223,8 @@ func (p checkingVerified) CanBatch(ctx context.Context, checks []auth.Permission
 		return out, nil
 	}
 	results, err := batcher.CanBatch(reqmemo.With(ctx, p.memo), identity, iamChecks)
-	switch {
-	case errors.Is(err, iam.ErrSessionRevoked):
-		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrRevoked, err)
-	case err != nil:
-		return nil, errors.Join(auth.ErrUnavailable, err)
+	if err != nil {
+		return nil, mapAuthorityErr(err)
 	}
 	for j, idx := range indices {
 		out[idx] = results[j]
@@ -256,11 +247,8 @@ func (p checkingVerified) AssignedScopes(ctx context.Context) ([]auth.Scope, err
 		return nil, nil
 	}
 	ids, err := lister.AssignedGroupIDs(reqmemo.With(ctx, p.memo), identity)
-	switch {
-	case errors.Is(err, iam.ErrSessionRevoked):
-		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrRevoked, err)
-	case err != nil:
-		return nil, errors.Join(auth.ErrUnavailable, err)
+	if err != nil {
+		return nil, mapAuthorityErr(err)
 	}
 	authIssuer := authorityOf(p.claims)
 	scopes := make([]auth.Scope, 0, len(ids))
@@ -295,11 +283,8 @@ func (p checkingVerified) can(ctx context.Context, scope auth.Scope, permission 
 	} else {
 		allowed, err = p.checker.Can(checkCtx, identity, iam.GroupByID(scope.ID), ident.Perm(permission))
 	}
-	switch {
-	case errors.Is(err, iam.ErrSessionRevoked):
-		return false, errors.Join(auth.ErrUnauthenticated, auth.ErrRevoked, err)
-	case err != nil:
-		return false, errors.Join(auth.ErrUnavailable, err)
+	if err != nil {
+		return false, mapAuthorityErr(err)
 	}
 	return allowed, nil
 }
@@ -370,18 +355,10 @@ func (p sessionVerified) CheckCredential(ctx context.Context) error {
 	}
 	p.memo.Invalidate()
 	err := checker.CheckCredential(reqmemo.Without(ctx), p.claims)
-	switch {
-	case err == nil:
+	if err == nil {
 		return credentialExpiry(p.claims)
-	case errors.Is(err, iam.ErrTokenExpired):
-		return errors.Join(auth.ErrUnauthenticated, auth.ErrExpired, err)
-	case errors.Is(err, iam.ErrSessionRevoked):
-		return errors.Join(auth.ErrUnauthenticated, auth.ErrRevoked, err)
-	case errmodel.CodeOf(err) == errmodel.CodeForbidden:
-		return errors.Join(auth.ErrForbidden, err)
-	default:
-		return errors.Join(auth.ErrUnavailable, err)
 	}
+	return mapAuthorityErr(err)
 }
 
 // CheckRecentSignIn is Sensitive's check, live and without verifying the
@@ -395,16 +372,22 @@ func (p sessionVerified) CheckRecentSignIn(ctx context.Context) error {
 	if err := credentialExpiry(p.claims); err != nil {
 		return err
 	}
-	err := p.sessions.CheckRecentSignIn(ctx, p.claims)
-	switch code := errmodel.CodeOf(err); {
-	case err == nil:
+	return mapAuthorityErr(p.sessions.CheckRecentSignIn(ctx, p.claims))
+}
+
+// mapAuthorityErr translates Engine/IAM authority check errors onto the
+// authkit/auth error taxonomy in one place.
+func mapAuthorityErr(err error) error {
+	if err == nil {
 		return nil
+	}
+	switch code := errmodel.CodeOf(err); {
 	case code == errmodel.CodeStepUpRequired:
 		return stepUpChallenge(err)
-	case errors.Is(err, iam.ErrSessionRevoked):
-		return errors.Join(auth.ErrUnauthenticated, auth.ErrRevoked, err)
 	case errors.Is(err, iam.ErrTokenExpired):
 		return errors.Join(auth.ErrUnauthenticated, auth.ErrExpired, err)
+	case errors.Is(err, iam.ErrSessionRevoked):
+		return errors.Join(auth.ErrUnauthenticated, auth.ErrRevoked, err)
 	case code == errmodel.CodeForbidden:
 		return errors.Join(auth.ErrForbidden, err)
 	default:

@@ -414,13 +414,12 @@ func (s *Service) oauthTokenDPoP(w http.ResponseWriter, r *http.Request, grant c
 		return "", nil
 	}
 	jkt, err := s.verifyDPoP(w, r, dpop.Check{URL: s.oauthURL(iam.OAuthTokenPath)})
-	switch {
-	case errors.Is(err, dpop.ErrReplayUnavailable):
-		return "", err
-	case errors.Is(err, dpop.ErrNonceRequired):
-		return "", authflow.NewOAuthError(authflow.OAuthUseDPoPNonce, "Authorization server requires nonce in DPoP proof")
-	case err != nil:
-		return "", authflow.NewOAuthError(authflow.OAuthInvalidDPoPProof, "the DPoP proof is invalid or already used")
+	if err != nil {
+		f := classifyDPoPError(err, false)
+		if f.unavailable {
+			return "", err
+		}
+		return "", authflow.NewOAuthError(f.oauthCode, f.description)
 	}
 	return jkt, nil
 }
@@ -535,34 +534,18 @@ func (s *Service) authenticateOAuthClient(r *http.Request, params url.Values) (a
 // one with a fresh proof of its key.
 func (s *Service) handleOAuthUserInfo(w http.ResponseWriter, r *http.Request) {
 	s.oauthCORS(w, r)
-	token, isDPoP := jose.RequestToken(r)
-	scheme := "Bearer"
-	if isDPoP {
-		scheme = "DPoP"
-	}
+	token, scheme, jkt, fail, rawErr := s.verifyRequestTokenDPoP(w, r, s.oauthURL(iam.OAuthUserInfoPath))
 	refuse := func(code, description string, status int) {
 		w.Header().Set("WWW-Authenticate", scheme+` error="`+code+`"`)
 		s.oauthFail(w, &authflow.OAuthError{Code: code, Description: description, Status: status})
 	}
-	if token == "" {
-		refuse(authflow.OAuthInvalidToken, "an access token is required", http.StatusUnauthorized)
-		return
-	}
-	jkt := ""
-	if isDPoP {
-		var err error
-		jkt, err = s.verifyDPoP(w, r, dpop.Check{URL: s.oauthURL(iam.OAuthUserInfoPath), AccessToken: token})
-		switch {
-		case errors.Is(err, dpop.ErrReplayUnavailable):
-			s.oauthFail(w, err)
-			return
-		case errors.Is(err, dpop.ErrNonceRequired):
-			refuse(authflow.OAuthUseDPoPNonce, "Resource server requires nonce in DPoP proof", http.StatusUnauthorized)
-			return
-		case err != nil:
-			refuse(authflow.OAuthInvalidDPoPProof, "the DPoP proof is invalid or already used", http.StatusUnauthorized)
+	if fail != nil {
+		if fail.unavailable {
+			s.oauthFail(w, rawErr)
 			return
 		}
+		refuse(fail.oauthCode, fail.description, http.StatusUnauthorized)
+		return
 	}
 	claims, err := s.svc.OAuthUserInfo(r.Context(), token, jkt)
 	if err != nil {

@@ -253,7 +253,7 @@ func (s *Engine) CanBatch(ctx context.Context, a auth.Identity, checks []iam.Per
 		}
 		sch := s.groupSchemaOrDefault()
 		subject := iam.UserSubject(userID)
-		byGroup, err := st.grantsOnGroups(ctx, sch, subject, targetIDs, false)
+		byGroup, err := st.GrantsOnGroups(ctx, sch, subject, targetIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -298,7 +298,7 @@ func (s *Engine) CanBatch(ctx context.Context, a auth.Identity, checks []iam.Per
 				liveIDs = append(liveIDs, id)
 			}
 		}
-		if _, err := st.grantsOnGroups(ctx, s.groupSchemaOrDefault(), iam.RemoteApplicationSubject(cs.ID()), liveIDs, false); err != nil {
+		if _, err := st.GrantsOnGroups(ctx, s.groupSchemaOrDefault(), iam.RemoteApplicationSubject(cs.ID()), liveIDs); err != nil {
 			return nil, err
 		}
 	}
@@ -468,12 +468,21 @@ func (s *Engine) subjectAssignedGroupIDs(ctx context.Context, subject iam.Subjec
 // ErrSessionRevoked. The system gets each persona's owner grant. A user's
 // grants on many groups are read together, not group by group.
 func (s *Engine) EffectivePermissions(ctx context.Context, a auth.Identity, refs []iam.GroupRef) (map[string][]iam.Perm, error) {
+	perms, _, err := s.EffectivePermissionsWithRoles(ctx, a, refs, false)
+	return perms, err
+}
+
+// EffectivePermissionsWithRoles returns a's effective (or direct-only when
+// direct is true) grant patterns per group id along with a user's direct role
+// per group id, resolved in one batched readAssignmentsForGroups pass.
+func (s *Engine) EffectivePermissionsWithRoles(ctx context.Context, a auth.Identity, refs []iam.GroupRef, direct bool) (map[string][]iam.Perm, map[string]iam.Role, error) {
 	out := map[string][]iam.Perm{}
+	roles := map[string]iam.Role{}
 	if _, ok := iam.StateOf(a); !ok || len(refs) == 0 {
-		return out, nil
+		return out, roles, nil
 	}
 	if err := s.requirePG(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	st := s.groupStore()
 	st.memo = reqmemo.From(ctx)
@@ -490,7 +499,7 @@ func (s *Engine) EffectivePermissions(ctx context.Context, a auth.Identity, refs
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		ids = append(ids, g.ID)
 	}
@@ -512,55 +521,79 @@ func (s *Engine) EffectivePermissions(ctx context.Context, a auth.Identity, refs
 		}
 		switch {
 		case err != nil:
-			return nil, err
+			return nil, nil, err
 		case !signedIn:
-			return nil, iam.ErrSessionRevoked
+			return nil, nil, iam.ErrSessionRevoked
 		case !usable:
-			return out, nil
+			return out, roles, nil
 		}
 		subject := iam.UserSubject(userID)
-		byGroup, err := st.GrantsOnGroups(ctx, s.groupSchemaOrDefault(), subject, ids)
+		byGroup, directRoles, err := st.grantsAndRolesOnGroups(ctx, s.groupSchemaOrDefault(), subject, ids, direct)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		resolved := make([][]string, 0, len(byGroup))
 		for _, grants := range byGroup {
 			resolved = append(resolved, grants)
 		}
 		if err := s.requireUserMFAEnrollmentMemo(ctx, st.q, st.memo, userID, resolved...); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		pin := stateOf(a).Group()
 		for gid, grants := range byGroup {
-			if pin := stateOf(a).Group(); pin != "" && pin != gid {
+			if pin != "" && pin != gid {
 				continue
 			}
 			if perms := s.effectiveGrants(authority{who: a, grants: grants}, groupTarget{ID: gid}); len(perms) > 0 {
 				out[gid] = perms
 			}
 		}
-		return out, nil
+		return out, directRoles, nil
 	}
 	groups, err := st.groupsByID(ctx, ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	cs := stateOf(a)
+	var appDirect map[string][]string
+	if direct && cs.IsApplication() {
+		liveIDs := make([]string, 0, len(groups))
+		for _, g := range groups {
+			if g.DeletedAt == nil {
+				liveIDs = append(liveIDs, g.ID)
+			}
+		}
+		appDirect, _, err = st.grantsAndRolesOnGroups(ctx, s.groupSchemaOrDefault(), iam.RemoteApplicationSubject(cs.ID()), liveIDs, true)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	for _, g := range groups {
 		if g.DeletedAt != nil {
 			continue
 		}
 		t := groupTarget{ID: g.ID, Persona: g.Persona, TenantID: g.TenantID}
-		auth, err := s.identityAuthority(ctx, st, a, t)
+		authz, err := s.identityAuthority(ctx, st, a, t)
 		if errors.Is(err, iam.ErrInsufficientAuthority) {
-			return map[string][]iam.Perm{}, nil
+			return map[string][]iam.Perm{}, roles, nil
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if perms := s.effectiveGrants(auth, t); len(perms) > 0 {
+		if direct && !cs.IsSystem() {
+			if cs.IsAPIKey() || cs.IsPersonalAccessToken() {
+				if authz.credentialGroup != g.ID {
+					continue
+				}
+			} else if cs.IsApplication() {
+				authz.grants = appDirect[g.ID]
+			}
+		}
+		if perms := s.effectiveGrants(authz, t); len(perms) > 0 {
 			out[g.ID] = perms
 		}
 	}
-	return out, nil
+	return out, roles, nil
 }
 
 // subjectUser is the user whose grants a acts with.
