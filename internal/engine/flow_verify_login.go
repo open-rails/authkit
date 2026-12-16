@@ -37,9 +37,6 @@ const (
 // send. A send a quota withheld stores nothing and answers the handle as if
 // it went out.
 func (s *Engine) sendVerification(ctx context.Context, ch verificationChallenge, send func(code, linkToken string, expires time.Time) error) (string, error) {
-	if !s.useEphemeralStore() {
-		return "", authflow.ErrProofUnverifiable
-	}
 	if ch.UserID != "" {
 		version, err := s.q.UserCredentialVersion(ctx, ch.UserID)
 		if err != nil {
@@ -130,9 +127,6 @@ func (s *Engine) ConfirmVerification(ctx context.Context, in authflow.Verificati
 func (s *Engine) consumeVerificationProof(ctx context.Context, in authflow.VerificationInput) (context.Context, verificationChallenge, pendingChange, error) {
 	if in.Token != "" && in.Code != "" || in.Token == "" && (in.Challenge == "" || in.Code == "") {
 		return ctx, verificationChallenge{}, pendingChange{}, authflow.ErrProofMismatch
-	}
-	if !s.useEphemeralStore() {
-		return ctx, verificationChallenge{}, pendingChange{}, authflow.ErrProofUnverifiable
 	}
 	handle := in.Challenge
 	if in.Token != "" {

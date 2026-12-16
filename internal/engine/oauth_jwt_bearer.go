@@ -122,9 +122,6 @@ func (s *Engine) verifyCapability(ctx context.Context, raw string, now time.Time
 	if oerr != nil {
 		return authflow.Capability{}, oerr
 	}
-	if err := s.requirePG(); err != nil {
-		return authflow.Capability{}, err
-	}
 	revoked := authflow.JWTBearerRefusal(authflow.ReasonDeviceKeyRevoked, "the capability's device key is unknown or revoked")
 	key, err := s.q.DeviceKeyActive(ctx, kid)
 	switch {

@@ -62,9 +62,6 @@ func (s *Engine) appendEventLog(ctx context.Context, tx pgx.Tx, events []iam.Eve
 // AuthKit cursor codec. Product authorization remains outside shared storage.
 func (s *Engine) ListEvents(ctx context.Context, query iam.EventQuery) (iam.EventPage, error) {
 	out := iam.EventPage{Events: []iam.Event{}, RetentionSeconds: int64(config.Tuned(s.cfg).EventRetention / time.Second)}
-	if err := s.requirePG(); err != nil {
-		return out, err
-	}
 	scope := "authority"
 	if !query.Authority {
 		tenant, err := s.tenantID(ctx)

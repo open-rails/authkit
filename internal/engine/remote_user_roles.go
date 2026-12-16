@@ -50,9 +50,6 @@ func (s *Engine) RemoteInvitations(ctx context.Context, v auth.Verified) ([]iam.
 	if !ok {
 		return []iam.Invitation{}, nil
 	}
-	if err := s.requirePG(); err != nil {
-		return nil, err
-	}
 	ctx, owner, err := s.remoteDirectoryContext(ctx, u.app.GroupID)
 	if err != nil {
 		return nil, err
@@ -86,9 +83,6 @@ func (s *Engine) AcceptRemoteInvitation(ctx context.Context, v auth.Verified, id
 	id, valid := canonicalUUID(strings.TrimSpace(id))
 	if !ok || !valid {
 		return iam.Role{}, iam.ErrInvitationNotFound
-	}
-	if err := s.requirePG(); err != nil {
-		return iam.Role{}, err
 	}
 	var bindingErr error
 	ctx, _, bindingErr = s.remoteDirectoryContext(ctx, u.app.GroupID)
@@ -130,9 +124,6 @@ func (s *Engine) AcceptRemoteInvitation(ctx context.Context, v auth.Verified, id
 // RemoteUserRoles are the roles trusted issuers' users hold in the group
 // ref, oldest first.
 func (s *Engine) RemoteUserRoles(ctx context.Context, ref iam.GroupRef) ([]iam.RemoteUserRole, error) {
-	if err := s.requirePG(); err != nil {
-		return nil, err
-	}
 	g, err := s.viewGroup(ctx, s.groupStore(), ref)
 	if err != nil {
 		return nil, err
@@ -161,9 +152,6 @@ func (s *Engine) RemoveRemoteUserRole(ctx context.Context, who auth.Identity, re
 		return err
 	}
 	if err := requireIdentity(who); err != nil {
-		return err
-	}
-	if err := s.requirePG(); err != nil {
 		return err
 	}
 	remoteUserID, ok := canonicalUUID(strings.TrimSpace(remoteUserID))
@@ -197,9 +185,6 @@ func (s *Engine) RemoveRemoteUserRole(ctx context.Context, who auth.Identity, re
 // remoteUserGrants are the grants of the role a trusted issuer's user holds
 // in the group; none when it holds none.
 func (s *Engine) remoteUserGrants(ctx context.Context, groupID, issuer, subject string) ([]string, error) {
-	if s.pg == nil {
-		return nil, nil
-	}
 	held, err := s.q.RemoteUserRoleBySubject(ctx, db.RemoteUserRoleBySubjectParams{PermissionGroupID: groupID, Issuer: issuer, Subject: subject})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

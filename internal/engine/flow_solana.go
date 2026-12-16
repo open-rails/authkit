@@ -78,9 +78,6 @@ func (s *Engine) consumeSIWSChallenge(ctx context.Context, nonce string) (siws.C
 func (s *Engine) VerifySIWSAndLogin(ctx context.Context, output siws.SignInOutput, extra map[string]any) (authflow.LoginOutcome, error) {
 	var userID string
 	var created bool
-	if s.pg == nil {
-		return authflow.LoginOutcome{}, fmt.Errorf("postgres not configured")
-	}
 
 	// Parse the signed message to get the input fields
 	parsedInput, err := siws.ParseMessage(string(output.SignedMessage))
@@ -188,9 +185,6 @@ func (s *Engine) LinkSolanaWallet(ctx context.Context, userID string, output siw
 }
 
 func (s *Engine) linkSolanaWallet(ctx context.Context, userID string, output siws.SignInOutput) error {
-	if s.pg == nil {
-		return fmt.Errorf("postgres not configured")
-	}
 	if err := s.RequireProvenContact(ctx, userID); err != nil {
 		return err
 	}

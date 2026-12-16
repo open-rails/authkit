@@ -17,7 +17,7 @@ func (s *Engine) rootRoles(ctx context.Context, ids []string) (map[string]iam.Ro
 func (s *Engine) rootRolesFrom(ctx context.Context, st *permissionGroupStore, ids []string) (map[string]iam.Role, error) {
 	out := make(map[string]iam.Role, len(ids))
 	ids = uuidsOnly(ids)
-	if len(ids) == 0 || s.pg == nil {
+	if len(ids) == 0 {
 		return out, nil
 	}
 	gid, err := s.rootGroup(ctx, st)
@@ -40,7 +40,7 @@ func (s *Engine) rootRolesFrom(ctx context.Context, st *permissionGroupStore, id
 
 func (s *Engine) tenantRolesFrom(ctx context.Context, q *db.Queries, ids []string) (map[string]iam.Role, error) {
 	out := make(map[string]iam.Role, len(ids))
-	if len(ids) == 0 || s.pg == nil {
+	if len(ids) == 0 {
 		return out, nil
 	}
 	tenant, err := s.tenantID(ctx)

@@ -14,9 +14,6 @@ import (
 // setPasswordSet removed; presence of password is inferred from user_passwords
 
 func (s *Engine) getPasswordHash(ctx context.Context, userID string) (hash, algo string, err error) {
-	if s.pg == nil {
-		return "", "", nil
-	}
 	row, err := s.q.UserPasswordRow(ctx, userID)
 	return row.PasswordHash, row.HashAlgo, err
 }

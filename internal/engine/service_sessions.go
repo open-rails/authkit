@@ -70,9 +70,6 @@ func (s *Engine) logSessionEvictions(ctx context.Context, userID string, evicted
 // ExchangeRefreshToken rotates a refresh token: the session's user, and its
 // new access and refresh tokens.
 func (s *Engine) ExchangeRefreshToken(ctx context.Context, refreshToken string, ua string, ip net.IP) (userID string, session authflow.IssuedSession, err error) {
-	if s.pg == nil {
-		return "", authflow.IssuedSession{}, errors.New("postgres not configured")
-	}
 	if strings.TrimSpace(refreshToken) == "" {
 		return "", authflow.IssuedSession{}, errmodel.E(errmodel.CodeInvalidToken)
 	}
@@ -350,38 +347,22 @@ func (s *Engine) issueSessionAccessToken(ctx context.Context, snap refreshSessio
 }
 
 func (s *Engine) requireRefreshSessionMFA(snap refreshSessionSnapshot, status authflow.MFAStatus, passkeyProof, holdsMFARole bool) error {
-	if !s.TwoFactorEnabled() || passkeyProof {
+	if passkeyProof {
 		return nil
 	}
-	if s.requireMFAEnrollment() || snap.mfaRequired || holdsMFARole {
-		enrolled := false
-		for _, method := range snap.factorMethods {
-			if strongFactorMethod(method) && s.twoFactorMethodConfigured(iam.TwoFactorMethod(method)) {
-				enrolled = true
-				break
-			}
-		}
-		if !enrolled && s.PasskeysEnabled() {
-			enrolled = snap.hasPasskey
-		}
-		if !enrolled {
-			return iam.ErrTwoFAEnrollmentRequired
-		}
-		if !policyMFAProof(snap.authMethods) {
-			return errTwoFARequired
-		}
-		return nil
+	required := s.requireMFAEnrollment() || snap.mfaRequired || holdsMFARole
+	policyEnrolled := false
+	if required {
+		policyEnrolled = s.hasStrongConfiguredMethod(snap.factorMethods) || (s.PasskeysEnabled() && snap.hasPasskey)
 	}
-	if !status.Enabled {
-		return nil
-	}
-	if !status.Satisfied {
-		return iam.ErrTwoFAEnrollmentRequired
-	}
-	if !hasAuthMethod(snap.authMethods, "mfa") {
-		return errTwoFARequired
-	}
-	return nil
+	return evaluateMFAPolicy(mfaPolicyState{
+		TwoFactorEnabled: s.TwoFactorEnabled(),
+		Required:         required,
+		PolicyEnrolled:   policyEnrolled,
+		StatusEnabled:    status.Enabled,
+		StatusSatisfied:  status.Satisfied,
+		AuthMethods:      snap.authMethods,
+	}).err()
 }
 
 // graceSealDomain separates the seal keystream from hashRefresh's bare SHA-256 of
@@ -488,9 +469,6 @@ func (s *Engine) lockAuthenticationAccount(ctx context.Context, q *db.Queries, u
 // Logout via refresh token was removed; use DELETE /auth/logout with sid claim instead.
 
 func (s *Engine) SessionFreshness(ctx context.Context, userID, sessionID string, now time.Time) (authflow.SessionFreshness, error) {
-	if s.pg == nil {
-		return authflow.SessionFreshness{}, errors.New("postgres not configured")
-	}
 	userID = strings.TrimSpace(userID)
 	sessionID = strings.TrimSpace(sessionID)
 	if userID == "" || sessionID == "" {
@@ -538,9 +516,6 @@ func (s *Engine) checkSession(ctx context.Context, cl verify.Claims, memo *reqme
 	userID, ok := s.signedInUser(cl)
 	if !ok {
 		return errmodel.E(errmodel.CodeForbidden)
-	}
-	if err := s.requirePG(); err != nil {
-		return err
 	}
 	ref := iam.SessionRef{SessionID: cl.SessionID, DeviceKeyID: cl.DeviceKeyID}
 	if ref.IsZero() {
@@ -646,12 +621,14 @@ func (s *Engine) CheckRecentSignIn(ctx context.Context, cl verify.Claims) error 
 // account can step up: its methods, the window, and its second factors.
 func (s *Engine) StepUpRequired(ctx context.Context, userID string) error {
 	settings, _ := s.Get2FASettings(ctx, userID)
-	if required, err := s.userRequiresMFA(ctx, s.pg, userID); err != nil {
+	required, err := s.userRequiresMFA(ctx, s.pg, userID)
+	if err != nil {
 		return err
-	} else if required {
+	}
+	if required {
 		settings = policyFactorSettings(settings)
 	}
-	methods, err := s.stepUpMethods(ctx, userID, settings)
+	methods, _, err := s.stepUpMethodsWith(ctx, userID, settings, required)
 	if err != nil {
 		return errmodel.Internal("step_up_methods", err)
 	}
@@ -688,9 +665,6 @@ func (s *Engine) MarkSessionAuthenticated(ctx context.Context, userID, sessionID
 // MarkSessionAuthenticatedWithMethods refreshes the session's sensitive-action
 // auth window and records how the user re-proved identity.
 func (s *Engine) MarkSessionAuthenticatedWithMethods(ctx context.Context, userID, sessionID string, authMethods []string) error {
-	if s.pg == nil {
-		return errors.New("postgres not configured")
-	}
 	userID = strings.TrimSpace(userID)
 	sessionID = strings.TrimSpace(sessionID)
 	if userID == "" || sessionID == "" {
@@ -714,7 +688,7 @@ func (s *Engine) MarkSessionAuthenticatedWithMethods(ctx context.Context, userID
 // RevokeSessionByIDForUser revokes a session by id ensuring it belongs to the
 // user; an unknown or revoked session is left as it is.
 func (s *Engine) RevokeSessionByIDForUser(ctx context.Context, userID, sessionID string) error {
-	if s.pg == nil || !isUUID(sessionID) {
+	if !isUUID(sessionID) {
 		return nil
 	}
 	reason := authflow.SessionRevokeReasonFrom(ctx)
@@ -736,9 +710,6 @@ func (s *Engine) RevokeSessionByIDForUser(ctx context.Context, userID, sessionID
 // RevokeIssuerSessions revokes the user's refresh sessions on this issuer only,
 // optionally keeping one: a user's own "sign out my other sessions" here.
 func (s *Engine) RevokeIssuerSessions(ctx context.Context, userID string, keepSessionID *string) error {
-	if s.pg == nil {
-		return nil
-	}
 	reason := authflow.SessionRevokeReasonFrom(ctx)
 	if reason == nil {
 		v := string(authflow.SessionRevokeReasonUserRevokeAll)

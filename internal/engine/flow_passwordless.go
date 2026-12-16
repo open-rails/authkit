@@ -66,12 +66,6 @@ func (s *Engine) StartPasswordless(ctx context.Context, req authflow.Passwordles
 	if s == nil || !config.Mounted(s.cfg, iam.RoutePasswordless) {
 		return authflow.PasswordlessStartResult{}, errmodel.ErrPasswordlessDisabled
 	}
-	if s.pg == nil {
-		return authflow.PasswordlessStartResult{}, s.requirePG()
-	}
-	if !s.useEphemeralStore() {
-		return authflow.PasswordlessStartResult{}, authflow.ErrProofUnverifiable
-	}
 	channel, identifier, err := normalizePasswordlessIdentifier(req.Identifier)
 	if err != nil {
 		return authflow.PasswordlessStartResult{}, err
@@ -192,9 +186,6 @@ func (s *Engine) StartPasswordless(ctx context.Context, req authflow.Passwordles
 func (s *Engine) PasswordlessLogin(ctx context.Context, in authflow.PasswordlessLoginInput) (authflow.LoginOutcome, error) {
 	if s == nil || !config.Mounted(s.cfg, iam.RoutePasswordless) {
 		return authflow.LoginOutcome{}, errmodel.ErrPasswordlessDisabled
-	}
-	if !s.useEphemeralStore() {
-		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
 	}
 	var rec passwordlessChallenge
 	var ok bool

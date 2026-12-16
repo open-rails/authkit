@@ -16,38 +16,36 @@ import (
 )
 
 func (s *Engine) applyDeps(d config.Deps) error {
-	if d.Postgres != nil {
-		pool, err := schemaPool(d.Postgres, s.dbSchema())
+	pool, err := schemaPool(d.Postgres, s.dbSchema())
+	if err != nil {
+		return err
+	}
+	s.pg = pool
+	s.q = db.New(pool)
+	s.readPG = pool
+	s.readQ = s.q
+	if d.PostgresRead != nil {
+		readPool, err := schemaPool(d.PostgresRead, s.dbSchema())
 		if err != nil {
 			return err
 		}
-		s.pg = pool
-		s.q = db.New(pool)
-		s.readPG = pool
-		s.readQ = s.q
-		if d.PostgresRead != nil {
-			readPool, err := schemaPool(d.PostgresRead, s.dbSchema())
-			if err != nil {
-				return err
-			}
-			s.readPG = readPool
-			s.readQ = db.New(readPool)
-		}
-		// Flows read and claim ephemeral state while holding a transaction's
-		// connection. A separate small pool keeps those single statements from
-		// waiting on connections held by the transactions waiting on them.
-		ephemeralPool, err := schemaPool(d.Postgres, s.dbSchema(), func(c *pgxpool.Config) {
-			c.MaxConns = max(2, c.MaxConns/4)
-			c.MinConns = 0
-			c.MaxConnIdleTime = time.Minute
-		})
-		if err != nil {
-			return err
-		}
-		s.ephemeral = &ephemeralKV{pool: ephemeralPool, q: db.New(ephemeralPool), tenant: s.tenantID}
-		if d.PostgresSession != nil {
-			s.session = d.PostgresSession.Copy()
-		}
+		s.readPG = readPool
+		s.readQ = db.New(readPool)
+	}
+	// Flows read and claim ephemeral state while holding a transaction's
+	// connection. A separate small pool keeps those single statements from
+	// waiting on connections held by the transactions waiting on them.
+	ephemeralPool, err := schemaPool(d.Postgres, s.dbSchema(), func(c *pgxpool.Config) {
+		c.MaxConns = max(2, c.MaxConns/4)
+		c.MinConns = 0
+		c.MaxConnIdleTime = time.Minute
+	})
+	if err != nil {
+		return err
+	}
+	s.ephemeral = &ephemeralKV{pool: ephemeralPool, q: db.New(ephemeralPool), tenant: s.tenantID}
+	if d.PostgresSession != nil {
+		s.session = d.PostgresSession.Copy()
 	}
 	s.redis = d.Redis
 	s.replays = dpop.NewReplays(d.Redis, d.Replays, s.log)

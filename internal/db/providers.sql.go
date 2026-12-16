@@ -443,23 +443,38 @@ func (q *Queries) UserProvidersDeleteByUser(ctx context.Context, userID string) 
 }
 
 const userProvidersLinked = `-- name: UserProvidersLinked :many
-SELECT provider_slug::text AS provider_slug, email_at_provider, created_at
+SELECT issuer,
+       COALESCE(provider_slug::text, '') AS provider_slug,
+       subject,
+       email_at_provider,
+       created_at,
+       verified_at,
+       COALESCE(profile, '{}'::jsonb)::text AS profile
 FROM user_providers
 WHERE user_id = $1::uuid
-  AND provider_slug IS NOT NULL
-  AND verified_at IS NOT NULL
+  AND ((provider_slug IS NOT NULL AND verified_at IS NOT NULL) OR issuer = $2::text)
 ORDER BY provider_slug, created_at
 `
 
-type UserProvidersLinkedRow struct {
-	ProviderSlug    string
-	EmailAtProvider *string
-	CreatedAt       time.Time
+type UserProvidersLinkedParams struct {
+	UserID       string
+	SolanaIssuer string
 }
 
-// The account's verified provider links, with the email each provider reported.
-func (q *Queries) UserProvidersLinked(ctx context.Context, userID string) ([]UserProvidersLinkedRow, error) {
-	rows, err := q.db.Query(ctx, userProvidersLinked, userID)
+type UserProvidersLinkedRow struct {
+	Issuer          string
+	ProviderSlug    *string
+	Subject         string
+	EmailAtProvider *string
+	CreatedAt       time.Time
+	VerifiedAt      *time.Time
+	Profile         string
+}
+
+// The account's verified provider links plus any link for the Solana issuer
+// so UserProfile reads user_providers once.
+func (q *Queries) UserProvidersLinked(ctx context.Context, arg UserProvidersLinkedParams) ([]UserProvidersLinkedRow, error) {
+	rows, err := q.db.Query(ctx, userProvidersLinked, arg.UserID, arg.SolanaIssuer)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +482,15 @@ func (q *Queries) UserProvidersLinked(ctx context.Context, userID string) ([]Use
 	var items []UserProvidersLinkedRow
 	for rows.Next() {
 		var i UserProvidersLinkedRow
-		if err := rows.Scan(&i.ProviderSlug, &i.EmailAtProvider, &i.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&i.Issuer,
+			&i.ProviderSlug,
+			&i.Subject,
+			&i.EmailAtProvider,
+			&i.CreatedAt,
+			&i.VerifiedAt,
+			&i.Profile,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

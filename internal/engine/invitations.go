@@ -182,9 +182,6 @@ func (s *Engine) ListInvitations(ctx context.Context, ref iam.GroupRef, p iam.Pa
 	if err != nil {
 		return iam.ListPage[iam.Invitation]{}, err
 	}
-	if err := s.requirePG(); err != nil {
-		return iam.ListPage[iam.Invitation]{}, err
-	}
 	after, err := idCursor(p)
 	if err != nil {
 		return iam.ListPage[iam.Invitation]{}, err

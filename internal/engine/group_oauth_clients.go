@@ -245,9 +245,6 @@ func (s *Engine) CreateGroupOAuthClient(ctx context.Context, who auth.Identity, 
 
 // GroupOAuthClients returns ref's clients, oldest first.
 func (s *Engine) GroupOAuthClients(ctx context.Context, ref iam.GroupRef) ([]iam.OAuthClient, error) {
-	if err := s.requirePG(); err != nil {
-		return nil, err
-	}
 	st := s.groupStore()
 	g, err := s.viewGroup(ctx, st, ref)
 	if err != nil {
@@ -266,9 +263,6 @@ func (s *Engine) GroupOAuthClients(ctx context.Context, ref iam.GroupRef) ([]iam
 
 // GroupOAuthClient returns one of ref's clients.
 func (s *Engine) GroupOAuthClient(ctx context.Context, ref iam.GroupRef, clientID string) (iam.OAuthClient, error) {
-	if err := s.requirePG(); err != nil {
-		return iam.OAuthClient{}, err
-	}
 	g, err := s.viewGroup(ctx, s.groupStore(), ref)
 	if err != nil {
 		return iam.OAuthClient{}, err
@@ -428,7 +422,7 @@ func (s *Engine) OAuthClient(ctx context.Context, clientID string) (authflow.OAu
 	if c, ok := config.FindOAuthClient(s.cfg.AuthorizationServer, clientID); ok {
 		return authflow.OAuthClient{OAuthClientConfig: c}, true, nil
 	}
-	if !config.GroupClientsEnabled(s.cfg.AuthorizationServer) || !strings.HasPrefix(clientID, config.GroupClientIDPrefix) || s.pg == nil {
+	if !config.GroupClientsEnabled(s.cfg.AuthorizationServer) || !strings.HasPrefix(clientID, config.GroupClientIDPrefix) {
 		return authflow.OAuthClient{}, false, nil
 	}
 	row, err := s.q.GroupOAuthClientLive(ctx, clientID)
@@ -476,7 +470,7 @@ func (s *Engine) groupClient(row db.GroupOauthClient) authflow.OAuthClient {
 // OAuthClientOrigin reports whether a live group client redirects to
 // origin, so a browser client there may call the token endpoint.
 func (s *Engine) OAuthClientOrigin(ctx context.Context, origin string) (bool, error) {
-	if !config.GroupClientsEnabled(s.cfg.AuthorizationServer) || s.pg == nil {
+	if !config.GroupClientsEnabled(s.cfg.AuthorizationServer) {
 		return false, nil
 	}
 	return s.q.GroupOAuthClientRedirectOrigin(ctx, origin)

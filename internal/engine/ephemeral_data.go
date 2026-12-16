@@ -67,18 +67,12 @@ type passkeyCeremonyData struct {
 // DeletePendingRegistrationByEmail removes a pending email registration for the
 // given email, if one exists. No-op when none exists.
 func (s *Engine) DeletePendingRegistrationByEmail(ctx context.Context, email string) error {
-	if !s.useEphemeralStore() {
-		return nil
-	}
 	return s.deletePendingChangeByTarget(ctx, kindRegisterEmail, email)
 }
 
 // DeletePendingPhoneRegistrationByPhone removes a pending phone registration for
 // the given phone, if one exists. No-op when none exists.
 func (s *Engine) DeletePendingPhoneRegistrationByPhone(ctx context.Context, phone string) error {
-	if !s.useEphemeralStore() {
-		return nil
-	}
 	return s.deletePendingChangeByTarget(ctx, kindRegisterPhone, phone)
 }
 
@@ -97,9 +91,6 @@ func phoneVerificationKey(purpose, phone string) string {
 // storePhoneVerification issues one verification record per (purpose, phone),
 // superseding any outstanding one. linkHash may be empty for code-only purposes.
 func (s *Engine) storePhoneVerification(ctx context.Context, purpose, phone, userID, codeHash, linkHash string, ttl time.Duration) error {
-	if err := s.requirePG(); err != nil {
-		return err
-	}
 	if ttl <= 0 {
 		ttl = defaultPhoneVerificationTTL
 	}

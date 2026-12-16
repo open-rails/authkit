@@ -16,9 +16,6 @@ func (s *Engine) Recipients(ctx context.Context, ids []string) (map[string]messa
 	if _, err := s.tenantID(ctx); err != nil {
 		return out, err
 	}
-	if err := s.requirePG(); err != nil {
-		return out, err
-	}
 	valid := make([]string, 0, len(ids))
 	for _, id := range ids {
 		if id, ok := canonicalUUID(id); ok {

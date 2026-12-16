@@ -72,7 +72,7 @@ func (s *Engine) messageLanguage(ctx context.Context, preferred string) string {
 // userLanguage is messageLanguage for an account's stored preference.
 func (s *Engine) userLanguage(ctx context.Context, userID string) string {
 	preferred := ""
-	if s.pg != nil && userID != "" {
+	if userID != "" {
 		preferred, _ = s.q.UserPreferredLanguage(ctx, userID)
 	}
 	return s.messageLanguage(ctx, preferred)
@@ -80,7 +80,7 @@ func (s *Engine) userLanguage(ctx context.Context, userID string) string {
 
 // username is userID's username for a message's fields, "" when it has none.
 func (s *Engine) username(ctx context.Context, userID string) string {
-	if s.pg == nil || userID == "" {
+	if userID == "" {
 		return ""
 	}
 	u, err := s.getUserByID(ctx, userID)

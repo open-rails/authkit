@@ -31,10 +31,8 @@ func (s *Engine) degrade(problem error) {
 // (its own since Start, or the host's fleet bound to RiverJobs), and a signing
 // engine holds an active key. Optional dependencies never fail it (Probes).
 func (s *Engine) Ready(ctx context.Context) error {
-	if s.pg != nil {
-		if err := s.pg.Ping(ctx); err != nil {
-			return fmt.Errorf("authkit: postgres: %w", err)
-		}
+	if err := s.pg.Ping(ctx); err != nil {
+		return fmt.Errorf("authkit: postgres: %w", err)
 	}
 	if err := s.riverReady(); err != nil {
 		return err
@@ -132,28 +130,26 @@ func (s *Engine) pruneStaleIssuers(ctx context.Context) {
 	now := s.nowTime()
 	if rs := s.resource; rs != nil {
 		rs.evictIdle(now)
-		if s.pg != nil {
-			if issuers := rs.registeredIssuers(); len(issuers) > 0 {
-				trimmed := make([]string, 0, len(issuers))
+		if issuers := rs.registeredIssuers(); len(issuers) > 0 {
+			trimmed := make([]string, 0, len(issuers))
+			for _, iss := range issuers {
+				if t := strings.TrimSpace(iss); t != "" {
+					trimmed = append(trimmed, t)
+				}
+			}
+			live := map[string]bool{}
+			var err error
+			if len(trimmed) > 0 {
+				var rows []string
+				rows, err = s.q.RemoteApplicationLiveIssuers(ctx, trimmed)
+				for _, iss := range rows {
+					live[iss] = true
+				}
+			}
+			if err == nil {
 				for _, iss := range issuers {
-					if t := strings.TrimSpace(iss); t != "" {
-						trimmed = append(trimmed, t)
-					}
-				}
-				live := map[string]bool{}
-				var err error
-				if len(trimmed) > 0 {
-					var rows []string
-					rows, err = s.q.RemoteApplicationLiveIssuers(ctx, trimmed)
-					for _, iss := range rows {
-						live[iss] = true
-					}
-				}
-				if err == nil {
-					for _, iss := range issuers {
-						if t := strings.TrimSpace(iss); t == "" || !live[t] {
-							s.evictIssuerKeys(iss)
-						}
+					if t := strings.TrimSpace(iss); t == "" || !live[t] {
+						s.evictIssuerKeys(iss)
 					}
 				}
 			}
@@ -161,18 +157,16 @@ func (s *Engine) pruneStaleIssuers(ctx context.Context) {
 	}
 	if cv := s.existingClientAssertionVerifier(); cv != nil {
 		cv.evictIdle(now)
-		if s.pg != nil {
-			if cids := cv.registeredIDs(); len(cids) > 0 {
-				rows, err := s.q.GroupOAuthClientLiveIDs(ctx, cids)
-				if err == nil {
-					live := make(map[string]bool, len(rows))
-					for _, cid := range rows {
-						live[cid] = true
-					}
-					for _, cid := range cids {
-						if !live[cid] {
-							s.evictClientAssertion(cid)
-						}
+		if cids := cv.registeredIDs(); len(cids) > 0 {
+			rows, err := s.q.GroupOAuthClientLiveIDs(ctx, cids)
+			if err == nil {
+				live := make(map[string]bool, len(rows))
+				for _, cid := range rows {
+					live[cid] = true
+				}
+				for _, cid := range cids {
+					if !live[cid] {
+						s.evictClientAssertion(cid)
 					}
 				}
 			}

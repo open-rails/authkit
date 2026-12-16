@@ -84,9 +84,6 @@ func (s *Engine) requireTenantUser(ctx context.Context, q *db.Queries, userID st
 	if !isUUID(userID) {
 		return iam.ErrUserNotFound
 	}
-	if err := s.requirePG(); err != nil {
-		return err
-	}
 	_, err := q.TenantUserByID(ctx, db.TenantUserByIDParams{TenantID: s.tenantKey(ctx), ID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return iam.ErrUserNotFound
@@ -131,9 +128,6 @@ func (s *Engine) Tenant(ctx context.Context, id iam.TenantID) (iam.Tenant, error
 	if id.IsZero() {
 		return iam.Tenant{}, iam.ErrTenantRequired
 	}
-	if err := s.requirePG(); err != nil {
-		return iam.Tenant{}, err
-	}
 	return tenantRow(s.q.TenantByID(ctx, id.String()))
 }
 
@@ -149,9 +143,6 @@ func (s *Engine) CreateTenant(ctx context.Context, tenant iam.Tenant) error {
 	}
 	slug := iam.NormalizeTenantSlug(tenant.Slug)
 	if err := iam.ValidateTenantSlug(slug); err != nil {
-		return err
-	}
-	if err := s.requirePG(); err != nil {
 		return err
 	}
 	err := s.withAuthorityMutation(ctx, iam.SystemIdentity(), func(st *permissionGroupStore) error {
@@ -193,9 +184,6 @@ func (s *Engine) RenameTenant(ctx context.Context, id iam.TenantID, slug string)
 	}
 	slug = iam.NormalizeTenantSlug(slug)
 	if err := iam.ValidateTenantSlug(slug); err != nil {
-		return iam.Tenant{}, err
-	}
-	if err := s.requirePG(); err != nil {
 		return iam.Tenant{}, err
 	}
 	// Acquire the schema-scoped slug advisory locks in sorted order BEFORE
@@ -262,9 +250,6 @@ func (s *Engine) ResolveTenant(ctx context.Context, slug string) (iam.Tenant, er
 	slug = iam.NormalizeTenantSlug(slug)
 	if err := iam.ValidateTenantSlug(slug); err != nil {
 		return iam.Tenant{}, iam.ErrTenantNotFound
-	}
-	if err := s.requirePG(); err != nil {
-		return iam.Tenant{}, err
 	}
 	return tenantRow(s.q.TenantBySlugOrAlias(ctx, slug))
 }
@@ -340,9 +325,6 @@ func (s *Engine) extractTenantActorClaim(verified auth.Verified) (tenantActorCla
 func (s *Engine) ResolveTenantActor(ctx context.Context, verified auth.Verified) (iam.TenantActor, error) {
 	if verified == nil {
 		return iam.TenantActor{}, auth.ErrUnauthenticated
-	}
-	if err := s.requirePG(); err != nil {
-		return iam.TenantActor{}, err
 	}
 	claim, err := s.extractTenantActorClaim(verified)
 	if err != nil {

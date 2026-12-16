@@ -70,9 +70,6 @@ const riverPoolConns = 5
 // initRiver builds the insert-only producer and records RiverSchema as this
 // issuer's account-lifecycle fleet. It starts nothing: Start runs the jobs.
 func (s *Engine) initRiver(ctx context.Context, host *pgxpool.Pool) error {
-	if s.pg == nil {
-		return nil
-	}
 	producer, err := river.NewClient(riverpgxv5.New(s.pg), s.riverConfig(s.cfg.Database.RiverSchema))
 	if err != nil {
 		return fmt.Errorf("authkit: construct River producer: %w", err)

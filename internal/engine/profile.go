@@ -8,12 +8,16 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
+	"github.com/open-rails/authkit/internal/db"
+	"github.com/open-rails/authkit/internal/naming"
+	"github.com/open-rails/authkit/internal/reqmemo"
 )
 
 // UserProfile builds the caller's profile. Errors: the user row is missing
@@ -24,35 +28,72 @@ func (s *Engine) UserProfile(ctx context.Context, in authflow.ProfileInput) (aut
 	if err != nil || u == nil {
 		return authflow.UserProfile{}, stageErr("load_user", errOrUnauthorized(err))
 	}
-	var rootRole *iam.Role
-	if held, err := s.rootRoles(ctx, []string{u.ID}); err == nil && !held[u.ID].IsZero() {
-		role := held[u.ID]
-		rootRole = &role
-	}
 	user := publicUser(u, time.Now())
 	if user.Username == "" {
 		user.Username = strings.TrimSpace(in.ClaimsUsername)
 	}
-	hasPassword, err := s.HasPassword(ctx, u.ID)
-	if err != nil {
-		return authflow.UserProfile{}, stageErr("load_password", err)
+	solanaIssuer := s.solanaIssuer()
+
+	var (
+		wg           sync.WaitGroup
+		rootRole     *iam.Role
+		hasPassword  bool
+		passErr      error
+		links        []db.UserProvidersLinkedRow
+		linksErr     error
+		namingState  naming.State
+		entitlements []string
+	)
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		if held, err := s.rootRoles(ctx, []string{u.ID}); err == nil && !held[u.ID].IsZero() {
+			role := held[u.ID]
+			rootRole = &role
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		hasPassword, passErr = s.HasPassword(ctx, u.ID)
+	}()
+	go func() {
+		defer wg.Done()
+		links, linksErr = s.q.UserProvidersLinked(ctx, db.UserProvidersLinkedParams{
+			UserID:       u.ID,
+			SolanaIssuer: solanaIssuer,
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		// A naming lookup failure leaves the zero state rather than failing the profile.
+		namingState, _ = s.userNamingState(ctx, u.ID, u.LastRenamedAt)
+	}()
+	go func() {
+		defer wg.Done()
+		entitlements = s.listEntitlements(ctx, u.ID)
+	}()
+	wg.Wait()
+
+	if passErr != nil {
+		return authflow.UserProfile{}, stageErr("load_password", passErr)
 	}
-	solanaWallet, _ := s.getSolanaLinkedAccount(ctx, u.ID)
-	links, err := s.q.UserProvidersLinked(ctx, u.ID)
-	if err != nil {
-		return authflow.UserProfile{}, stageErr("load_providers", err)
+	if linksErr != nil {
+		return authflow.UserProfile{}, stageErr("load_providers", linksErr)
 	}
 	providers := make([]authflow.LinkedProvider, 0, len(links))
+	var solanaWallet *authflow.SolanaLinkedAccount
 	for _, link := range links {
-		providers = append(providers, authflow.LinkedProvider{Provider: link.ProviderSlug, Email: link.EmailAtProvider, LinkedAt: link.CreatedAt})
+		if slug := deref(link.ProviderSlug); slug != "" && link.VerifiedAt != nil {
+			providers = append(providers, authflow.LinkedProvider{Provider: slug, Email: link.EmailAtProvider, LinkedAt: link.CreatedAt})
+		}
+		if solanaWallet == nil && link.Issuer == solanaIssuer {
+			solanaWallet = s.projectSolanaLinkedAccount(ctx, u.ID, link.Subject, link.VerifiedAt, link.Profile)
+		}
 	}
-	// A naming lookup failure leaves the zero state rather than failing the
-	// profile.
-	namingState, _ := s.userNamingState(ctx, u.ID, u.LastRenamedAt)
 	return authflow.UserProfile{
 		User:         user,
 		RootRole:     rootRole,
-		Entitlements: s.listEntitlements(ctx, u.ID),
+		Entitlements: entitlements,
 		HasPassword:  hasPassword,
 		Providers:    providers,
 		SolanaWallet: solanaWallet,
@@ -81,19 +122,28 @@ func (s *Engine) UserSecurity(ctx context.Context, in authflow.ProfileInput) (au
 	if err != nil {
 		return authflow.UserSecurity{}, stageErr("load_2fa", err)
 	}
-	methods, err := s.stepUpMethods(ctx, in.UserID, settings)
+	memo := reqmemo.From(ctx)
+	required, hit := memo.MFA(in.UserID)
+	if !hit {
+		required, err = s.userRequiresMFA(ctx, s.pg, in.UserID)
+		if err != nil {
+			return authflow.UserSecurity{}, stageErr("load_mfa_policy", err)
+		}
+		memo.SetMFA(in.UserID, required)
+	}
+	methods, hasRPPasskey, err := s.stepUpMethodsWith(ctx, in.UserID, settings, required)
 	if err != nil {
 		return authflow.UserSecurity{}, stageErr("load_step_up_methods", err)
 	}
-	required, err := s.userRequiresMFA(ctx, s.pg, in.UserID)
-	if err != nil {
-		return authflow.UserSecurity{}, stageErr("load_mfa_policy", err)
-	}
 	status := authflow.NewTwoFactorStatus(settings, s.TwoFactorMethods())
 	status.Required = required
-	status.PasskeysEnrolled, err = s.holdsAnyPasskey(ctx, s.pg, in.UserID)
-	if err != nil {
-		return authflow.UserSecurity{}, stageErr("load_passkeys", err)
+	if hasRPPasskey {
+		status.PasskeysEnrolled = true
+	} else {
+		status.PasskeysEnrolled, err = s.holdsAnyPasskey(ctx, s.pg, in.UserID)
+		if err != nil {
+			return authflow.UserSecurity{}, stageErr("load_passkeys", err)
+		}
 	}
 	return authflow.UserSecurity{
 		FreshAuth:     fresh,

@@ -70,9 +70,6 @@ func (s *Engine) ApplyBootstrapManifest(ctx context.Context, manifest iam.Bootst
 	if err := noOptions("ApplyBootstrapManifest", options); err != nil {
 		return iam.BootstrapResult{}, err
 	}
-	if err := s.requirePG(); err != nil {
-		return iam.BootstrapResult{}, err
-	}
 	// The manifest is the host's declaration: its applications may be on a
 	// private network.
 	if err := validateBootstrapManifest(manifest, true); err != nil {

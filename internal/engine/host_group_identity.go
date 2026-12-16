@@ -19,9 +19,6 @@ import (
 // Group reads one group, a soft-deleted one included, with DeletedAt set.
 // Absence, or another tenant's group in a tenant view, is ErrGroupNotFound.
 func (s *Engine) Group(ctx context.Context, ref iam.GroupRef) (iam.Group, error) {
-	if err := s.requirePG(); err != nil {
-		return iam.Group{}, err
-	}
 	st := s.groupStore()
 	id := ref.ID()
 	if ref.IsRoot() {
@@ -43,18 +40,12 @@ func (s *Engine) Group(ctx context.Context, ref iam.GroupRef) (iam.Group, error)
 
 // RootGroupID is the root group's id.
 func (s *Engine) RootGroupID(ctx context.Context) (string, error) {
-	if err := s.requirePG(); err != nil {
-		return "", err
-	}
 	return s.rootGroup(ctx, s.groupStore())
 }
 
 // Groups reads many groups by id, soft-deleted ones included. Unknown ids,
 // and other tenants' groups in a tenant view, are absent.
 func (s *Engine) Groups(ctx context.Context, ids []string) (map[string]iam.Group, error) {
-	if err := s.requirePG(); err != nil {
-		return nil, err
-	}
 	groups, err := s.groupStore().groupsByID(ctx, ids)
 	for id, g := range groups {
 		if !inView(ctx, g.Persona, g.TenantID) {
@@ -69,9 +60,6 @@ func (s *Engine) Groups(ctx context.Context, ids []string) (map[string]iam.Group
 // with no owner that counts toward the last-owner rule (requireRemainingOwner).
 func (s *Engine) ListGroups(ctx context.Context, q iam.GroupQuery) (iam.ListPage[iam.Group], error) {
 	var out iam.ListPage[iam.Group]
-	if err := s.requirePG(); err != nil {
-		return out, err
-	}
 	persona := q.Persona
 	if _, ok := s.groupSchemaOrDefault().Persona(persona); !persona.IsZero() && (!ok || persona == iam.RootPersona()) {
 		return out, fmt.Errorf("unknown group persona %q: %w", persona, iam.ErrUnknownGroupPersona)
@@ -110,9 +98,6 @@ func (s *Engine) ListGroupMembers(ctx context.Context, ref iam.GroupRef, q iam.M
 	var out iam.ListPage[iam.GroupMember]
 	host, err := hostTx("ListGroupMembers", opts)
 	if err != nil {
-		return out, err
-	}
-	if err := s.requirePG(); err != nil {
 		return out, err
 	}
 	if host == nil {
@@ -234,9 +219,6 @@ func (s *Engine) listGroupMembers(ctx context.Context, st *permissionGroupStore,
 // by persona, then id; in a tenant view, root and its tenant's.
 func (s *Engine) ListMemberships(ctx context.Context, subject iam.Subject, p iam.PageRequest) (iam.ListPage[iam.Membership], error) {
 	var out iam.ListPage[iam.Membership]
-	if err := s.requirePG(); err != nil {
-		return out, err
-	}
 	subject.ID = strings.TrimSpace(subject.ID)
 	if validSubject(subject) != nil {
 		return out, nil

@@ -137,17 +137,16 @@ func (a *Authenticator) authenticate(ctx context.Context, token string, r *http.
 		}
 		reqmemo.From(ctx).SetMFA(cl.UserID, required)
 		if required {
-			if a.s.pg == nil {
-				if !cl.MFAEnrolled {
-					return verify.Claims{}, iam.ErrTwoFAEnrollmentRequired
-				}
-				return verify.Claims{}, errTwoFARequired
+			enrolled, err := a.s.policyMFAEnrolled(ctx, a.s.pg, cl.UserID)
+			if err != nil {
+				return verify.Claims{}, errmodel.Internal("verify MFA state", err)
 			}
-			status, err := a.s.mfaStatus(ctx, cl.UserID)
-			if gate := a.s.requireSessionMFAStateWith(ctx, cl.UserID, cl.AMR, status, err); gate != nil {
-				if errmodel.As(gate) == nil {
-					return verify.Claims{}, errmodel.Internal("verify MFA state", gate)
-				}
+			if gate := evaluateMFAPolicy(mfaPolicyState{
+				TwoFactorEnabled: true,
+				Required:         true,
+				PolicyEnrolled:   enrolled,
+				AuthMethods:      cl.AMR,
+			}).err(); gate != nil {
 				return verify.Claims{}, gate
 			}
 		}
@@ -178,7 +177,7 @@ func (a *Authenticator) credential(ctx context.Context, token string, r *http.Re
 	if err == nil && !a.local(cl.Issuer) {
 		return verify.Claims{}, errmodel.E(errmodel.CodeBadIssuer)
 	}
-	if err == nil && cl.IsUser() && cl.TenantID == "" && a.s.pg != nil {
+	if err == nil && cl.IsUser() && cl.TenantID == "" {
 		// Old signed sessions carry no tenant claim. Adopt them only after
 		// live ownership matches the deployment's explicit legacy directory;
 		// never use a request's selected target as this fallback.

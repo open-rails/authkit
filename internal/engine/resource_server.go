@@ -441,9 +441,6 @@ func (rs *resourceServer) ownToken(ctx context.Context, cl *verify.Claims) (app 
 // userTokenStands rechecks an already registered client's native user session.
 // It performs no issuer registration, key retrieval or signature verification.
 func (rs *resourceServer) userTokenStands(ctx context.Context, cl verify.Claims) error {
-	if err := rs.s.requirePG(); err != nil {
-		return err
-	}
 	ref := iam.SessionRef{SessionID: cl.SessionID, DeviceKeyID: cl.DeviceKeyID}
 	if ref.IsZero() {
 		return iam.ErrSessionRevoked

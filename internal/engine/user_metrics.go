@@ -76,9 +76,6 @@ func pgDate(t time.Time) pgtype.Date { return pgtype.Date{Time: t, Valid: true} 
 // markActive records userID active today, once per process and day. A
 // failure is logged, never the request's: the next request tries again.
 func (s *Engine) markActive(ctx context.Context, tenantID, userID string) {
-	if s.pg == nil {
-		return
-	}
 	today := utcDate(s.nowTime())
 	if s.activity.has(today, userID) {
 		return
@@ -112,9 +109,6 @@ func (s *Engine) pruneUserActivity(ctx context.Context) error {
 func (s *Engine) UserMetrics(ctx context.Context, q iam.UserMetricsQuery) (iam.UserMetrics, error) {
 	tenant, err := s.tenantID(ctx)
 	if err != nil {
-		return iam.UserMetrics{}, err
-	}
-	if err := s.requirePG(); err != nil {
 		return iam.UserMetrics{}, err
 	}
 	last := utcDate(s.nowTime())

@@ -415,9 +415,6 @@ func (s *Engine) EndOAuthSession(ctx context.Context, in authflow.OAuthEndSessio
 // stands, or a session that no longer satisfies live MFA policy: every grant on
 // a sign-in needs all three.
 func (s *Engine) requireOAuthSignIn(ctx context.Context, userID, sessionID string) error {
-	if err := s.requirePG(); err != nil {
-		return err
-	}
 	if userID == "" || sessionID == "" {
 		return iam.ErrSessionRevoked
 	}

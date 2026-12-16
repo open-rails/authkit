@@ -97,9 +97,6 @@ func (s *Engine) releaseDeletedNames(ctx context.Context, q db.DBTX, id, name st
 
 // resolveUsername resolves current names and unexpired aliases directly to UUID.
 func (s *Engine) resolveUsername(ctx context.Context, q *db.Queries, name string) (iam.NameResolution, error) {
-	if err := s.requirePG(); err != nil {
-		return iam.NameResolution{}, err
-	}
 	row, err := q.ResolveUsername(ctx, db.ResolveUsernameParams{TenantID: s.tenantKey(ctx), Key: naming.Key(name), AtTime: s.namingNow()})
 	return iam.NameResolution{ID: row.ID, CanonicalName: row.CanonicalName, IsAlias: row.IsAlias, AliasExpiresAt: row.ExpiresAt}, err
 }
@@ -126,9 +123,6 @@ func (s *Engine) checkUsername(ctx context.Context, q *db.Queries, name string) 
 	if err := naming.Validate(name); err != nil {
 		return err
 	}
-	if err := s.requirePG(); err != nil {
-		return err
-	}
 	taken, err := q.NameClaimTaken(ctx, db.NameClaimTakenParams{TenantID: s.tenantKey(ctx), Key: naming.Key(name), AtTime: s.namingNow()})
 	if err != nil {
 		return err
@@ -149,9 +143,6 @@ func (s *Engine) admitName(ctx context.Context, request iam.NameAdmissionRequest
 	return nil
 }
 func (s *Engine) UserNamingState(ctx context.Context, id string) (naming.State, error) {
-	if err := s.requirePG(); err != nil {
-		return naming.State{}, err
-	}
 	last, err := s.q.UserLastRenamedAt(ctx, id)
 	if err != nil {
 		return naming.State{}, err
@@ -160,9 +151,6 @@ func (s *Engine) UserNamingState(ctx context.Context, id string) (naming.State, 
 }
 
 func (s *Engine) userNamingState(ctx context.Context, id string, lastRenamedAt *time.Time) (naming.State, error) {
-	if err := s.requirePG(); err != nil {
-		return naming.State{}, err
-	}
 	now := s.namingNow()
 	state := naming.NewState(lastRenamedAt, now)
 	aliases, err := s.q.NameClaimAliasesByUser(ctx, db.NameClaimAliasesByUserParams{TenantID: s.tenantKey(ctx), OwnerID: id, AtTime: now})

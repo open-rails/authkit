@@ -41,9 +41,6 @@ func (s *Engine) withAuthorityMutation(ctx context.Context, a auth.Identity, app
 // host's own writes. A refused change rolls back to the savepoint and leaves
 // host usable.
 func (s *Engine) withAuthorityMutationIn(ctx context.Context, a auth.Identity, host pgx.Tx, apply func(*permissionGroupStore) error) error {
-	if err := s.requirePG(); err != nil {
-		return err
-	}
 	var tx pgx.Tx
 	var err error
 	if host == nil {
