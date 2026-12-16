@@ -39,6 +39,18 @@ type DirectPermissionChecker interface {
 	CanDirect(ctx context.Context, identity auth.Identity, ref iam.GroupRef, perm iam.Perm) (bool, error)
 }
 
+// BatchPermissionChecker evaluates multiple (group, permission) checks in one
+// batched authority read (*authkit.Client implements it).
+type BatchPermissionChecker interface {
+	CanBatch(ctx context.Context, identity auth.Identity, checks []iam.PermissionCheck) ([]bool, error)
+}
+
+// ScopeLister lists the live group IDs where an identity directly holds any
+// role assignment (*authkit.Client implements it).
+type ScopeLister interface {
+	AssignedGroupIDs(ctx context.Context, identity auth.Identity) ([]string, error)
+}
+
 // SessionChecker checks the sign-in behind verified claims live;
 // *authkit.Client is one. Both return nil or the error to answer:
 // iam.ErrSessionRevoked, forbidden for a credential that carries no sign-in,
@@ -281,10 +293,62 @@ func RequireAnyPermission(a Authority, reqs ...PermissionRequirement) func(http.
 	}
 	required := Required(a)
 	log := authorityLogger(a)
+	batcher, hasBatch := a.(BatchPermissionChecker)
 	return func(next http.Handler) http.Handler {
 		return required(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			identity, _ := IdentityFromContext(r.Context())
 			if _, bound := iam.StateOf(identity); !bound {
+				iam.WriteError(w, errmodel.E(errmodel.CodeForbidden))
+				return
+			}
+			if hasBatch && len(checked) > 1 {
+				ctxGroup, hasCtxGroup := r.Context().Value(groupKey{}).(iam.GroupRef)
+				hasCtxGroup = hasCtxGroup && !ctxGroup.IsZero()
+				checks := make([]iam.PermissionCheck, 0, len(checked))
+				missingIdx := -1
+				for i, req := range checked {
+					ref := req.Group
+					if ref.IsZero() {
+						if !hasCtxGroup {
+							missingIdx = i
+							break
+						}
+						ref = ctxGroup
+					}
+					checks = append(checks, iam.PermissionCheck{Group: ref, Permission: req.Permission})
+				}
+				if len(checks) > 0 {
+					results, err := batcher.CanBatch(r.Context(), identity, checks)
+					switch {
+					case errors.Is(err, iam.ErrSessionRevoked):
+						iam.WriteError(w, err)
+						return
+					case err != nil:
+						if e := errmodel.As(err); e != nil && e.Status() < 500 {
+							iam.WriteError(w, err)
+							return
+						}
+						log.ErrorContext(r.Context(), "authkit: RequireAnyPermission check failed", "error", err)
+						iam.WriteError(w, errmodel.E(errmodel.CodeInternalError))
+						return
+					}
+					for _, allowed := range results {
+						if allowed {
+							next.ServeHTTP(w, r)
+							return
+						}
+					}
+				}
+				if missingIdx >= 0 {
+					route := r.Pattern
+					if route == "" {
+						route = r.Method + " " + r.URL.Path
+					}
+					log.ErrorContext(r.Context(), "authkit: RequireAnyPermission found no group on the request; attach one with verify.WithGroup or the adapter's SetGroup before it, or set PermissionRequirement.Group",
+						"permission", checked[missingIdx].Permission.String(), "route", route)
+					iam.WriteError(w, errmodel.E(errmodel.CodeInternalError))
+					return
+				}
 				iam.WriteError(w, errmodel.E(errmodel.CodeForbidden))
 				return
 			}

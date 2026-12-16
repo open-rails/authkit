@@ -45,11 +45,31 @@ func (s *Engine) resolveGroup(ctx context.Context, st *permissionGroupStore, ref
 	case !isUUID(ref.ID()):
 		return groupTarget{}, iam.ErrGroupNotFound
 	}
+	if persona, tenantText, found, ok := st.memo.Group(ref.ID()); ok {
+		if !found {
+			return groupTarget{}, iam.ErrGroupNotFound
+		}
+		var tenant iam.TenantID
+		if tenantText != "" {
+			tenant, _ = iam.ParseTenantID(tenantText)
+		}
+		return groupTarget{ID: ref.ID(), Persona: ident.Persona(persona), TenantID: tenant}, nil
+	}
 	g, err := db.New(st.q).AuthorityGroup(ctx, ref.ID())
 	if errors.Is(err, pgx.ErrNoRows) {
+		st.memo.SetGroup(ref.ID(), "", "", false)
 		return groupTarget{}, iam.ErrGroupNotFound
 	}
-	return groupTargetOf(g), err
+	if err != nil {
+		return groupTarget{}, err
+	}
+	target := groupTargetOf(g)
+	tenantText := ""
+	if !target.TenantID.IsZero() {
+		tenantText = target.TenantID.String()
+	}
+	st.memo.SetGroup(target.ID, target.Persona.String(), tenantText, true)
+	return target, nil
 }
 
 // viewGroup is resolveGroup for a host's group read: in a tenant view,
@@ -301,11 +321,7 @@ func (s *Engine) apiKeyAuthority(ctx context.Context, st *permissionGroupStore, 
 
 // subjectGrants is the subject's walk-up union of grants in gid.
 func (s *Engine) subjectGrants(ctx context.Context, st *permissionGroupStore, subject iam.Subject, gid string) ([]string, error) {
-	asg, err := st.WalkAssignments(ctx, gid, subject)
-	if err != nil {
-		return nil, err
-	}
-	return s.groupSchemaOrDefault().ResolveGrants(gid, asg), nil
+	return st.GrantsOnGroup(ctx, s.groupSchemaOrDefault(), subject, gid)
 }
 
 // requireRoleCover is rule COVER for a role in g.

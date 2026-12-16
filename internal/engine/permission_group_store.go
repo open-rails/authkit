@@ -333,22 +333,83 @@ func (st *permissionGroupStore) OwnerCount(ctx context.Context, groupID string) 
 // like `root:*` are returned verbatim, not expanded. Targets granting nothing
 // are absent. Latent assignments of deleted or banned accounts are included.
 func (st *permissionGroupStore) GrantsOnGroups(ctx context.Context, schema *rbac.Schema, subject iam.Subject, groupIDs []string) (map[string][]string, error) {
-	byGroup, err := st.readAssignmentsForGroups(ctx, groupIDs, subject)
+	return st.grantsOnGroups(ctx, schema, subject, groupIDs, false)
+}
+
+func (st *permissionGroupStore) directGrantsOnGroups(ctx context.Context, schema *rbac.Schema, subject iam.Subject, groupIDs []string) (map[string][]string, error) {
+	return st.grantsOnGroups(ctx, schema, subject, groupIDs, true)
+}
+
+func (st *permissionGroupStore) grantsOnGroups(ctx context.Context, schema *rbac.Schema, subject iam.Subject, groupIDs []string, direct bool) (map[string][]string, error) {
+	ids := groupBatchIDs(groupIDs)
+	out := make(map[string][]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var missing []string
+	kind := string(subject.Kind)
+	for _, gid := range ids {
+		if grants, hit := st.memo.Grants(kind, subject.ID, gid, direct); hit {
+			if len(grants) > 0 {
+				out[gid] = grants
+			}
+			continue
+		}
+		missing = append(missing, gid)
+	}
+	if len(missing) == 0 {
+		return out, nil
+	}
+	byGroup, err := st.readAssignmentsForGroups(ctx, missing, subject)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string][]string, len(byGroup))
-	for gid, assignments := range byGroup {
-		if grants := schema.ResolveGrants(gid, assignments); len(grants) > 0 {
-			out[gid] = grants
+	for _, gid := range missing {
+		assignments := byGroup[gid]
+		effective := schema.ResolveGrants(gid, assignments)
+		directGrants := resolveDirectGrants(schema, gid, assignments)
+		st.memo.SetGrants(kind, subject.ID, gid, effective, directGrants)
+		selected := effective
+		if direct {
+			selected = directGrants
+		}
+		if len(selected) > 0 {
+			out[gid] = selected
 		}
 	}
 	return out, nil
 }
 
+func resolveDirectGrants(schema *rbac.Schema, gid string, assignments []rbac.Assignment) []string {
+	if len(assignments) == 0 {
+		return nil
+	}
+	var local []rbac.Assignment
+	for _, a := range assignments {
+		if a.PermissionGroupID == gid {
+			local = append(local, a)
+		}
+	}
+	if len(local) == 0 {
+		return nil
+	}
+	return schema.ResolveGrants(gid, local)
+}
+
 // GrantsOnGroup is GrantsOnGroups for one group; no grants is an empty slice.
 func (st *permissionGroupStore) GrantsOnGroup(ctx context.Context, schema *rbac.Schema, subject iam.Subject, groupID string) ([]string, error) {
 	grants, err := st.GrantsOnGroups(ctx, schema, subject, []string{groupID})
+	if err != nil {
+		return nil, err
+	}
+	if g := grants[groupID]; g != nil {
+		return g, nil
+	}
+	return []string{}, nil
+}
+
+func (st *permissionGroupStore) directGrantsOnGroup(ctx context.Context, schema *rbac.Schema, subject iam.Subject, groupID string) ([]string, error) {
+	grants, err := st.directGrantsOnGroups(ctx, schema, subject, []string{groupID})
 	if err != nil {
 		return nil, err
 	}

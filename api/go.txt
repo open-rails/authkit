@@ -31,9 +31,11 @@ pkg authkit, method (*AgreementsClient) UserAcceptances(context.Context, string)
 pkg authkit, method (*Client) APIBase() string
 pkg authkit, method (*Client) APIKeys() *APIKeysClient
 pkg authkit, method (*Client) Agreements() *AgreementsClient
+pkg authkit, method (*Client) AssignedGroupIDs(context.Context, auth.Identity) ([]string, error)
 pkg authkit, method (*Client) AuthenticateRequest(context.Context, *http.Request) (auth.Verified, error)
 pkg authkit, method (*Client) Authenticator() auth.Authenticator
 pkg authkit, method (*Client) Can(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error)
+pkg authkit, method (*Client) CanBatch(context.Context, auth.Identity, []iam.PermissionCheck) ([]bool, error)
 pkg authkit, method (*Client) CanDirect(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error)
 pkg authkit, method (*Client) CheckCredential(context.Context, verify.Claims) error
 pkg authkit, method (*Client) CheckRecentSignIn(context.Context, verify.Claims) error
@@ -144,9 +146,11 @@ pkg authkit, method (*SessionsClient) Revoke(context.Context, auth.Identity, str
 pkg authkit, method (*SessionsClient) RevokeAll(context.Context, auth.Identity, string) (iam.AccountSessionRevocation, error)
 pkg authkit, method (*TenantClient) APIKeys() *APIKeysClient
 pkg authkit, method (*TenantClient) Agreements() *AgreementsClient
+pkg authkit, method (*TenantClient) AssignedGroupIDs(context.Context, auth.Identity) ([]string, error)
 pkg authkit, method (*TenantClient) AuthenticateRequest(context.Context, *http.Request) (auth.Verified, error)
 pkg authkit, method (*TenantClient) Authenticator() auth.Authenticator
 pkg authkit, method (*TenantClient) Can(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error)
+pkg authkit, method (*TenantClient) CanBatch(context.Context, auth.Identity, []iam.PermissionCheck) ([]bool, error)
 pkg authkit, method (*TenantClient) CanDirect(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error)
 pkg authkit, method (*TenantClient) CheckCredential(context.Context, verify.Claims) error
 pkg authkit, method (*TenantClient) CheckRecentSignIn(context.Context, verify.Claims) error
@@ -228,9 +232,11 @@ pkg authkit, method (*UsersClient) ResolveUsername(context.Context, string) (iam
 pkg authkit, method (*UsersClient) Restore(context.Context, auth.Identity, []string) ([]iam.OpResult, error)
 pkg authkit, method (*UsersClient) Unban(context.Context, auth.Identity, string) error
 pkg authkit, method (*UsersClient) Update(context.Context, auth.Identity, string, iam.UserUpdate) (iam.User, error)
+pkg authkit, method (*Verifier) AssignedGroupIDs(context.Context, auth.Identity) ([]string, error)
 pkg authkit, method (*Verifier) AuthenticateRequest(context.Context, *http.Request) (auth.Verified, error)
 pkg authkit, method (*Verifier) Authenticator() auth.Authenticator
 pkg authkit, method (*Verifier) Can(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error)
+pkg authkit, method (*Verifier) CanBatch(context.Context, auth.Identity, []iam.PermissionCheck) ([]bool, error)
 pkg authkit, method (*Verifier) CanDirect(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error)
 pkg authkit, method (*Verifier) CheckCredential(context.Context, verify.Claims) error
 pkg authkit, method (*Verifier) CheckRecentSignIn(context.Context, verify.Claims) error
@@ -360,6 +366,8 @@ pkg authkit/auth, type Asserted interface
 pkg authkit/auth, type Asserted interface, Asserted() bool
 pkg authkit/auth, type Authenticator interface
 pkg authkit/auth, type Authenticator interface, Authenticate(*http.Request) (Verified, error)
+pkg authkit/auth, type BatchPermissionChecker interface
+pkg authkit/auth, type BatchPermissionChecker interface, CanBatch(context.Context, []PermissionCheck) ([]bool, error)
 pkg authkit/auth, type Bound interface
 pkg authkit/auth, type Bound interface, BoundScope() Scope
 pkg authkit/auth, type Challenge struct
@@ -393,6 +401,10 @@ pkg authkit/auth, type Invoker struct, ID string
 pkg authkit/auth, type Invoker struct, Issuer string
 pkg authkit/auth, type PermissionCatalog interface
 pkg authkit/auth, type PermissionCatalog interface, KnownPermission(string) bool
+pkg authkit/auth, type PermissionCheck struct
+pkg authkit/auth, type PermissionCheck struct, Direct bool
+pkg authkit/auth, type PermissionCheck struct, Permission string
+pkg authkit/auth, type PermissionCheck struct, Scope Scope
 pkg authkit/auth, type PermissionChecker interface
 pkg authkit/auth, type PermissionChecker interface, Can(context.Context, Scope, string) (bool, error)
 pkg authkit/auth, type RecentSignInChecker interface
@@ -406,6 +418,8 @@ pkg authkit/auth, type Root interface, RootScope(context.Context) (Scope, error)
 pkg authkit/auth, type Scope struct
 pkg authkit/auth, type Scope struct, Authority string
 pkg authkit/auth, type Scope struct, ID string
+pkg authkit/auth, type ScopeLister interface
+pkg authkit/auth, type ScopeLister interface, AssignedScopes(context.Context) ([]Scope, error)
 pkg authkit/auth, type SubjectKind string
 pkg authkit/auth, type Verified interface
 pkg authkit/auth, type Verified interface, Identity() Identity
@@ -1369,6 +1383,10 @@ pkg authkit/iam, type PasswordHash struct
 pkg authkit/iam, type PasswordHash struct, Algo HashAlgo `json:"algo" yaml:"algo"`
 pkg authkit/iam, type PasswordHash struct, Hash string `json:"hash" yaml:"hash"`
 pkg authkit/iam, type Perm struct
+pkg authkit/iam, type PermissionCheck struct
+pkg authkit/iam, type PermissionCheck struct, Direct bool
+pkg authkit/iam, type PermissionCheck struct, Group GroupRef
+pkg authkit/iam, type PermissionCheck struct, Permission Perm
 pkg authkit/iam, type Persona struct
 pkg authkit/iam, type PersonalAccessToken struct
 pkg authkit/iam, type PersonalAccessToken struct, CreatedAt time.Time `json:"created_at"`
@@ -1832,6 +1850,8 @@ pkg authkit/verify, type Authority interface, CheckRecentSignIn(context.Context,
 pkg authkit/verify, type Authority interface, CheckSession(context.Context, Claims) error
 pkg authkit/verify, type Authority interface, KnownPermission(iam.Perm) bool
 pkg authkit/verify, type Authority interface, VerifyRequest(*http.Request) (Claims, error)
+pkg authkit/verify, type BatchPermissionChecker interface
+pkg authkit/verify, type BatchPermissionChecker interface, CanBatch(context.Context, auth.Identity, []iam.PermissionCheck) ([]bool, error)
 pkg authkit/verify, type Claims struct
 pkg authkit/verify, type Claims struct, ACR string
 pkg authkit/verify, type Claims struct, AMR []string
@@ -1903,6 +1923,8 @@ pkg authkit/verify, type PermissionScope struct, GroupID string
 pkg authkit/verify, type PermissionScope struct, Persona iam.Persona
 pkg authkit/verify, type ReplayStore interface
 pkg authkit/verify, type ReplayStore interface, Claim(context.Context, string, time.Duration) (bool, error)
+pkg authkit/verify, type ScopeLister interface
+pkg authkit/verify, type ScopeLister interface, AssignedGroupIDs(context.Context, auth.Identity) ([]string, error)
 pkg authkit/verify, type SessionChecker interface
 pkg authkit/verify, type SessionChecker interface, CheckRecentSignIn(context.Context, Claims) error
 pkg authkit/verify, type SessionChecker interface, CheckSession(context.Context, Claims) error

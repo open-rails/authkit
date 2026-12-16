@@ -138,6 +138,8 @@ type resourceVerified struct {
 var (
 	_ auth.PermissionChecker       = resourceVerified{}
 	_ auth.DirectPermissionChecker = resourceVerified{}
+	_ auth.BatchPermissionChecker  = resourceVerified{}
+	_ auth.ScopeLister             = resourceVerified{}
 	_ auth.RecentSignInChecker     = resourceVerified{}
 	_ auth.Bound                   = resourceVerified{}
 	_ auth.Asserted                = resourceVerified{}
@@ -172,6 +174,107 @@ func (v resourceVerified) Can(ctx context.Context, scope auth.Scope, permission 
 // CanDirect is Can restricted to assignments in scope itself.
 func (v resourceVerified) CanDirect(ctx context.Context, scope auth.Scope, permission string) (bool, error) {
 	return v.can(ctx, scope, permission, true)
+}
+
+// CanBatch evaluates multiple (Scope, Permission, Direct) checks in one batched
+// authority read, preserving resourceVerified's bound-scope and root rules.
+func (v resourceVerified) CanBatch(ctx context.Context, checks []auth.PermissionCheck) ([]bool, error) {
+	if !v.access.Claims.ValidUntil.IsZero() && time.Now().After(v.access.Claims.ValidUntil) {
+		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrExpired, iam.ErrTokenExpired)
+	}
+	out := make([]bool, len(checks))
+	if len(checks) == 0 {
+		return out, nil
+	}
+	who, ok := v.authority()
+	if !ok {
+		return out, nil
+	}
+	var rootID string
+	var iamChecks []iam.PermissionCheck
+	var indices []int
+	for i, c := range checks {
+		if c.Scope.ID == "" || c.Permission == "" || c.Scope.Authority != v.issuer {
+			continue
+		}
+		perm := ident.Perm(c.Permission)
+		if v.bound != (auth.Scope{}) && c.Scope != v.bound {
+			if v.access.ExchangedGroup == "" || perm.Persona() != iam.RootPersona() {
+				continue
+			}
+			if rootID == "" {
+				var err error
+				rootID, err = v.s.RootGroupID(ctx)
+				if err != nil {
+					return nil, errors.Join(auth.ErrUnavailable, err)
+				}
+			}
+			if c.Scope.ID != rootID {
+				continue
+			}
+		}
+		if !v.s.KnownPermission(perm) {
+			continue
+		}
+		iamChecks = append(iamChecks, iam.PermissionCheck{
+			Group:      iam.GroupByID(c.Scope.ID),
+			Permission: perm,
+			Direct:     c.Direct,
+		})
+		indices = append(indices, i)
+	}
+	if len(iamChecks) == 0 {
+		return out, nil
+	}
+	results, err := v.s.CanBatch(reqmemo.With(ctx, v.memo), who, iamChecks)
+	switch {
+	case errors.Is(err, iam.ErrSessionRevoked):
+		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrRevoked, err)
+	case err != nil:
+		return nil, errors.Join(auth.ErrUnavailable, err)
+	}
+	for j, idx := range indices {
+		out[idx] = results[j]
+	}
+	return out, nil
+}
+
+// AssignedScopes returns the live scopes where this resource token's live
+// authority directly holds a role assignment (respecting bound scopes).
+func (v resourceVerified) AssignedScopes(ctx context.Context) ([]auth.Scope, error) {
+	if !v.access.Claims.ValidUntil.IsZero() && time.Now().After(v.access.Claims.ValidUntil) {
+		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrExpired, iam.ErrTokenExpired)
+	}
+	who, ok := v.authority()
+	if !ok {
+		return nil, nil
+	}
+	ids, err := v.s.AssignedGroupIDs(reqmemo.With(ctx, v.memo), who)
+	switch {
+	case errors.Is(err, iam.ErrSessionRevoked):
+		return nil, errors.Join(auth.ErrUnauthenticated, auth.ErrRevoked, err)
+	case err != nil:
+		return nil, errors.Join(auth.ErrUnavailable, err)
+	}
+	var rootID string
+	if v.bound != (auth.Scope{}) && v.access.ExchangedGroup != "" {
+		rootID, err = v.s.RootGroupID(ctx)
+		if err != nil {
+			return nil, errors.Join(auth.ErrUnavailable, err)
+		}
+	}
+	scopes := make([]auth.Scope, 0, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		sc := auth.Scope{Authority: v.issuer, ID: id}
+		if v.bound != (auth.Scope{}) && sc != v.bound && (rootID == "" || id != rootID) {
+			continue
+		}
+		scopes = append(scopes, sc)
+	}
+	return scopes, nil
 }
 
 func (v resourceVerified) can(ctx context.Context, scope auth.Scope, permission string, direct bool) (bool, error) {

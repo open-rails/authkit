@@ -298,6 +298,60 @@ func TestRequireAnyPermissionBehavior(t *testing.T) {
 			t.Fatalf("status = %d, want 403", rec.Code)
 		}
 	})
+
+	t.Run("uses BatchPermissionChecker in one call across multiple scopes", func(t *testing.T) {
+		batchCalls := 0
+		canCalls := 0
+		var gotChecks []iam.PermissionCheck
+		a := &stubBatchAuthority{
+			stubAuthority: stubAuthority{
+				known: map[iam.Perm]bool{pAdmin: true, pRead: true},
+				cl:    nativeUserClaims(),
+				canFn: func(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error) {
+					canCalls++
+					return false, nil
+				},
+			},
+			batchFn: func(_ context.Context, _ auth.Identity, checks []iam.PermissionCheck) ([]bool, error) {
+				batchCalls++
+				gotChecks = append([]iam.PermissionCheck(nil), checks...)
+				res := make([]bool, len(checks))
+				res[len(res)-1] = true
+				return res, nil
+			},
+		}
+		mw := verify.RequireAnyPermission(a,
+			verify.PermissionRequirement{Group: iam.RootGroup(), Permission: pAdmin},
+			verify.PermissionRequirement{Permission: pRead},
+		)
+		ran := false
+		req := httptest.NewRequest(http.MethodGet, "/orders", nil)
+		req = req.WithContext(verify.WithGroup(req.Context(), groupA))
+		rec := httptest.NewRecorder()
+		mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ran = true
+			w.WriteHeader(http.StatusNoContent)
+		})).ServeHTTP(rec, req)
+
+		if !ran || rec.Code != http.StatusNoContent {
+			t.Fatalf("ran=%v code=%d, want true / 204", ran, rec.Code)
+		}
+		if batchCalls != 1 || canCalls != 0 {
+			t.Fatalf("batchCalls=%d canCalls=%d, want 1/0", batchCalls, canCalls)
+		}
+		if len(gotChecks) != 2 || gotChecks[0].Group != iam.RootGroup() || gotChecks[1].Group != groupA {
+			t.Fatalf("gotChecks = %+v", gotChecks)
+		}
+	})
+}
+
+type stubBatchAuthority struct {
+	stubAuthority
+	batchFn func(ctx context.Context, identity auth.Identity, checks []iam.PermissionCheck) ([]bool, error)
+}
+
+func (s *stubBatchAuthority) CanBatch(ctx context.Context, identity auth.Identity, checks []iam.PermissionCheck) ([]bool, error) {
+	return s.batchFn(ctx, identity, checks)
 }
 
 type stubVerified struct{ id auth.Identity }

@@ -6,6 +6,7 @@ package reqmemo
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 )
@@ -66,13 +67,42 @@ type MFACheck struct {
 	Required bool
 }
 
-// Memo is a concurrency-safe per-request cache of liveness and MFA-policy reads.
+type mfaEnrolledCheck struct {
+	userID   string
+	enrolled bool
+	at       time.Time
+}
+
+type grantsKey struct {
+	subjectKind string
+	subjectID   string
+	groupID     string
+}
+
+type grantsEntry struct {
+	effective []string
+	direct    []string
+	at        time.Time
+}
+
+type groupEntry struct {
+	persona  string
+	tenantID string
+	found    bool
+	at       time.Time
+}
+
+// Memo is a concurrency-safe per-request cache of liveness, group metadata,
+// resolved grants, and MFA-policy reads.
 type Memo struct {
-	mu        sync.Mutex
-	session   *SessionCheck
-	sessionAt time.Time
-	mfa       *MFACheck
-	mfaAt     time.Time
+	mu          sync.Mutex
+	session     *SessionCheck
+	sessionAt   time.Time
+	mfa         *MFACheck
+	mfaAt       time.Time
+	mfaEnrolled *mfaEnrolledCheck
+	grants      map[grantsKey]grantsEntry
+	groups      map[string]groupEntry
 }
 
 // New returns an empty per-request memo.
@@ -168,6 +198,95 @@ func (m *Memo) MFA(userID string) (bool, bool) {
 	return m.mfa.Required, true
 }
 
+// SetMFAEnrolled stores a completed policyMFAEnrolled check for userID on m.
+func (m *Memo) SetMFAEnrolled(userID string, enrolled bool) {
+	if m == nil {
+		return
+	}
+	now := time.Now()
+	m.mu.Lock()
+	m.mfaEnrolled = &mfaEnrolledCheck{userID: userID, enrolled: enrolled, at: now}
+	m.mu.Unlock()
+}
+
+// MFAEnrolled returns a fresh memoized policyMFAEnrolled result for userID.
+func (m *Memo) MFAEnrolled(userID string) (bool, bool) {
+	if m == nil {
+		return false, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.mfaEnrolled == nil || time.Since(m.mfaEnrolled.at) > MaxAge || m.mfaEnrolled.userID != userID {
+		return false, false
+	}
+	return m.mfaEnrolled.enrolled, true
+}
+
+// SetGrants stores resolved effective and direct grants for (subject, groupID) on m.
+func (m *Memo) SetGrants(subjectKind, subjectID, groupID string, effective, direct []string) {
+	if m == nil || groupID == "" {
+		return
+	}
+	entry := grantsEntry{
+		effective: slices.Clone(effective),
+		direct:    slices.Clone(direct),
+		at:        time.Now(),
+	}
+	k := grantsKey{subjectKind: subjectKind, subjectID: subjectID, groupID: groupID}
+	m.mu.Lock()
+	if m.grants == nil {
+		m.grants = make(map[grantsKey]grantsEntry)
+	}
+	m.grants[k] = entry
+	m.mu.Unlock()
+}
+
+// Grants returns fresh memoized effective or direct grants for (subject, groupID).
+func (m *Memo) Grants(subjectKind, subjectID, groupID string, direct bool) ([]string, bool) {
+	if m == nil || groupID == "" {
+		return nil, false
+	}
+	k := grantsKey{subjectKind: subjectKind, subjectID: subjectID, groupID: groupID}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.grants[k]
+	if !ok || time.Since(e.at) > MaxAge {
+		return nil, false
+	}
+	if direct {
+		return slices.Clone(e.direct), true
+	}
+	return slices.Clone(e.effective), true
+}
+
+// SetGroup stores resolved live group metadata (or not-found) for groupID on m.
+func (m *Memo) SetGroup(groupID, persona, tenantID string, found bool) {
+	if m == nil || groupID == "" {
+		return
+	}
+	entry := groupEntry{persona: persona, tenantID: tenantID, found: found, at: time.Now()}
+	m.mu.Lock()
+	if m.groups == nil {
+		m.groups = make(map[string]groupEntry)
+	}
+	m.groups[groupID] = entry
+	m.mu.Unlock()
+}
+
+// Group returns fresh memoized live group metadata for groupID.
+func (m *Memo) Group(groupID string) (persona, tenantID string, found, ok bool) {
+	if m == nil || groupID == "" {
+		return "", "", false, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.groups[groupID]
+	if !ok || time.Since(e.at) > MaxAge {
+		return "", "", false, false
+	}
+	return e.persona, e.tenantID, e.found, true
+}
+
 // Invalidate clears any memoized entries so subsequent checks hit storage live.
 func (m *Memo) Invalidate() {
 	if m == nil {
@@ -178,5 +297,8 @@ func (m *Memo) Invalidate() {
 	m.sessionAt = time.Time{}
 	m.mfa = nil
 	m.mfaAt = time.Time{}
+	m.mfaEnrolled = nil
+	m.grants = nil
+	m.groups = nil
 	m.mu.Unlock()
 }

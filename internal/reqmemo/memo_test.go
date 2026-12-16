@@ -35,6 +35,23 @@ func TestMemoExpiresAndInvalidates(t *testing.T) {
 
 	m.SetSession(SessionCheck{UserID: "u1", SessionID: "s1", Usable: true, SignedIn: true})
 	m.SetMFA("u1", true)
+	m.SetMFAEnrolled("u1", true)
+	m.SetGrants("user", "u1", "g1", []string{"app:read", "root:read"}, []string{"app:read"})
+	m.SetGroup("g1", "app", "t1", true)
+
+	if enrolled, ok := m.MFAEnrolled("u1"); !ok || !enrolled {
+		t.Fatalf("expected fresh MFAEnrolled hit, got (%v, %v)", enrolled, ok)
+	}
+	if eff, ok := m.Grants("user", "u1", "g1", false); !ok || len(eff) != 2 {
+		t.Fatalf("expected effective grants hit, got (%v, %v)", eff, ok)
+	}
+	if dir, ok := m.Grants("user", "u1", "g1", true); !ok || len(dir) != 1 || dir[0] != "app:read" {
+		t.Fatalf("expected direct grants hit, got (%v, %v)", dir, ok)
+	}
+	if persona, tenant, found, ok := m.Group("g1"); !ok || !found || persona != "app" || tenant != "t1" {
+		t.Fatalf("expected group hit, got (%q, %q, %v, %v)", persona, tenant, found, ok)
+	}
+
 	m.Invalidate()
 
 	if _, ok := m.Session("u1", "s1", ""); ok {
@@ -42,5 +59,14 @@ func TestMemoExpiresAndInvalidates(t *testing.T) {
 	}
 	if _, ok := m.MFA("u1"); ok {
 		t.Fatal("expected invalidated MFA memo miss")
+	}
+	if _, ok := m.MFAEnrolled("u1"); ok {
+		t.Fatal("expected invalidated MFAEnrolled memo miss")
+	}
+	if _, ok := m.Grants("user", "u1", "g1", false); ok {
+		t.Fatal("expected invalidated Grants memo miss")
+	}
+	if _, _, _, ok := m.Group("g1"); ok {
+		t.Fatal("expected invalidated Group memo miss")
 	}
 }
