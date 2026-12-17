@@ -65,44 +65,29 @@ func (s *Engine) sendRegistrationCode(ctx context.Context, rec pendingChange) (s
 // sign-up holds email, and whether any claim holds username (a pending
 // sign-up's included).
 func (s *Engine) CheckPendingRegistrationConflict(ctx context.Context, email, username string) (bool, bool, error) {
-	var emailTaken, usernameTaken bool
 	email = contact.NormalizeEmail(email)
 	username = strings.TrimSpace(username)
-	if s.pg != nil {
-		taken, err := s.q.UserEmailOrUsernameTaken(ctx, db.UserEmailOrUsernameTakenParams{TenantID: s.tenantKey(ctx), Email: email, UsernameKey: naming.Key(username), AtTime: s.namingNow()})
-		if err != nil {
-			return false, false, err
-		}
-		emailTaken, usernameTaken = taken.EmailTaken, taken.UsernameTaken
+	taken, err := s.q.UserEmailOrUsernameTaken(ctx, db.UserEmailOrUsernameTakenParams{TenantID: s.tenantKey(ctx), Email: email, UsernameKey: naming.Key(username), AtTime: s.namingNow()})
+	if err != nil {
+		return false, false, err
 	}
-
 	// Both answers are always worked out in full: one must not depend on the
 	// other, or a taken username would reveal whether the email is taken.
-	if s.useEphemeralStore() {
-		emailTaken = emailTaken || s.pendingChangeTargetTaken(ctx, kindRegisterEmail, email)
-	}
-	return emailTaken, usernameTaken, nil
+	emailTaken := taken.EmailTaken || s.pendingChangeTargetTaken(ctx, kindRegisterEmail, email)
+	return emailTaken, taken.UsernameTaken, nil
 }
 
 // CheckPhoneRegistrationConflict is CheckPendingRegistrationConflict for a
 // phone number.
 func (s *Engine) CheckPhoneRegistrationConflict(ctx context.Context, phone, username string) (bool, bool, error) {
-	var phoneTaken, usernameTaken bool
 	phone = contact.NormalizePhone(phone)
 	username = strings.TrimSpace(username)
-
-	if s.pg != nil {
-		taken, err := s.q.UserPhoneOrUsernameTaken(ctx, db.UserPhoneOrUsernameTakenParams{TenantID: s.tenantKey(ctx), Phone: phone, UsernameKey: naming.Key(username), AtTime: s.namingNow()})
-		if err != nil {
-			return false, false, err
-		}
-		phoneTaken, usernameTaken = taken.PhoneTaken, taken.UsernameTaken
+	taken, err := s.q.UserPhoneOrUsernameTaken(ctx, db.UserPhoneOrUsernameTakenParams{TenantID: s.tenantKey(ctx), Phone: phone, UsernameKey: naming.Key(username), AtTime: s.namingNow()})
+	if err != nil {
+		return false, false, err
 	}
-
-	if s.useEphemeralStore() {
-		phoneTaken = phoneTaken || s.pendingChangeTargetTaken(ctx, kindRegisterPhone, phone)
-	}
-	return phoneTaken, usernameTaken, nil
+	phoneTaken := taken.PhoneTaken || s.pendingChangeTargetTaken(ctx, kindRegisterPhone, phone)
+	return phoneTaken, taken.UsernameTaken, nil
 }
 
 // resendRegistration sends the pending sign-up for identifier another code,

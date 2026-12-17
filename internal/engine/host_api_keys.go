@@ -111,9 +111,6 @@ func (s *Engine) CreateAPIKey(ctx context.Context, a auth.Identity, ref iam.Grou
 // ListAPIKeys lists the group's keys, newest first, including revoked and
 // expired ones (terminal keys are purged after 90 days). Never the secret.
 func (s *Engine) ListAPIKeys(ctx context.Context, ref iam.GroupRef, p iam.PageRequest) (iam.ListPage[iam.APIKey], error) {
-	if err := s.requirePG(); err != nil {
-		return iam.ListPage[iam.APIKey]{}, err
-	}
 	after, err := idCursor(p)
 	if err != nil {
 		return iam.ListPage[iam.APIKey]{}, err
@@ -178,9 +175,6 @@ func (s *Engine) RevokeAPIKey(ctx context.Context, a auth.Identity, ref iam.Grou
 // change the key's authority.
 // It is verify's API-key resolver.
 func (s *Engine) ResolveAPIKey(ctx context.Context, token string) (iam.ResolvedAPIKey, error) {
-	if err := s.requirePG(); err != nil {
-		return iam.ResolvedAPIKey{}, err
-	}
 	lookupID, secret, ok := apikey.Parse(s.cfg.APIKeyPrefix, strings.TrimSpace(token))
 	if !ok {
 		return iam.ResolvedAPIKey{}, iam.ErrAPIKeyInvalid

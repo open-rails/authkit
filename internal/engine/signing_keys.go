@@ -204,7 +204,7 @@ func (s *Engine) missingRecipientAlgorithm(ctx context.Context, src keys.Source)
 	if err := missingSigningAlgorithm(s.cfg, src, true); err != nil {
 		return err
 	}
-	if !config.GroupClientsEnabled(s.cfg.AuthorizationServer) || s.pg == nil {
+	if !config.GroupClientsEnabled(s.cfg.AuthorizationServer) {
 		return nil
 	}
 	registered, err := s.q.GroupOAuthClientSigningAlgs(ctx)

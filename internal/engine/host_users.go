@@ -66,9 +66,6 @@ func deref(p *string) string {
 }
 
 func (s *Engine) getUserByEmail(ctx context.Context, email string) (*db.User, error) {
-	if s.pg == nil {
-		return nil, nil
-	}
 	r, err := s.q.UserByEmail(ctx, db.UserByEmailParams{TenantID: s.tenantKey(ctx), Email: email})
 	if err != nil {
 		return nil, err
@@ -77,9 +74,6 @@ func (s *Engine) getUserByEmail(ctx context.Context, email string) (*db.User, er
 }
 
 func (s *Engine) getUserByUsername(ctx context.Context, username string) (*db.User, error) {
-	if s.pg == nil {
-		return nil, nil
-	}
 	resolution, err := s.resolveUsername(ctx, s.q, username)
 	if err != nil {
 		return nil, err
@@ -88,9 +82,6 @@ func (s *Engine) getUserByUsername(ctx context.Context, username string) (*db.Us
 }
 
 func (s *Engine) getUserByID(ctx context.Context, id string) (*db.User, error) {
-	if s.pg == nil {
-		return nil, nil
-	}
 	r, err := s.q.TenantUserByID(ctx, db.TenantUserByIDParams{TenantID: s.tenantKey(ctx), ID: id})
 	if err != nil {
 		return nil, err
@@ -129,9 +120,6 @@ func mapUserUniqueViolation(err error) error {
 }
 
 func (s *Engine) createUser(ctx context.Context, email, username string) (*db.User, error) {
-	if s.pg == nil {
-		return nil, nil
-	}
 	username = strings.TrimSpace(username)
 	if err := naming.ValidateImport(username); err != nil {
 		return nil, err

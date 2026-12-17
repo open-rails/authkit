@@ -234,6 +234,18 @@ const ClientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bea
 // ThirdParty reports whether the client is a group's, whose users consent.
 func (c OAuthClient) ThirdParty() bool { return c.Group != nil }
 
+// AuthMethod returns the normalized token-endpoint authentication method for
+// both third-party group clients and first-party configured clients.
+func (c OAuthClient) AuthMethod() iam.OAuthClientAuthMethod {
+	if c.Group != nil {
+		return c.Group.AuthMethod
+	}
+	if config.OAuthClientConfidential(c.OAuthClientConfig) {
+		return iam.OAuthClientSecretBasic
+	}
+	return iam.OAuthClientNone
+}
+
 // RFC 9396 authorization_details bounds, as requested and as decided.
 const (
 	MaxAuthorizationDetailsBytes = 8 << 10

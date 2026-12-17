@@ -31,34 +31,17 @@ func New(ctx context.Context, cfg config.Config, deps config.Deps) (_ *Engine, e
 	if err != nil {
 		return nil, err
 	}
+	if deps.Postgres == nil {
+		return nil, errors.New("authkit: Deps.Postgres is required")
+	}
 	gs, err := config.CompileRoles(norm.Roles)
 	if err != nil {
 		return nil, err
 	}
-	dev, err := newDevelopmentKeys(norm.Issuer)
+	src, owned, signs, totpKey, err := resolveEngineKeys(norm, deps.KeySource, log)
 	if err != nil {
 		return nil, err
 	}
-	src, owned, err := engineKeySource(deps.KeySource, dev, log)
-	if err != nil {
-		return nil, err
-	}
-	// A source without signing keys only verifies.
-	signs := len(src.Signers()) > 0
-	if err := keys.Validate(src); err != nil {
-		owned.Close()
-		return nil, fmt.Errorf("authkit: signing keys: %w", err)
-	}
-	if err := missingSigningAlgorithm(norm, src, signs); err != nil {
-		owned.Close()
-		return nil, err
-	}
-	totpKey, err := totpKeyOf(src)
-	if err != nil {
-		owned.Close()
-		return nil, err
-	}
-	dev.report(log)
 	s := &Engine{
 		log:               log,
 		cfg:               norm,
@@ -82,49 +65,47 @@ func New(ctx context.Context, cfg config.Config, deps config.Deps) (_ *Engine, e
 	for _, problem := range degraded {
 		s.degrade(problem)
 	}
-	if deps.Postgres != nil {
-		if deps.PostgresSession != nil {
-			if deps.PostgresSession.ConnConfig == nil {
-				return nil, errors.New("authkit: Deps.PostgresSession has no connection settings")
-			}
-			if err := pgsession.CheckPooled(deps.Postgres); err != nil {
-				return nil, err
-			}
+	if deps.PostgresSession != nil {
+		if deps.PostgresSession.ConnConfig == nil {
+			return nil, errors.New("authkit: Deps.PostgresSession has no connection settings")
 		}
-		if err := waitForPostgres(ctx, log, deps.Postgres); err != nil {
+		if err := pgsession.CheckPooled(deps.Postgres); err != nil {
 			return nil, err
 		}
-		if deps.PostgresSession != nil {
-			if err := pgsession.CheckSearchPath(ctx, deps.Postgres, pgx.Identifier{"AuthKit_probe_" + rand.Text()}.Sanitize()+", public"); err != nil {
-				return nil, err
-			}
-		}
-		if norm.Database.SkipMigrations {
-			if err := validateMigrations(ctx, log, deps.Postgres, norm.Database); err != nil {
-				return nil, err
-			}
-		} else if err := migrateDirect(ctx, deps, func(pool *pgxpool.Pool) error {
-			return Migrate(ctx, pool, norm.Database, MigrationOptions{Tenancy: norm.Tenancy, TenantID: norm.DefaultTenantID, Logger: log})
-		}); err != nil {
+	}
+	if err := waitForPostgres(ctx, log, deps.Postgres); err != nil {
+		return nil, err
+	}
+	if deps.PostgresSession != nil {
+		if err := pgsession.CheckSearchPath(ctx, deps.Postgres, pgx.Identifier{"AuthKit_probe_" + rand.Text()}.Sanitize()+", public"); err != nil {
 			return nil, err
 		}
-		// Single-tenant, the database's one tenant is the default: settings
-		// that name no tenant get it.
-		if norm.Tenancy == config.TenancySingle {
-			id, err := soleTenant(ctx, log, deps.Postgres, norm.Database, norm.DefaultTenantID, false)
-			if err != nil {
-				return nil, err
-			}
-			if err := config.BindDefaultTenant(&norm, id); err != nil {
-				return nil, err
-			}
-			s.cfg = norm
+	}
+	if norm.Database.SkipMigrations {
+		if err := validateMigrations(ctx, log, deps.Postgres, norm.Database); err != nil {
+			return nil, err
 		}
+	} else if err := migrateDirect(ctx, deps, func(pool *pgxpool.Pool) error {
+		return Migrate(ctx, pool, norm.Database, MigrationOptions{Tenancy: norm.Tenancy, TenantID: norm.DefaultTenantID, Logger: log})
+	}); err != nil {
+		return nil, err
+	}
+	// Single-tenant, the database's one tenant is the default: settings
+	// that name no tenant get it.
+	if norm.Tenancy == config.TenancySingle {
+		id, err := soleTenant(ctx, log, deps.Postgres, norm.Database, norm.DefaultTenantID, false)
+		if err != nil {
+			return nil, err
+		}
+		if err := config.BindDefaultTenant(&norm, id); err != nil {
+			return nil, err
+		}
+		s.cfg = norm
 	}
 	if err := s.applyDeps(deps); err != nil {
 		return nil, err
 	}
-	if s.pg != nil && !norm.DefaultTenantID.IsZero() {
+	if !norm.DefaultTenantID.IsZero() {
 		if _, err := s.Tenant(ctx, norm.DefaultTenantID); err != nil {
 			return nil, fmt.Errorf("authkit: configured default tenant: %w", err)
 		}
@@ -145,10 +126,8 @@ func New(ctx context.Context, cfg config.Config, deps config.Deps) (_ *Engine, e
 	}
 	// Cache the root group's id: token mints read root roles through the
 	// caller's transaction and never resolve it themselves.
-	if s.pg != nil {
-		if _, err := s.rootGroup(ctx, s.groupStore()); err != nil {
-			return nil, err
-		}
+	if _, err := s.rootGroup(ctx, s.groupStore()); err != nil {
+		return nil, err
 	}
 	if err := s.reconcileRoleCatalog(ctx); err != nil {
 		return nil, err
@@ -216,6 +195,34 @@ func waitForPostgres(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) 
 		}
 		wait = min(2*wait, 4*time.Second)
 	}
+}
+
+func resolveEngineKeys(norm config.Config, host keys.Source, log *slog.Logger) (src keys.Source, owned *keys.FileSource, signs bool, totpKey []byte, err error) {
+	dev, err := newDevelopmentKeys(norm.Issuer)
+	if err != nil {
+		return nil, nil, false, nil, err
+	}
+	src, owned, err = engineKeySource(host, dev, log)
+	if err != nil {
+		return nil, nil, false, nil, err
+	}
+	// A source without signing keys only verifies.
+	signs = len(src.Signers()) > 0
+	if err := keys.Validate(src); err != nil {
+		owned.Close()
+		return nil, nil, false, nil, fmt.Errorf("authkit: signing keys: %w", err)
+	}
+	if err := missingSigningAlgorithm(norm, src, signs); err != nil {
+		owned.Close()
+		return nil, nil, false, nil, err
+	}
+	totpKey, err = totpKeyOf(src)
+	if err != nil {
+		owned.Close()
+		return nil, nil, false, nil, err
+	}
+	dev.report(log)
+	return src, owned, signs, totpKey, nil
 }
 
 // engineKeySource is the host's Deps.KeySource, else keys.Watch of the key

@@ -373,9 +373,6 @@ func (s *Engine) DeletePasskey(ctx context.Context, userID, id string) error {
 	if !isUUID(strings.TrimSpace(id)) {
 		return errmodel.ErrPasskeyNotFound
 	}
-	if err := s.requirePG(); err != nil {
-		return err
-	}
 	tx, err := s.beginAuthorityTransaction(ctx)
 	if err != nil {
 		return err

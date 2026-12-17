@@ -120,9 +120,6 @@ func (s *Engine) grantPermissions(ctx context.Context, m oauthMint, ceiling []st
 
 // rootAuthority is a's authority on the root group (rule IDENTITY).
 func (s *Engine) rootAuthority(ctx context.Context, a auth.Identity) (authority, error) {
-	if err := s.requirePG(); err != nil {
-		return authority{}, err
-	}
 	st := s.groupStore()
 	rootID, err := s.rootGroup(ctx, st)
 	if err != nil {

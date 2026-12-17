@@ -74,9 +74,6 @@ func (s *Engine) mintGroup(ctx context.Context, o iam.AccessTokenOptions) (strin
 	case o.Group.IsRoot():
 		return "", iam.ErrGroupNotFound
 	}
-	if err := s.requirePG(); err != nil {
-		return "", err
-	}
 	gid, ok := canonicalUUID(o.Group.ID())
 	if !ok {
 		return "", iam.ErrGroupNotFound
@@ -120,28 +117,21 @@ var authkitClaims = map[string]bool{
 func (s *Engine) mintAccessTokenWithMode(ctx context.Context, userID string, extra map[string]any, ttl time.Duration, requireSession bool) (token string, expiresAt time.Time, err error) {
 	// Keep the live-user gate even though profile fields no longer ride in the
 	// token: banned/deleted users must not receive fresh access tokens.
-	if s.pg != nil {
-		u, uErr := s.getUserByID(ctx, userID)
-		if uErr != nil {
-			return "", time.Time{}, uErr
-		}
-		if u == nil {
-			return "", time.Time{}, iam.ErrUserNotFound
-		}
-		if err := s.ensureUserAccess(ctx, u); err != nil {
-			return "", time.Time{}, err
-		}
-		var mfa *authflow.MFAStatus
-		if status, mfaErr := s.mfaStatus(ctx, userID); mfaErr == nil {
-			mfa = &status
-		}
-		return s.mintAccessTokenForUserWithAssuranceAndMode(ctx, s.q, u, mfa, extra, ttl, nil, requireSession)
+	u, uErr := s.getUserByID(ctx, userID)
+	if uErr != nil {
+		return "", time.Time{}, uErr
 	}
-	// Verify-only / pg-less engine: no live-user gate, no MFA lookup — mint from
-	// the userID alone (matches the historical s.pg == nil behavior). The synthetic
-	// row carries only the ID; mintAccessTokenForUser reads no other user field and
-	// its sid/freshness + mfa branches are already guarded by s.pg != nil / mfa != nil.
-	return s.mintAccessTokenForUserWithAssuranceAndMode(ctx, s.q, &db.User{ID: userID}, nil, extra, ttl, nil, requireSession)
+	if u == nil {
+		return "", time.Time{}, iam.ErrUserNotFound
+	}
+	if err := s.ensureUserAccess(ctx, u); err != nil {
+		return "", time.Time{}, err
+	}
+	var mfa *authflow.MFAStatus
+	if status, mfaErr := s.mfaStatus(ctx, userID); mfaErr == nil {
+		mfa = &status
+	}
+	return s.mintAccessTokenForUserWithAssuranceAndMode(ctx, s.q, u, mfa, extra, ttl, nil, requireSession)
 }
 
 // mintAccessTokenForUser mints an access token for an ALREADY-LOADED, ALREADY-GATED
@@ -219,7 +209,7 @@ func (s *Engine) mintAccessTokenForUserWithAssuranceAndMode(ctx context.Context,
 		if assurance.DeviceKeyID != "" {
 			claims["device_key_id"] = assurance.DeviceKeyID
 		}
-	} else if sid, ok := extra["sid"].(string); ok && strings.TrimSpace(sid) != "" && s.pg != nil {
+	} else if sid, ok := extra["sid"].(string); ok && strings.TrimSpace(sid) != "" {
 		freshness, freshErr := s.SessionFreshness(ctx, userID, sid, time.Now())
 		switch {
 		case freshErr == nil:

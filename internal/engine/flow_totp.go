@@ -46,9 +46,6 @@ func (s *Engine) startTOTPEnrollment(ctx context.Context, userID string) (secret
 	if _, err := aes.NewCipher(s.totpKey); err != nil {
 		return "", "", fmt.Errorf("totp secret encryption key not configured")
 	}
-	if !s.useEphemeralStore() {
-		return "", "", fmt.Errorf("ephemeral store not configured")
-	}
 	user, err := s.getUserByID(ctx, userID)
 	if err != nil {
 		return "", "", err
@@ -85,6 +82,7 @@ type totpEnrollment struct {
 	Code        string
 	MakeDefault bool
 	Mode        authflow.FactorEnrollmentMode
+	LoginProof  *loginProof
 }
 
 // enableTOTP2FA also marks provenSessionID 2FA-verified (see enable2FA).
@@ -117,7 +115,7 @@ func (s *Engine) enableTOTP2FA(ctx context.Context, in totpEnrollment, provenSes
 	}
 	return s.enable2FA(ctx, factorEnable{
 		UserID: userID, Method: "totp", TOTPSecret: pending.SealedSecret, LastTOTPStep: &step,
-		MakeDefault: in.MakeDefault, Mode: in.Mode, ProvenSessionID: provenSessionID,
+		MakeDefault: in.MakeDefault, Mode: in.Mode, ProvenSessionID: provenSessionID, LoginProof: in.LoginProof,
 	})
 }
 
@@ -250,14 +248,10 @@ func (s *Engine) decryptTOTPSecret(data []byte) (string, error) {
 func (s *Engine) sendPhone2FASetupCode(ctx context.Context, userID, phone, code string) error {
 	hash := secret.Hash(code)
 	// Store code in ephemeral store for 10 minutes, purpose: "2fa_setup"
-	if s.useEphemeralStore() {
-		if err := s.storePhoneVerification(ctx, "2fa_setup", phone, userID, hash, "", phone2FASetupTTL); err != nil {
-			return err
-		}
-		_ = s.ephemDel(ctx, keyPhone2FASetupAttempts+userID)
-	} else {
-		return fmt.Errorf("ephemeral store not configured")
+	if err := s.storePhoneVerification(ctx, "2fa_setup", phone, userID, hash, "", phone2FASetupTTL); err != nil {
+		return err
 	}
+	_ = s.ephemDel(ctx, keyPhone2FASetupAttempts+userID)
 
 	if s.sms != nil {
 		return s.sendSMS(ctx, phone, note{kind: iam.MessageVerification, purpose: purposeTwoFactorSetup, userID: userID, username: s.username(ctx, userID),
@@ -270,9 +264,6 @@ func (s *Engine) sendPhone2FASetupCode(ctx context.Context, userID, phone, code 
 // setup it keeps the code on a miss, and the attempt cap burns it
 // (ErrCodeExpired).
 func (s *Engine) verifyPhone2FASetupCode(ctx context.Context, userID, phone, code string) (bool, error) {
-	if !s.useEphemeralStore() {
-		return false, fmt.Errorf("ephemeral store not configured")
-	}
 	uid, err := s.consumePhoneVerification(ctx, "2fa_setup", phone, secret.Hash(code))
 	if err == nil && uid != userID {
 		err = authflow.ErrProofUnverifiable
@@ -309,9 +300,6 @@ type email2FASetupData struct {
 
 // sendEmail2FASetupCode proves the account mailbox before it becomes a factor.
 func (s *Engine) sendEmail2FASetupCode(ctx context.Context, userID string) (string, error) {
-	if !s.useEphemeralStore() {
-		return "", fmt.Errorf("ephemeral store not configured")
-	}
 	user, err := s.getUserByID(ctx, userID)
 	if err != nil {
 		return "", err

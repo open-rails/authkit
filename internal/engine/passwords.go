@@ -15,7 +15,7 @@ import (
 // then the account gate, so only the account's own password shows its state.
 // It mints nothing — PasswordLogin issues the session from its outcome.
 func (s *Engine) authenticatePassword(ctx context.Context, u *db.User, pass string) (int64, error) {
-	if s.pg == nil || u == nil {
+	if u == nil {
 		return 0, authflow.ErrProofUnverifiable
 	}
 	version, err := s.q.UserCredentialVersion(ctx, u.ID)
@@ -59,7 +59,7 @@ func errOrUnauthorized(err error) error {
 // and a generic unauthorized error otherwise. Callers that need to route
 // reset-required users (step-up, change-password) should use this form.
 func (s *Engine) CheckUserPassword(ctx context.Context, userID, pass string) error {
-	if s.pg == nil || strings.TrimSpace(userID) == "" {
+	if strings.TrimSpace(userID) == "" {
 		return errOrUnauthorized(nil)
 	}
 	hash, algo, err := s.verifyStoredPassword(ctx, userID, pass)

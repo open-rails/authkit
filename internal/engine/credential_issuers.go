@@ -70,9 +70,6 @@ func (s *Engine) requireCredentialRevoke(ctx context.Context, st *permissionGrou
 // catalog no longer allows and logs what it did. Other apps' catalogs are
 // theirs: they never cause a sweep here.
 func (s *Engine) reconcileRoleCatalog(ctx context.Context) error {
-	if s.pg == nil {
-		return nil
-	}
 	fingerprint := s.roleCatalogFingerprint()
 	return s.withAuthorityMutation(ctx, auth.Identity{}, func(st *permissionGroupStore) error {
 		st.reconcile = true

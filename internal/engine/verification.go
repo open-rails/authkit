@@ -14,9 +14,6 @@ import (
 
 // getUserByPhone returns a user by phone number (if any)
 func (s *Engine) getUserByPhone(ctx context.Context, phone string) (*db.User, error) {
-	if s.pg == nil {
-		return nil, nil
-	}
 	r, err := s.q.UserByPhone(ctx, db.UserByPhoneParams{TenantID: s.tenantKey(ctx), Phone: &phone})
 	if err != nil {
 		return nil, err
@@ -41,26 +38,24 @@ func (s *Engine) RequestEmailVerification(ctx context.Context, email string) (st
 
 // requestEmailVerification is RequestEmailVerification outside any quota.
 func (s *Engine) requestEmailVerification(ctx context.Context, email string) (string, error) {
-	if s.pg != nil {
-		u, err := s.getUserByEmail(ctx, email)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	u, err := s.getUserByEmail(ctx, email)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	if u != nil {
+		if err := s.renewTakenRegistration(ctx, kindRegisterEmail, email); err != nil {
 			return "", err
 		}
-		if u != nil {
-			if err := s.renewTakenRegistration(ctx, kindRegisterEmail, email); err != nil {
-				return "", err
-			}
-			if u.EmailVerified {
-				return newChallengeHandle(), nil
-			}
-			return s.sendEmailVerificationCode(ctx, u)
+		if u.EmailVerified {
+			return newChallengeHandle(), nil
 		}
+		return s.sendEmailVerificationCode(ctx, u)
 	}
 	handle, found, err := s.resendRegistration(ctx, email)
 	if found || err != nil {
 		return handle, err
 	}
-	return newChallengeHandle(), s.requirePG()
+	return newChallengeHandle(), nil
 }
 
 // sendEmailVerificationCode sends a code proving the mailbox, proven before or
@@ -89,26 +84,24 @@ func (s *Engine) RequestPhoneVerification(ctx context.Context, phone string) (st
 	if !s.admitCode(ctx, ratelimit.RLVerifyRequestIdentifier, phone) {
 		return newChallengeHandle(), nil
 	}
-	if s.pg != nil {
-		u, err := s.getUserByPhone(ctx, phone)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	u, err := s.getUserByPhone(ctx, phone)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	if u != nil {
+		if err := s.renewTakenRegistration(ctx, kindRegisterPhone, phone); err != nil {
 			return "", err
 		}
-		if u != nil {
-			if err := s.renewTakenRegistration(ctx, kindRegisterPhone, phone); err != nil {
-				return "", err
-			}
-			if u.PhoneVerified || u.PhoneNumber == nil {
-				return newChallengeHandle(), nil
-			}
-			return s.sendPhoneVerificationToUser(ctx, *u.PhoneNumber, u.ID)
+		if u.PhoneVerified || u.PhoneNumber == nil {
+			return newChallengeHandle(), nil
 		}
+		return s.sendPhoneVerificationToUser(ctx, *u.PhoneNumber, u.ID)
 	}
 	handle, found, err := s.resendRegistration(ctx, phone)
 	if found || err != nil {
 		return handle, err
 	}
-	return newChallengeHandle(), s.requirePG()
+	return newChallengeHandle(), nil
 }
 
 // sendPhoneVerificationToUser sends a code proving phone, userID's number,

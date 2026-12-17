@@ -148,9 +148,6 @@ func (s *Engine) ImportUsers(ctx context.Context, rows []iam.ImportUser, opts ia
 	if len(rows) == 0 {
 		return res, nil
 	}
-	if err := s.requirePG(); err != nil {
-		return iam.ImportResult{}, err
-	}
 	if _, err := s.tenantID(ctx); err != nil {
 		return iam.ImportResult{}, err
 	}

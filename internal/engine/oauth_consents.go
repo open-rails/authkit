@@ -117,9 +117,6 @@ func (s *Engine) OAuthConsents(ctx context.Context, userID string) ([]iam.OAuthC
 	if err := s.requireTenantUser(ctx, s.q, userID); err != nil {
 		return nil, err
 	}
-	if err := s.requirePG(); err != nil {
-		return nil, err
-	}
 	userID, ok := canonicalUUID(userID)
 	if !ok {
 		return nil, iam.ErrUserNotFound
@@ -152,9 +149,6 @@ func (s *Engine) RevokeConsent(ctx context.Context, userID, clientID string, opt
 // use, its back-channel logout is sent, and oauth_consent.revoked recorded.
 func (s *Engine) WithdrawConsent(ctx context.Context, who auth.Identity, userID, clientID string) error {
 	if err := s.requireTenantUser(ctx, s.q, userID); err != nil {
-		return err
-	}
-	if err := s.requirePG(); err != nil {
 		return err
 	}
 	userID, ok := canonicalUUID(userID)

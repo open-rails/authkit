@@ -104,6 +104,16 @@ func (v *Verifier) CanDirect(ctx context.Context, who auth.Identity, ref iam.Gro
 	return v.client.CanDirect(ctx, who, ref, perm)
 }
 
+// CanBatch is Client.CanBatch.
+func (v *Verifier) CanBatch(ctx context.Context, who auth.Identity, checks []iam.PermissionCheck) ([]bool, error) {
+	return v.client.CanBatch(ctx, who, checks)
+}
+
+// AssignedGroupIDs is Client.AssignedGroupIDs.
+func (v *Verifier) AssignedGroupIDs(ctx context.Context, who auth.Identity) ([]string, error) {
+	return v.client.AssignedGroupIDs(ctx, who)
+}
+
 // KnownPermission is Client.KnownPermission.
 func (v *Verifier) KnownPermission(perm iam.Perm) bool { return v.client.KnownPermission(perm) }
 

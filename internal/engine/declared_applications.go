@@ -26,7 +26,7 @@ import (
 // New, when it is set.
 func (s *Engine) reconcileRemoteApplications(ctx context.Context) error {
 	declared := s.cfg.RemoteApplications
-	if s.pg == nil || declared == nil {
+	if declared == nil {
 		return nil
 	}
 	apps := make([]iam.RemoteApplication, len(declared))
@@ -51,9 +51,6 @@ func survivable(err error) bool {
 func (s *Engine) DeclareRemoteApplications(ctx context.Context, ref iam.GroupRef, apps []iam.RemoteApplication, opts ...ops.Option) error {
 	host, err := hostTx("DeclareRemoteApplications", opts)
 	if err != nil {
-		return err
-	}
-	if err := s.requirePG(); err != nil {
 		return err
 	}
 	return s.declareRemoteApplications(ctx, host, ref, apps, "DeclareRemoteApplications")

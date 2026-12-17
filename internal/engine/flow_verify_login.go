@@ -37,9 +37,6 @@ const (
 // send. A send a quota withheld stores nothing and answers the handle as if
 // it went out.
 func (s *Engine) sendVerification(ctx context.Context, ch verificationChallenge, send func(code, linkToken string, expires time.Time) error) (string, error) {
-	if !s.useEphemeralStore() {
-		return "", authflow.ErrProofUnverifiable
-	}
 	if ch.UserID != "" {
 		version, err := s.q.UserCredentialVersion(ctx, ch.UserID)
 		if err != nil {
@@ -100,27 +97,52 @@ func (ch verificationChallenge) names(identifier string) bool {
 // Verification that authenticates a user returns the same MFA/session outcome
 // as password and provider login; a contact mutation returns contact_changed.
 func (s *Engine) ConfirmVerification(ctx context.Context, in authflow.VerificationInput) (authflow.LoginOutcome, error) {
-	if in.Token != "" && in.Code != "" || in.Token == "" && (in.Challenge == "" || in.Code == "") {
-		return authflow.LoginOutcome{}, authflow.ErrProofMismatch
+	ctx, ch, pending, err := s.consumeVerificationProof(ctx, in)
+	if err != nil {
+		return authflow.LoginOutcome{}, err
 	}
-	if !s.useEphemeralStore() {
-		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
+	var keep *string
+	if in.UserID == ch.UserID && in.SessionID != "" {
+		keep = &in.SessionID
+	}
+	if ch.Kind.isChange() {
+		return s.finalizeContactChangeVerification(ctx, ch, keep)
+	}
+	var account registeredAccount
+	if ch.Kind.isRegister() {
+		account, err = s.finalizeRegistrationVerification(ctx, ch, pending, in)
+	} else {
+		account, err = s.finalizeContactProofVerification(ctx, ch, in, keep)
+	}
+	if err != nil {
+		return authflow.LoginOutcome{}, err
+	}
+	method, event := "email", "email_verification"
+	if !ch.Kind.isEmail() {
+		method, event = "sms", "phone_verification"
+	}
+	return s.finishFirstFactor(ctx, loginProof{Version: account.Version, AuthenticatedAt: time.Now().UTC(), Created: ch.Kind.isRegister(), Input: loginSessionInput{UserID: account.ID, AuthMethods: []string{method}, Event: event, UserAgent: in.UserAgent, IP: in.IP}})
+}
+
+func (s *Engine) consumeVerificationProof(ctx context.Context, in authflow.VerificationInput) (context.Context, verificationChallenge, pendingChange, error) {
+	if in.Token != "" && in.Code != "" || in.Token == "" && (in.Challenge == "" || in.Code == "") {
+		return ctx, verificationChallenge{}, pendingChange{}, authflow.ErrProofMismatch
 	}
 	handle := in.Challenge
 	if in.Token != "" {
 		hash := secret.Hash(in.Token)
 		var err error
 		if ctx, err = s.proofContext(ctx, "verification-link", hash); err != nil {
-			return authflow.LoginOutcome{}, err
+			return ctx, verificationChallenge{}, pendingChange{}, err
 		}
 		var found bool
 		if handle, found, err = s.ephemGetString(ctx, keyVerificationLink+hash); err != nil || !found {
-			return authflow.LoginOutcome{}, errOrUnverifiable(err)
+			return ctx, verificationChallenge{}, pendingChange{}, errOrUnverifiable(err)
 		}
 	}
 	ch, ok, err := s.loadVerification(ctx, handle)
 	if err != nil || !ok {
-		return authflow.LoginOutcome{}, errOrUnverifiable(err)
+		return ctx, verificationChallenge{}, pendingChange{}, errOrUnverifiable(err)
 	}
 	match := in.Identifier == "" || ch.names(in.Identifier)
 	if in.Token != "" {
@@ -133,72 +155,65 @@ func (s *Engine) ConfirmVerification(ctx context.Context, in authflow.Verificati
 		if in.Token == "" && s.recordFailedAttempt(ctx, keyVerificationFailures+ch.handle, ch.Kind.defaultTTL(), maxChallengeFailures) {
 			s.deleteVerification(ctx, ch)
 		}
-		return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
+		return ctx, verificationChallenge{}, pendingChange{}, authflow.ErrProofUnverifiable
 	}
 	var pending pendingChange
 	if ch.Kind.isRegister() {
 		if pending, ok, err = s.pendingChangeByTarget(ctx, ch.Kind, ch.Target); err != nil {
-			return authflow.LoginOutcome{}, err
+			return ctx, verificationChallenge{}, pendingChange{}, err
 		}
 		if !ok || pending.ID != ch.PendingID {
 			s.deleteVerification(ctx, ch)
-			return authflow.LoginOutcome{}, authflow.ErrProofUnverifiable
+			return ctx, verificationChallenge{}, pendingChange{}, authflow.ErrProofUnverifiable
 		}
 	}
 	if err := s.claimProof(ctx, keyVerification+ch.handle, ch.expected); err != nil {
-		return authflow.LoginOutcome{}, err
+		return ctx, verificationChallenge{}, pendingChange{}, err
 	}
 	s.deleteVerification(ctx, ch)
-	var keep *string
-	if in.UserID == ch.UserID && in.SessionID != "" {
-		keep = &in.SessionID
+	return ctx, ch, pending, nil
+}
+
+func (s *Engine) finalizeRegistrationVerification(ctx context.Context, ch verificationChallenge, pending pendingChange, in authflow.VerificationInput) (registeredAccount, error) {
+	if err := s.claimPendingChange(ctx, pending); err != nil {
+		return registeredAccount{}, err
 	}
-	var account registeredAccount
-	switch {
-	case ch.Kind.isRegister():
-		if err := s.claimPendingChange(ctx, pending); err != nil {
-			return authflow.LoginOutcome{}, err
-		}
-		// The account takes the id its name is held for, and with it the hold.
-		input := newAccount{ID: pending.UserID, Username: pending.Username, PasswordHash: pending.PasswordHash, HashAlgo: "argon2id"}
-		if ch.Kind.isEmail() {
-			input.Email = pending.Target
-			input.EmailVerified = true // the delivered code/link is the proof
-		} else {
-			input.PhoneNumber = pending.Target
-			input.PhoneVerified = true
-		}
-		account, err = s.registerAccount(ctx, accountRegistration{User: input, Language: pending.PreferredLanguage, InviteToken: pending.AccountInviteToken, Agreements: pending.Agreements, IP: in.IP, UserAgent: in.UserAgent})
-		if err != nil {
-			// The proof is spent: nothing can take the hold over now.
-			if rerr := s.releasePendingName(ctx, pending); rerr != nil {
-				err = errors.Join(err, rerr)
-			}
-		}
-	case ch.Kind.isChange():
-		if _, err := s.finalizePendingChange(ctx, pendingChange{Kind: ch.Kind, Target: ch.Target, UserID: ch.UserID, Version: ch.Version}, keep); err != nil {
-			return authflow.LoginOutcome{}, err
-		}
-		return authflow.LoginOutcome{Kind: authflow.LoginContactChanged, UserID: ch.UserID}, nil
-	default:
-		channel := passwordlessChannelEmail
-		if !ch.Kind.isEmail() {
-			channel = passwordlessChannelSMS
-		}
-		var passwordVersion int64
-		if passwordVersion, err = s.spendPasswordProof(ctx, in.PasswordProof, ch.UserID); err != nil {
-			return authflow.LoginOutcome{}, err
-		}
-		account, err = s.verifyContactProofWithRecovery(ctx, ch.UserID, ch.Version, channel, ch.Target, true, keep, passwordVersion)
+	// The account takes the id its name is held for, and with it the hold.
+	input := newAccount{ID: pending.UserID, Username: pending.Username, PasswordHash: pending.PasswordHash, HashAlgo: "argon2id"}
+	if ch.Kind.isEmail() {
+		input.Email = pending.Target
+		input.EmailVerified = true // the delivered code/link is the proof
+	} else {
+		input.PhoneNumber = pending.Target
+		input.PhoneVerified = true
 	}
+	account, err := s.registerAccount(ctx, accountRegistration{User: input, Language: pending.PreferredLanguage, InviteToken: pending.AccountInviteToken, Agreements: pending.Agreements, IP: in.IP, UserAgent: in.UserAgent})
 	if err != nil {
+		// The proof is spent: nothing can take the hold over now.
+		if rerr := s.releasePendingName(ctx, pending); rerr != nil {
+			err = errors.Join(err, rerr)
+		}
+	}
+	return account, err
+}
+
+func (s *Engine) finalizeContactChangeVerification(ctx context.Context, ch verificationChallenge, keep *string) (authflow.LoginOutcome, error) {
+	if _, err := s.finalizePendingChange(ctx, pendingChange{Kind: ch.Kind, Target: ch.Target, UserID: ch.UserID, Version: ch.Version}, keep); err != nil {
 		return authflow.LoginOutcome{}, err
 	}
-	method, event := "email", "email_verification"
+	return authflow.LoginOutcome{Kind: authflow.LoginContactChanged, UserID: ch.UserID}, nil
+}
+
+func (s *Engine) finalizeContactProofVerification(ctx context.Context, ch verificationChallenge, in authflow.VerificationInput, keep *string) (registeredAccount, error) {
+	channel := passwordlessChannelEmail
 	if !ch.Kind.isEmail() {
-		method, event = "sms", "phone_verification"
+		channel = passwordlessChannelSMS
 	}
-	return s.finishFirstFactor(ctx, loginProof{Version: account.Version, AuthenticatedAt: time.Now().UTC(), Created: ch.Kind.isRegister(), Input: loginSessionInput{UserID: account.ID, AuthMethods: []string{method}, Event: event, UserAgent: in.UserAgent, IP: in.IP}})
+	passwordVersion, err := s.spendPasswordProof(ctx, in.PasswordProof, ch.UserID)
+	if err != nil {
+		return registeredAccount{}, err
+	}
+	return s.verifyContactProofWithRecovery(ctx, ch.UserID, ch.Version, channel, ch.Target, true, keep, passwordVersion)
 }
 
 func errOrUnverifiable(err error) error {

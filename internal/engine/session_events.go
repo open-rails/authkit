@@ -35,9 +35,6 @@ func (s *Engine) ListSessionEvents(ctx context.Context, userID string, q iam.Ses
 	if !ok {
 		return out, iam.ErrUserNotFound
 	}
-	if err := s.requirePG(); err != nil {
-		return out, err
-	}
 	after, err := cursor.Keys(q.Page.Cursor, 2)
 	if err != nil {
 		return out, err
@@ -77,9 +74,6 @@ func (s *Engine) ListSessionEvents(ctx context.Context, userID string, q iam.Ses
 // logSessionEvent is the single best-effort sink. No Postgres (verify-only
 // construction) means no history; an insert failure is loud but non-fatal.
 func (s *Engine) logSessionEvent(ctx context.Context, e authflow.AuthSessionEvent) {
-	if s.pg == nil {
-		return
-	}
 	occurredAt := e.OccurredAt.UTC()
 	if occurredAt.IsZero() {
 		occurredAt = time.Now().UTC()

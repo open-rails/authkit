@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -24,9 +23,6 @@ import (
 // once confirmed, and answers its challenge. A number another account holds is
 // answered alike and only its owner hears of the attempt.
 func (s *Engine) RequestPhoneChange(ctx context.Context, userID, newPhone string) (string, error) {
-	if s.pg == nil {
-		return "", fmt.Errorf("postgres not configured")
-	}
 	if err := contact.ValidatePhone(newPhone); err != nil {
 		return "", err
 	}
@@ -73,9 +69,6 @@ func (s *Engine) RequestPhoneChange(ctx context.Context, userID, newPhone string
 // not notified by AuthKit (only a security log line); a host that wants that
 // notification sends it itself.
 func (s *Engine) RequestEmailChange(ctx context.Context, userID, newEmail string) (string, error) {
-	if s.pg == nil {
-		return "", fmt.Errorf("postgres not configured")
-	}
 	if err := contact.ValidateEmail(newEmail); err != nil {
 		return "", err
 	}

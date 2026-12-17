@@ -59,9 +59,6 @@ func (s *Engine) AuthorizeSCIM(ctx context.Context, accessToken, jkt string) err
 
 // SCIMUser is the account id as a SCIM User; iam.ErrUserNotFound for none.
 func (s *Engine) SCIMUser(ctx context.Context, id string) (scim.User, error) {
-	if err := s.requirePG(); err != nil {
-		return scim.User{}, err
-	}
 	id, ok := canonicalUUID(id)
 	if !ok {
 		return scim.User{}, iam.ErrUserNotFound
@@ -80,9 +77,6 @@ func (s *Engine) SCIMUser(ctx context.Context, id string) (scim.User, error) {
 // or every account, in id order, from the 1-based startIndex.
 func (s *Engine) SCIMUsers(ctx context.Context, filter string, startIndex, count int) (scim.ListResponse[scim.User], error) {
 	out := scim.ListResponse[scim.User]{Schemas: []string{scim.SchemaListResponse}, StartIndex: max(startIndex, 1), Resources: []scim.User{}}
-	if err := s.requirePG(); err != nil {
-		return out, err
-	}
 	count = min(max(count, 0), scim.MaxResults)
 	rq := s.readQueries()
 	var rows []db.User

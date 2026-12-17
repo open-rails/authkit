@@ -19,6 +19,89 @@ import (
 
 var errTwoFARequired = errmodel.E(errmodel.CodeTwoFARequired)
 
+type mfaVerdict int
+
+const (
+	mfaAllow mfaVerdict = iota
+	mfaRequireChallenge
+	mfaRequireEnrollment
+)
+
+func (v mfaVerdict) err() error {
+	switch v {
+	case mfaRequireEnrollment:
+		return iam.ErrTwoFAEnrollmentRequired
+	case mfaRequireChallenge:
+		return errTwoFARequired
+	default:
+		return nil
+	}
+}
+
+// mfaPolicyState is the complete pure input to evaluateMFAPolicy across login,
+// session refresh, and request verification.
+type mfaPolicyState struct {
+	TwoFactorEnabled bool
+	Required         bool
+	PolicyEnrolled   bool
+	StatusEnabled    bool
+	StatusSatisfied  bool
+	AuthMethods      []string
+}
+
+// evaluateMFAPolicy is the single authoritative MFA policy decision matrix
+// shared by login continuation, refresh rotation, session checks, and request
+// authentication.
+func evaluateMFAPolicy(st mfaPolicyState) mfaVerdict {
+	if !st.TwoFactorEnabled {
+		return mfaAllow
+	}
+	// A locally verified user-verifying passkey already supplies MFA proof.
+	if hasAuthMethod(st.AuthMethods, "swk") && hasAuthMethod(st.AuthMethods, "mfa") {
+		return mfaAllow
+	}
+	if st.Required {
+		if !st.PolicyEnrolled {
+			return mfaRequireEnrollment
+		}
+		if !policyMFAProof(st.AuthMethods) {
+			return mfaRequireChallenge
+		}
+		return mfaAllow
+	}
+	if !st.StatusEnabled {
+		return mfaAllow
+	}
+	if !st.StatusSatisfied {
+		return mfaRequireEnrollment
+	}
+	if !hasAuthMethod(st.AuthMethods, "mfa") {
+		return mfaRequireChallenge
+	}
+	return mfaAllow
+}
+
+func (s *Engine) hasStrongConfiguredFactor(settings *authflow.TwoFactorSettings) bool {
+	if settings == nil {
+		return false
+	}
+	for _, f := range settings.Factors {
+		if strongFactorMethod(f.Method) && s.twoFactorMethodConfigured(iam.TwoFactorMethod(f.Method)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Engine) hasStrongConfiguredMethod(methods []string) bool {
+	for _, method := range methods {
+		if strongFactorMethod(method) && s.twoFactorMethodConfigured(iam.TwoFactorMethod(method)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Engine) mfaStatus(ctx context.Context, userID string) (authflow.MFAStatus, error) {
 	settings, err := s.Get2FASettings(ctx, userID)
 	return s.mfaStatusWith(settings, err)
@@ -61,7 +144,6 @@ func (s *Engine) requireSessionMFAStateOn(ctx context.Context, q db.DBTX, userID
 	if statusErr != nil {
 		return statusErr
 	}
-	// A locally verified user-verifying passkey already supplies MFA proof.
 	if hasAuthMethod(authMethods, "swk") && hasAuthMethod(authMethods, "mfa") {
 		return nil
 	}
@@ -69,38 +151,21 @@ func (s *Engine) requireSessionMFAStateOn(ctx context.Context, q db.DBTX, userID
 	if err != nil {
 		return err
 	}
+	var policyEnrolled bool
 	if required {
-		if s.pg == nil {
-			if !status.Enabled || !status.Satisfied {
-				return iam.ErrTwoFAEnrollmentRequired
-			}
-			if !policyMFAProof(authMethods) {
-				return errTwoFARequired
-			}
-			return nil
-		}
-		enrolled, err := s.policyMFAEnrolled(ctx, q, userID)
+		policyEnrolled, err = s.policyMFAEnrolled(ctx, q, userID)
 		if err != nil {
 			return err
 		}
-		if !enrolled {
-			return iam.ErrTwoFAEnrollmentRequired
-		}
-		if !policyMFAProof(authMethods) {
-			return errTwoFARequired
-		}
-		return nil
 	}
-	if !status.Enabled {
-		return nil
-	}
-	if !status.Satisfied {
-		return iam.ErrTwoFAEnrollmentRequired
-	}
-	if !hasAuthMethod(authMethods, "mfa") {
-		return errTwoFARequired
-	}
-	return nil
+	return evaluateMFAPolicy(mfaPolicyState{
+		TwoFactorEnabled: true,
+		Required:         required,
+		PolicyEnrolled:   policyEnrolled,
+		StatusEnabled:    status.Enabled,
+		StatusSatisfied:  status.Satisfied,
+		AuthMethods:      authMethods,
+	}).err()
 }
 
 // A requirement is effective policy, not a delayed role mutation. Reading it
@@ -111,9 +176,6 @@ func (s *Engine) userRequiresMFA(ctx context.Context, q db.DBTX, userID string) 
 	}
 	if s.requireMFAEnrollment() {
 		return true, nil
-	}
-	if s.pg == nil {
-		return false, nil
 	}
 	checkRoles := len(s.mfaRequiredRoles()) > 0
 	rows, err := db.New(q).UserMFAPolicy(ctx, db.UserMFAPolicyParams{CheckRoles: checkRoles, UserID: userID})
@@ -163,9 +225,19 @@ func (s *Engine) requireUserMFAEnrollmentMemo(ctx context.Context, q db.DBTX, me
 	if !required {
 		return nil
 	}
+	if usable, hit := memo.MFAEnrolled(userID); hit {
+		if usable {
+			return nil
+		}
+		return iam.ErrTwoFAEnrollmentRequired
+	}
 	usable, err := s.policyMFAEnrolled(ctx, q, userID)
-	if err != nil || usable {
+	if err != nil {
 		return err
+	}
+	memo.SetMFAEnrolled(userID, usable)
+	if usable {
+		return nil
 	}
 	return iam.ErrTwoFAEnrollmentRequired
 }

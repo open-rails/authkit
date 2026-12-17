@@ -54,9 +54,6 @@ type RemoteUserClaims struct {
 // token's, whose group is boundGroup. The application must be enabled.
 // Anything else is scim.ErrNoTenant.
 func (s *Engine) SCIMTenant(ctx context.Context, who auth.Identity, boundGroup string) (scim.Tenant, error) {
-	if err := s.requirePG(); err != nil {
-		return scim.Tenant{}, err
-	}
 	switch {
 	case who.Credential.Kind == auth.CredentialAPIKey:
 		row, err := s.q.SCIMTenantByAPIKey(ctx, who.Credential.ID)
@@ -104,9 +101,6 @@ func (s *Engine) DirectoryUser(ctx context.Context, t scim.Tenant, id string) (s
 	if bindingErr != nil {
 		return scim.User{}, bindingErr
 	}
-	if err := s.requirePG(); err != nil {
-		return scim.User{}, err
-	}
 	id, ok := canonicalUUID(id)
 	if !ok {
 		return scim.User{}, errNoUser
@@ -131,9 +125,6 @@ func (s *Engine) DirectoryUsers(ctx context.Context, t scim.Tenant, filter strin
 		return scim.ListResponse[scim.User]{}, bindingErr
 	}
 	out := scim.ListResponse[scim.User]{Schemas: []string{scim.SchemaListResponse}, StartIndex: max(startIndex, 1), Resources: []scim.User{}}
-	if err := s.requirePG(); err != nil {
-		return out, err
-	}
 	count = min(max(count, 0), scim.MaxResults)
 	var rows []db.RemoteUser
 	if strings.TrimSpace(filter) == "" {
@@ -185,9 +176,6 @@ func (s *Engine) CreateDirectoryUser(ctx context.Context, t scim.Tenant, u scim.
 	if bindingErr != nil {
 		return scim.User{}, bindingErr
 	}
-	if err := s.requirePG(); err != nil {
-		return scim.User{}, err
-	}
 	d, err := u.Directory()
 	if err != nil {
 		return scim.User{}, err
@@ -214,9 +202,6 @@ func (s *Engine) ReplaceDirectoryUser(ctx context.Context, t scim.Tenant, id str
 	if bindingErr != nil {
 		return scim.User{}, bindingErr
 	}
-	if err := s.requirePG(); err != nil {
-		return scim.User{}, err
-	}
 	d, err := u.Directory()
 	if err != nil {
 		return scim.User{}, err
@@ -242,9 +227,6 @@ func (s *Engine) PatchDirectoryUser(ctx context.Context, t scim.Tenant, id strin
 	ctx, _, bindingErr = s.remoteDirectoryContext(ctx, t.GroupID)
 	if bindingErr != nil {
 		return scim.User{}, bindingErr
-	}
-	if err := s.requirePG(); err != nil {
-		return scim.User{}, err
 	}
 	id, ok := canonicalUUID(id)
 	if !ok {
@@ -286,9 +268,6 @@ func (s *Engine) DeleteDirectoryUser(ctx context.Context, t scim.Tenant, id stri
 	if bindingErr != nil {
 		return bindingErr
 	}
-	if err := s.requirePG(); err != nil {
-		return err
-	}
 	id, ok := canonicalUUID(id)
 	if !ok {
 		return errNoUser
@@ -307,9 +286,6 @@ func (s *Engine) RemoteUser(ctx context.Context, groupID, issuer, subject string
 	ctx, _, bindingErr = s.remoteDirectoryContext(ctx, groupID)
 	if bindingErr != nil {
 		return RemoteUser{}, bindingErr
-	}
-	if err := s.requirePG(); err != nil {
-		return RemoteUser{}, err
 	}
 	groupID, ok := canonicalUUID(groupID)
 	if !ok {
@@ -340,9 +316,6 @@ func (s *Engine) RecordRemoteUserClaims(ctx context.Context, groupID, issuer, su
 	ctx, _, bindingErr = s.remoteDirectoryContext(ctx, groupID)
 	if bindingErr != nil {
 		return bindingErr
-	}
-	if err := s.requirePG(); err != nil {
-		return err
 	}
 	groupID, ok := canonicalUUID(groupID)
 	subject = strings.TrimSpace(subject)
@@ -406,9 +379,6 @@ func (s *Engine) SearchRemoteUserInfo(ctx context.Context, groupID, issuer, quer
 	out := []userinfo.User{}
 	if query == "" || limit < 1 {
 		return out, nil
-	}
-	if err := s.requirePG(); err != nil {
-		return out, err
 	}
 	rows, err := s.readQueries().RemoteUsersSearch(ctx, db.RemoteUsersSearchParams{
 		GroupID: groupID, Issuer: issuer, Pattern: "%" + likeEscaper.Replace(strings.ToLower(query)) + "%", MaxRows: int64(min(limit, 1000)),

@@ -115,9 +115,6 @@ func (s *Engine) expandGrants(persona iam.Persona, grants []iam.Perm) []iam.Perm
 // ListGroupRoles returns the roles assignable in the group: those its persona
 // declares, then the custom roles it defines, by name.
 func (s *Engine) ListGroupRoles(ctx context.Context, ref iam.GroupRef) ([]iam.GroupRole, error) {
-	if err := s.requirePG(); err != nil {
-		return nil, err
-	}
 	st := s.groupStore()
 	g, err := s.viewGroup(ctx, st, ref)
 	if err != nil {
@@ -147,9 +144,6 @@ func (s *Engine) ListGroupRoles(ctx context.Context, ref iam.GroupRef) ([]iam.Gr
 // GroupRole returns one role assignable in the group, iam.ErrRoleNotFound
 // for any other.
 func (s *Engine) GroupRole(ctx context.Context, ref iam.GroupRef, role iam.Role) (iam.GroupRole, error) {
-	if err := s.requirePG(); err != nil {
-		return iam.GroupRole{}, err
-	}
 	st := s.groupStore()
 	g, err := s.viewGroup(ctx, st, ref)
 	if err != nil {

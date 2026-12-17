@@ -55,9 +55,6 @@ func (s *Engine) ImportSolanaLinks(ctx context.Context, rows []iam.ImportSolanaL
 // proof promotes the row to verified state.
 func (s *Engine) importUnverifiedSolanaLink(ctx context.Context, in iam.ImportSolanaLink) (iam.ImportSolanaLinkRow, error) {
 	var out iam.ImportSolanaLinkRow
-	if err := s.requirePG(); err != nil {
-		return out, err
-	}
 
 	userID := strings.TrimSpace(in.UserID)
 	address := strings.TrimSpace(in.Address)

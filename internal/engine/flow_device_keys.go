@@ -95,12 +95,6 @@ func (s *Engine) BeginDeviceKeyEnrollment(ctx context.Context, email, publicKey,
 	if err := s.deviceKeysEnabled(); err != nil {
 		return authflow.DeviceKeyChallenge{}, err
 	}
-	if s.pg == nil {
-		return authflow.DeviceKeyChallenge{}, s.requirePG()
-	}
-	if !s.useEphemeralStore() {
-		return authflow.DeviceKeyChallenge{}, authflow.ErrProofUnverifiable
-	}
 	email = contact.NormalizeEmail(email)
 	if err := contact.ValidateEmail(email); err != nil {
 		return authflow.DeviceKeyChallenge{}, err
@@ -376,18 +370,20 @@ func (s *Engine) notifyDeviceKeyEnrolled(ctx context.Context, u *db.User, key ia
 // enrolled before the account had one. A backupCode proof is spent in the same
 // transaction.
 func (s *Engine) enrollDeviceKey(ctx context.Context, record deviceKeyEnrollment, publicKey []byte, mfaProof bool, backupCode string) (iam.DeviceKey, string, bool, error) {
-	user, err := s.getUserByEmail(ctx, record.Email)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	tx, err := s.pg.Begin(ctx)
+	if err != nil {
 		return iam.DeviceKey{}, "", false, err
 	}
-	if user != nil {
-		if err := s.ensureUserAccess(ctx, user); err != nil {
-			return iam.DeviceKey{}, "", false, err
-		}
-	} else {
-		allowed, err := s.registrationAdmitted(ctx)
-		if err != nil {
-			return iam.DeviceKey{}, "", false, err
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.qtx(tx)
+	tenantKey := s.tenantKey(ctx)
+
+	createdAccount := false
+	account, err := q.UserByEmail(ctx, db.UserByEmailParams{TenantID: tenantKey, Email: record.Email})
+	if errors.Is(err, pgx.ErrNoRows) {
+		allowed, admitErr := s.registrationAdmitted(ctx)
+		if admitErr != nil {
+			return iam.DeviceKey{}, "", false, admitErr
 		}
 		if !allowed {
 			return iam.DeviceKey{}, "", false, errmodel.ErrRegistrationDisabled
@@ -396,34 +392,24 @@ func (s *Engine) enrollDeviceKey(ctx context.Context, record deviceKeyEnrollment
 		if err := s.requireRegistrationAgreements(nil); err != nil {
 			return iam.DeviceKey{}, "", false, err
 		}
-	}
-
-	tx, err := s.pg.Begin(ctx)
-	if err != nil {
-		return iam.DeviceKey{}, "", false, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	q := s.qtx(tx)
-	createdAccount := false
-	if user == nil {
-		userID, err := newUUIDV7String()
+		newID, err := newUUIDV7String()
 		if err != nil {
 			return iam.DeviceKey{}, "", false, err
 		}
-		inserted, err := q.DeviceKeyEnrollUserInsert(ctx, db.DeviceKeyEnrollUserInsertParams{ID: userID, TenantID: s.tenantKey(ctx), Email: record.Email})
+		inserted, err := q.DeviceKeyEnrollUserInsert(ctx, db.DeviceKeyEnrollUserInsertParams{ID: newID, TenantID: tenantKey, Email: record.Email})
 		if err != nil {
 			return iam.DeviceKey{}, "", false, err
 		}
 		if inserted == 1 {
 			createdAccount = true
-			if err := s.emitEvents(ctx, tx, iam.UserIdentity(userID), userEvent(iam.EventUserRegistered, userID)); err != nil {
+			if err := s.emitEvents(ctx, tx, iam.UserIdentity(newID), userEvent(iam.EventUserRegistered, newID)); err != nil {
 				return iam.DeviceKey{}, "", false, err
 			}
 		}
-	}
-	account, err := q.UserByEmail(ctx, db.UserByEmailParams{TenantID: s.tenantKey(ctx), Email: record.Email})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return iam.DeviceKey{}, "", false, errDeviceKeyInvalid
+		account, err = q.UserByEmail(ctx, db.UserByEmailParams{TenantID: tenantKey, Email: record.Email})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return iam.DeviceKey{}, "", false, errDeviceKeyInvalid
+		}
 	}
 	if err != nil {
 		return iam.DeviceKey{}, "", false, err
@@ -431,14 +417,14 @@ func (s *Engine) enrollDeviceKey(ctx context.Context, record deviceKeyEnrollment
 	userID := account.ID
 	if !createdAccount {
 		// Serialize against concurrent bans, deletions, imports, and MFA
-		// enrollment changes, then re-verify account access and MFA under the
+		// enrollment changes, then verify account access and MFA under the
 		// lock so a TOCTOU race cannot bypass them.
 		if _, err := q.MFALockUser(ctx, userID); errors.Is(err, pgx.ErrNoRows) {
 			return iam.DeviceKey{}, "", false, errDeviceKeyInvalid
 		} else if err != nil {
 			return iam.DeviceKey{}, "", false, err
 		}
-		account, err = q.TenantUserByID(ctx, db.TenantUserByIDParams{TenantID: s.tenantKey(ctx), ID: userID})
+		account, err = q.TenantUserByID(ctx, db.TenantUserByIDParams{TenantID: tenantKey, ID: userID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return iam.DeviceKey{}, "", false, errDeviceKeyInvalid
 		}
@@ -522,7 +508,7 @@ func (s *Engine) enrollDeviceKey(ctx context.Context, record deviceKeyEnrollment
 // RecordFailedDeviceKeyEnrollment bounds online guessing without consuming a valid ceremony on one typo.
 func (s *Engine) RecordFailedDeviceKeyEnrollment(ctx context.Context, enrollmentID string) {
 	enrollmentID = strings.TrimSpace(enrollmentID)
-	if enrollmentID == "" || !s.useEphemeralStore() {
+	if enrollmentID == "" {
 		return
 	}
 	if s.recordFailedAttempt(ctx, keyDeviceKeyEnrollmentAttempt+enrollmentID, deviceKeyChallengeTTL, deviceKeyMaxCodeAttempts) {
@@ -535,15 +521,9 @@ func (s *Engine) BeginDeviceKeyLogin(ctx context.Context, deviceKeyID string) (a
 	if err := s.deviceKeysEnabled(); err != nil {
 		return authflow.DeviceKeyChallenge{}, err
 	}
-	if s.pg == nil {
-		return authflow.DeviceKeyChallenge{}, s.requirePG()
-	}
 	deviceKeyID = strings.TrimSpace(deviceKeyID)
 	if _, err := uuid.Parse(deviceKeyID); err != nil {
 		return authflow.DeviceKeyChallenge{}, errDeviceKeyInvalid
-	}
-	if !s.useEphemeralStore() {
-		return authflow.DeviceKeyChallenge{}, authflow.ErrProofUnverifiable
 	}
 	record := deviceKeyLogin{DeviceKeyID: deviceKeyID}
 	if key, err := s.q.DeviceKeyActive(ctx, deviceKeyID); err == nil {

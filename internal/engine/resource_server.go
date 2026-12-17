@@ -73,16 +73,6 @@ func (a ResourceAccess) Group() string {
 	return a.ExchangedGroup
 }
 
-const (
-	registeredIssuerIdleTTL = 24 * time.Hour
-	maxRegisteredIssuers    = 4096
-)
-
-type registeredIssuer struct {
-	updatedAt  time.Time
-	lastUsedAt time.Time
-}
-
 type resourceServer struct {
 	s *Engine
 	v *verify.Verifier
@@ -96,11 +86,10 @@ type resourceServer struct {
 	// keys' cache policy: one fetch at a time, none again within a failed
 	// one's backoff.
 	jwksURIs *cache.Cache[string, string]
+	// registry tracks each trusted issuer's registered UpdatedAt and last use.
+	registry *issuerKeyRegistry
 
 	mu sync.Mutex
-	// registered is when each trusted issuer's keys were last given to v:
-	// its application's UpdatedAt and last verification use time.
-	registered map[string]registeredIssuer
 	// private fetches for the issuers the host declared (privateIssuers).
 	private        *http.Client
 	privateIssuers map[string]bool
@@ -131,7 +120,7 @@ func (s *Engine) newResourceServer() (*resourceServer, error) {
 		metadata:       client,
 		private:        private,
 		privateIssuers: map[string]bool{},
-		registered:     map[string]registeredIssuer{},
+		registry:       newIssuerKeyRegistry(),
 	}
 	rs.jwksURIs = cachepolicy.New(cachepolicy.IssuerMetadata(), s.log, rs.discoverAll)
 	if err := rs.v.AddIssuer(s.cfg.Issuer, []string{rc.ID}, verify.IssuerOptions{KeySource: s.keys, IsLocal: true}); err != nil {
@@ -241,32 +230,15 @@ func (rs *resourceServer) trusted(ctx context.Context, iss string) (*iam.RemoteA
 }
 
 func (rs *resourceServer) hasRegistered(issuer string) bool {
-	rs.mu.Lock()
-	_, ok := rs.registered[strings.TrimSpace(issuer)]
-	rs.mu.Unlock()
-	return ok
+	return rs.registry.has(strings.TrimSpace(issuer))
 }
 
 func (rs *resourceServer) registeredIssuers() []string {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	out := make([]string, 0, len(rs.registered))
-	for iss := range rs.registered {
-		out = append(out, iss)
-	}
-	return out
+	return rs.registry.ids()
 }
 
 func (rs *resourceServer) evictIdle(now time.Time) {
-	var stale []string
-	rs.mu.Lock()
-	for iss, rec := range rs.registered {
-		if !rec.lastUsedAt.IsZero() && now.Sub(rec.lastUsedAt) > registeredIssuerIdleTTL {
-			stale = append(stale, iss)
-		}
-	}
-	rs.mu.Unlock()
-	for _, iss := range stale {
+	for _, iss := range rs.registry.evictIdle(now) {
 		rs.s.evictIssuerKeys(iss)
 	}
 }
@@ -275,15 +247,9 @@ func (rs *resourceServer) evictIdle(now time.Time) {
 // jwks_uri, or the jwks_uri of its RFC 8414 metadata.
 func (rs *resourceServer) register(ctx context.Context, app iam.RemoteApplication) error {
 	now := rs.s.nowTime()
-	rs.mu.Lock()
-	rec, done := rs.registered[app.Issuer]
-	if done && rec.updatedAt.Equal(app.UpdatedAt) {
-		rec.lastUsedAt = now
-		rs.registered[app.Issuer] = rec
-		rs.mu.Unlock()
+	if rs.registry.isCurrent(app.Issuer, app.UpdatedAt, now) {
 		return nil
 	}
-	rs.mu.Unlock()
 	keys := verify.IssuerOptions{Keys: app.PublicKeys}
 	rs.mu.Lock()
 	rs.privateIssuers[app.Issuer] = app.PrivateNetwork
@@ -310,37 +276,18 @@ func (rs *resourceServer) register(ctx context.Context, app iam.RemoteApplicatio
 			return errmodel.Internal("resource_issuer_keys", err)
 		}
 	}
-	var evict []string
-	rs.mu.Lock()
-	if _, exists := rs.registered[app.Issuer]; !exists && len(rs.registered) >= maxRegisteredIssuers {
-		for iss, r := range rs.registered {
-			if !r.lastUsedAt.IsZero() && now.Sub(r.lastUsedAt) > registeredIssuerIdleTTL {
-				evict = append(evict, iss)
-			}
-		}
-		if len(rs.registered)-len(evict) >= maxRegisteredIssuers {
-			var oldestIss string
-			var oldestAt time.Time
-			for iss, r := range rs.registered {
-				if oldestIss == "" || r.lastUsedAt.Before(oldestAt) {
-					oldestIss, oldestAt = iss, r.lastUsedAt
-				}
-			}
-			if oldestIss != "" {
-				evict = append(evict, oldestIss)
-			}
-		}
+	evict := rs.registry.record(app.Issuer, app.UpdatedAt, now)
+	if len(evict) > 0 {
+		rs.mu.Lock()
 		for _, iss := range evict {
-			delete(rs.registered, iss)
 			delete(rs.privateIssuers, iss)
 		}
-	}
-	rs.registered[app.Issuer] = registeredIssuer{updatedAt: app.UpdatedAt, lastUsedAt: now}
-	rs.mu.Unlock()
-	for _, iss := range evict {
-		rs.v.RemoveIssuer(iss)
-		rs.assertions.RemoveIssuer(iss)
-		rs.jwksURIs.Invalidate(iss)
+		rs.mu.Unlock()
+		for _, iss := range evict {
+			rs.v.RemoveIssuer(iss)
+			rs.assertions.RemoveIssuer(iss)
+			rs.jwksURIs.Invalidate(iss)
+		}
 	}
 	return nil
 }
@@ -435,8 +382,8 @@ func (s *Engine) evictIssuerKeys(issuer string) {
 		return
 	}
 	if rs := s.resource; rs != nil {
+		rs.registry.remove(issuer)
 		rs.mu.Lock()
-		delete(rs.registered, issuer)
 		delete(rs.privateIssuers, issuer)
 		rs.mu.Unlock()
 		rs.v.RemoveIssuer(issuer)
@@ -494,9 +441,6 @@ func (rs *resourceServer) ownToken(ctx context.Context, cl *verify.Claims) (app 
 // userTokenStands rechecks an already registered client's native user session.
 // It performs no issuer registration, key retrieval or signature verification.
 func (rs *resourceServer) userTokenStands(ctx context.Context, cl verify.Claims) error {
-	if err := rs.s.requirePG(); err != nil {
-		return err
-	}
 	ref := iam.SessionRef{SessionID: cl.SessionID, DeviceKeyID: cl.DeviceKeyID}
 	if ref.IsZero() {
 		return iam.ErrSessionRevoked

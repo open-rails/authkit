@@ -69,9 +69,6 @@ func reservationOf(r db.NameReservationsRow) iam.NameReservation {
 
 // NameReservations lists the tenant's reserved names by key.
 func (s *Engine) NameReservations(ctx context.Context, q iam.NameReservationQuery) (iam.ListPage[iam.NameReservation], error) {
-	if err := s.requirePG(); err != nil {
-		return iam.ListPage[iam.NameReservation]{}, err
-	}
 	tenant, err := s.tenantID(ctx)
 	if err != nil {
 		return iam.ListPage[iam.NameReservation]{}, err
@@ -110,9 +107,6 @@ func (s *Engine) ReleaseNames(ctx context.Context, a auth.Identity, r iam.NameRe
 		return out, err
 	}
 	if err := requireIdentity(a); err != nil {
-		return out, err
-	}
-	if err := s.requirePG(); err != nil {
 		return out, err
 	}
 	tenantID, err := s.tenantID(ctx)

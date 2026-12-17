@@ -35,6 +35,7 @@ type factorEnable struct {
 	MakeDefault     bool
 	Mode            authflow.FactorEnrollmentMode
 	ProvenSessionID string
+	LoginProof      *loginProof
 }
 
 // enable2FA adds the factor: the outcome carries it, the new plaintext backup
@@ -42,9 +43,6 @@ type factorEnable struct {
 // 2FA-verified.
 func (s *Engine) enable2FA(ctx context.Context, in factorEnable) (authflow.TwoFactorEnrollOutcome, error) {
 	userID, method, phoneNumber, totpSecret, lastTOTPStep, makeDefault, mode := in.UserID, in.Method, in.Phone, in.TOTPSecret, in.LastTOTPStep, in.MakeDefault, in.Mode
-	if s.pg == nil {
-		return authflow.TwoFactorEnrollOutcome{}, fmt.Errorf("postgres not configured")
-	}
 
 	if mode != authflow.FirstFactorOnly && mode != authflow.AllowAdditionalFactors {
 		return authflow.TwoFactorEnrollOutcome{}, fmt.Errorf("invalid factor enrollment mode")
@@ -66,14 +64,14 @@ func (s *Engine) enable2FA(ctx context.Context, in factorEnable) (authflow.TwoFa
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := s.qtx(tx)
-	if proof, ok := ctx.Value(loginEnrollmentKey{}).(loginProof); ok {
-		if _, err := s.lockLoginAccount(ctx, qtx, userID, proof.Version); err != nil {
+	if in.LoginProof != nil {
+		if _, err := s.lockLoginAccount(ctx, qtx, userID, in.LoginProof.Version); err != nil {
 			return authflow.TwoFactorEnrollOutcome{}, err
 		}
-		if _, err := s.loadLoginProof(ctx, userID, proof.nonce); err != nil {
+		if _, err := s.loadLoginProof(ctx, userID, in.LoginProof.nonce); err != nil {
 			return authflow.TwoFactorEnrollOutcome{}, err
 		}
-		if err := s.validateLoginProofSource(ctx, tx, proof); err != nil {
+		if err := s.validateLoginProofSource(ctx, tx, *in.LoginProof); err != nil {
 			return authflow.TwoFactorEnrollOutcome{}, err
 		}
 	} else if _, err := qtx.MFALockUser(ctx, userID); err != nil {
@@ -94,8 +92,7 @@ func (s *Engine) enable2FA(ctx context.Context, in factorEnable) (authflow.TwoFa
 	firstFactor := len(factors) == 0
 	upgrade := false
 	if mode == authflow.FirstFactorOnly && !firstFactor {
-		_, pending := ctx.Value(loginEnrollmentKey{}).(loginProof)
-		upgrade = pending && strongFactorMethod(method)
+		upgrade = in.LoginProof != nil && strongFactorMethod(method)
 		for _, factor := range factors {
 			if strongFactorMethod(factor.Method) {
 				upgrade = false
@@ -194,9 +191,6 @@ func (s *Engine) markEnrollingSessionTx(ctx context.Context, q *db.Queries, user
 // Disable2FA removes every second factor unless current policy requires one,
 // and tells the account when it had one.
 func (s *Engine) Disable2FA(ctx context.Context, userID string) error {
-	if s.pg == nil {
-		return fmt.Errorf("postgres not configured")
-	}
 	tx, err := s.beginAuthorityTransaction(ctx)
 	if err != nil {
 		return err
@@ -243,9 +237,6 @@ func (s *Engine) Disable2FA(ctx context.Context, userID string) error {
 // Disable2FA does, telling the account, and a removed default passes to
 // another factor. A factor the account does not hold is not_found.
 func (s *Engine) Disable2FAFactor(ctx context.Context, userID, factorID string) error {
-	if s.pg == nil {
-		return fmt.Errorf("postgres not configured")
-	}
 	if !isUUID(factorID) {
 		return errFactorNotFound
 	}
@@ -329,9 +320,6 @@ func (s *Engine) SetDefault2FAFactor(ctx context.Context, userID, factorID strin
 }
 
 func (s *Engine) setDefault2FAFactor(ctx context.Context, userID, factorID string) error {
-	if s.pg == nil {
-		return fmt.Errorf("postgres not configured")
-	}
 	if strings.TrimSpace(factorID) == "" {
 		return fmt.Errorf("factor id required")
 	}
@@ -370,9 +358,6 @@ func (s *Engine) setDefault2FAFactor(ctx context.Context, userID, factorID strin
 
 // Get2FASettings retrieves a user's 2FA settings
 func (s *Engine) Get2FASettings(ctx context.Context, userID string) (*authflow.TwoFactorSettings, error) {
-	if s.pg == nil {
-		return nil, fmt.Errorf("postgres not configured")
-	}
 
 	return s.get2FASettings(ctx, s.q, userID)
 }
@@ -408,9 +393,6 @@ func (s *Engine) get2FASettings(ctx context.Context, q *db.Queries, userID strin
 }
 
 func (s *Engine) listUser2FAFactors(ctx context.Context, userID string) ([]authflow.MFAFactor, error) {
-	if s.pg == nil {
-		return nil, fmt.Errorf("postgres not configured")
-	}
 	return s.list2FAFactors(ctx, s.q, userID)
 }
 
@@ -472,9 +454,6 @@ func (s *Engine) send2FACodeForUser(ctx context.Context, user *db.User, scope st
 		destination = *factor.PhoneNumber
 	}
 
-	if !s.useEphemeralStore() {
-		return "", fmt.Errorf("ephemeral store not configured")
-	}
 	if err := s.storeMFAStepUpCode(ctx, userID, scope, hash, factor.Method, destination); err != nil {
 		return "", err
 	}
@@ -537,9 +516,6 @@ func (s *Engine) verifyTOTPFactorCodeOn(ctx context.Context, q *db.Queries, fact
 }
 
 func (s *Engine) verifyBackupCode(ctx context.Context, q *db.Queries, userID, backupCode string) (bool, error) {
-	if s.pg == nil {
-		return false, fmt.Errorf("postgres not configured")
-	}
 
 	// Atomic single-use consume in one statement: the DB removes the hashed code
 	// and reports whether THIS call was the one that removed it. This replaces the

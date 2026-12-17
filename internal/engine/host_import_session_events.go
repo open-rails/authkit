@@ -26,9 +26,6 @@ func (s *Engine) ImportSessionEvents(ctx context.Context, rows []iam.ImportSessi
 	if len(rows) == 0 {
 		return out, nil
 	}
-	if err := s.requirePG(); err != nil {
-		return out, err
-	}
 	tenant, err := s.tenantID(ctx)
 	if err != nil {
 		return out, err

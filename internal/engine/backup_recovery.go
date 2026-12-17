@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -49,9 +48,6 @@ func (s *Engine) RegenerateBackupCodesForSession(ctx context.Context, userID, se
 }
 
 func (s *Engine) regenerateRecoveryCodes(ctx context.Context, userID, sessionID string) ([]string, error) {
-	if s.pg == nil {
-		return nil, fmt.Errorf("postgres not configured")
-	}
 	tx, err := s.pg.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -113,9 +109,6 @@ func recoveryCodesAvailable(settings *authflow.TwoFactorSettings, err error) (bo
 // A recovery code and the session freshness it authorizes commit together;
 // a policy promotion cannot race an emailed proof into strong MFA freshness.
 func (s *Engine) CompleteTwoFactorStepUp(ctx context.Context, userID, sessionID, factorID, code string, backup bool) error {
-	if err := s.requirePG(); err != nil {
-		return err
-	}
 	// Delivery-code attempt counters intentionally commit outside the account
 	// transaction. Charge/consume before taking its connection, then recheck
 	// the exact factor and policy under the account lock before any freshness

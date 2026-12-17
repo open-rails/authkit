@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -106,7 +105,7 @@ type Engine struct {
 	activity activitySeen
 	// touch bounds and deduplicates async API-key / PAT last_used_at updates.
 	touch     credentialToucher
-	ephemeral *ephemeralKV          // nil without Postgres
+	ephemeral *ephemeralKV          // Postgres-backed ephemeral_kv store
 	redis     redis.UniversalClient // Deps.Redis: DPoP proofs, else memory
 	// sendLimiter spends send quotas and text messages' limits
 	// (SetSendLimiter).
@@ -137,7 +136,7 @@ type Engine struct {
 
 // SendWelcome sends the welcome email when Deps.Email is set.
 func (s *Engine) SendWelcome(ctx context.Context, userID string) {
-	if s.email == nil || s.pg == nil || strings.TrimSpace(userID) == "" {
+	if s.email == nil || strings.TrimSpace(userID) == "" {
 		return
 	}
 	u, err := s.getUserByID(ctx, userID)
@@ -149,9 +148,6 @@ func (s *Engine) SendWelcome(ctx context.Context, userID string) {
 
 // HasPassword reports whether the user has a local password set.
 func (s *Engine) HasPassword(ctx context.Context, userID string) (bool, error) {
-	if s.pg == nil {
-		return false, fmt.Errorf("postgres not configured")
-	}
 	return s.q.UserHasPassword(ctx, userID)
 }
 
@@ -198,9 +194,6 @@ func (s *Engine) listEntitlements(ctx context.Context, userID string) []string {
 
 // GetPendingRegistrationByEmail looks up a pending registration by email.
 func (s *Engine) GetPendingRegistrationByEmail(ctx context.Context, email string) (*authflow.PendingRegistration, error) {
-	if !s.useEphemeralStore() {
-		return nil, nil
-	}
 	rec, ok := s.findPendingChangeByTarget(ctx, kindRegisterEmail, email)
 	if !ok {
 		return nil, nil
@@ -216,9 +209,6 @@ func (s *Engine) GetPendingRegistrationByEmail(ctx context.Context, email string
 // GetPendingPhoneRegistrationByPhone looks up a pending phone registration by phone number.
 // (PendingRegistration.Email carries the phone for phone registrations, preserving prior behavior.)
 func (s *Engine) GetPendingPhoneRegistrationByPhone(ctx context.Context, phone string) (*authflow.PendingRegistration, error) {
-	if !s.useEphemeralStore() {
-		return nil, nil
-	}
 	rec, ok := s.findPendingChangeByTarget(ctx, kindRegisterPhone, phone)
 	if !ok {
 		return nil, nil
@@ -253,13 +243,4 @@ func (s *Engine) VerifyPendingPhonePassword(ctx context.Context, phone, pass str
 	}
 	ok, err := password.VerifyArgon2id(ctx, pr.PasswordHash, pass)
 	return err == nil && ok
-}
-
-// requirePG returns an error when no Postgres pool is configured (verify-only /
-// config-only construction). Store-backed methods guard on it.
-func (s *Engine) requirePG() error {
-	if s.pg == nil {
-		return fmt.Errorf("postgres not configured")
-	}
-	return nil
 }

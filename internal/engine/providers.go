@@ -22,9 +22,6 @@ import (
 // HasProviderLink reports whether userID holds a link to subject-issuer under
 // providerSlug — the step-up gate's "is this the user's own provider" check.
 func (s *Engine) HasProviderLink(ctx context.Context, userID, issuer, providerSlug string) (bool, error) {
-	if s.pg == nil {
-		return false, nil
-	}
 	slug := strings.TrimSpace(providerSlug)
 	return s.q.UserProviderLinkExists(ctx, db.UserProviderLinkExistsParams{
 		UserID:       strings.TrimSpace(userID),
@@ -35,9 +32,6 @@ func (s *Engine) HasProviderLink(ctx context.Context, userID, issuer, providerSl
 
 // ProviderSlugs returns the distinct provider slugs linked to userID.
 func (s *Engine) ProviderSlugs(ctx context.Context, userID string) ([]string, error) {
-	if s.pg == nil {
-		return nil, nil
-	}
 	return s.q.UserProviderSlugsDistinct(ctx, strings.TrimSpace(userID))
 }
 
@@ -49,9 +43,6 @@ func (s *Engine) ProviderSlugs(ctx context.Context, userID string) ([]string, er
 // credential change takes, so two unlinks cannot each leave the other last.
 func (s *Engine) UnlinkProvider(ctx context.Context, userID, provider string) error {
 	if err := s.requireTenantUser(ctx, s.q, userID); err != nil {
-		return err
-	}
-	if err := s.requirePG(); err != nil {
 		return err
 	}
 	tx, err := s.pg.Begin(ctx)
@@ -146,9 +137,6 @@ func (s *Engine) LinkProvider(ctx context.Context, userID string, l iam.Provider
 		return err
 	}
 	if err := noOptions("LinkProvider", opts); err != nil {
-		return err
-	}
-	if err := s.requirePG(); err != nil {
 		return err
 	}
 	userID = strings.TrimSpace(userID)
@@ -276,9 +264,6 @@ func (s *Engine) linkProviderByIssuer(ctx context.Context, q *db.Queries, userID
 }
 
 func (s *Engine) getProviderLinkByIssuerInternal(ctx context.Context, issuer, subject string) (userID string, email *string, err error) {
-	if s.pg == nil {
-		return "", nil, nil
-	}
 	row, err := s.q.ProviderLinkByIssuer(ctx, db.ProviderLinkByIssuerParams{TenantID: s.tenantKey(ctx), Issuer: issuer, Subject: subject})
 	if err != nil {
 		return "", nil, err
@@ -288,8 +273,5 @@ func (s *Engine) getProviderLinkByIssuerInternal(ctx context.Context, issuer, su
 
 // setProviderUsername stores a provider-specific username into profile jsonb as {"username": <value>}.
 func (s *Engine) setProviderUsername(ctx context.Context, userID, issuer, subject, username string) error {
-	if s.pg == nil {
-		return nil
-	}
 	return s.q.UserProviderSetUsername(ctx, db.UserProviderSetUsernameParams{UserID: userID, Issuer: issuer, Subject: subject, Username: username})
 }

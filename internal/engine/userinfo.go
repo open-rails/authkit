@@ -32,9 +32,6 @@ func (s *Engine) userInfo(ctx context.Context, q *db.Queries, ids []string) (map
 	if _, err := s.tenantID(ctx); err != nil {
 		return out, err
 	}
-	if err := s.requirePG(); err != nil {
-		return out, err
-	}
 	valid := make([]string, 0, len(ids))
 	for _, id := range ids {
 		if id, ok := canonicalUUID(id); ok {
@@ -68,9 +65,6 @@ func (s *Engine) SearchUserInfo(ctx context.Context, query string, limit int) ([
 	}
 	if query == "" || limit < 1 {
 		return out, nil
-	}
-	if err := s.requirePG(); err != nil {
-		return out, err
 	}
 	users, err := s.readQueries().UserInfoSearch(ctx, db.UserInfoSearchParams{TenantID: s.tenantKey(ctx), Pattern: "%" + likeEscaper.Replace(strings.ToLower(query)) + "%", MaxRows: int64(min(limit, 1000))})
 	if err != nil {
