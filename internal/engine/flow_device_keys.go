@@ -2,7 +2,7 @@ package engine
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -62,19 +62,23 @@ type deviceKeyLogin struct {
 	ExpiresAt   time.Time `json:"expires_at"`
 }
 
-func decodeDeviceKey(raw string) ([]byte, error) {
+func decodeDeviceKey(raw string) (*mldsa.PublicKey, error) {
 	raw = strings.TrimSpace(raw)
-	decoded, err := base64.RawURLEncoding.DecodeString(raw)
-	if err != nil || len(decoded) != ed25519.PublicKeySize || base64.RawURLEncoding.EncodeToString(decoded) != raw {
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(raw)
+	if err != nil || len(decoded) != mldsa.MLDSA65PublicKeySize || base64.RawURLEncoding.EncodeToString(decoded) != raw {
 		return nil, errDeviceKeyInvalid
 	}
-	return decoded, nil
+	pub, err := mldsa.NewPublicKey(mldsa.MLDSA65(), decoded)
+	if err != nil {
+		return nil, errDeviceKeyInvalid
+	}
+	return pub, nil
 }
 
 func decodeDeviceSignature(raw string) ([]byte, error) {
 	raw = strings.TrimSpace(raw)
-	decoded, err := base64.RawURLEncoding.DecodeString(raw)
-	if err != nil || len(decoded) != ed25519.SignatureSize || base64.RawURLEncoding.EncodeToString(decoded) != raw {
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(raw)
+	if err != nil || len(decoded) != mldsa.MLDSA65SignatureSize || base64.RawURLEncoding.EncodeToString(decoded) != raw {
 		return nil, errDeviceKeyInvalid
 	}
 	return decoded, nil
@@ -103,7 +107,7 @@ func (s *Engine) BeginDeviceKeyEnrollment(ctx context.Context, email, publicKey,
 	if err != nil {
 		return authflow.DeviceKeyChallenge{}, err
 	}
-	publicKey = base64.RawURLEncoding.EncodeToString(decodedPublicKey)
+	publicKey = base64.RawURLEncoding.EncodeToString(decodedPublicKey.Bytes())
 	label = strings.TrimSpace(label)
 	if len(label) > deviceKeyLabelMaxLength {
 		return authflow.DeviceKeyChallenge{}, errDeviceKeyInvalid
@@ -165,7 +169,7 @@ func (s *Engine) FinishDeviceKeyEnrollment(ctx context.Context, enrollmentID, co
 		return authflow.DeviceKeyAuthResult{}, errDeviceKeyInvalid
 	}
 	message, err := deviceKeySigningMessage(devicekey.EnrollmentDomain, record.Challenge)
-	if err != nil || !ed25519.Verify(publicKey, message, sig) {
+	if err != nil || mldsa.Verify(publicKey, message, sig, nil) != nil {
 		return authflow.DeviceKeyAuthResult{}, errDeviceKeyInvalid
 	}
 
@@ -177,7 +181,7 @@ func (s *Engine) FinishDeviceKeyEnrollment(ctx context.Context, enrollmentID, co
 	if user != nil {
 		owner = user.ID
 	}
-	if err := deviceKeyEnrollable(ctx, s.q, publicKey, owner); err != nil {
+	if err := deviceKeyEnrollable(ctx, s.q, publicKey.Bytes(), owner); err != nil {
 		return authflow.DeviceKeyAuthResult{}, err
 	}
 	mfaProof, backupCode := false, ""
@@ -239,7 +243,7 @@ func (s *Engine) FinishDeviceKeyEnrollment(ctx context.Context, enrollmentID, co
 	}
 	_ = s.ephemDel(ctx, keyDeviceKeyEnrollmentAttempt+enrollmentID)
 
-	deviceKey, userID, created, err := s.enrollDeviceKey(ctx, record, publicKey, mfaProof, backupCode)
+	deviceKey, userID, created, err := s.enrollDeviceKey(ctx, record, publicKey.Bytes(), mfaProof, backupCode)
 	if err != nil {
 		return authflow.DeviceKeyAuthResult{}, err
 	}
@@ -392,18 +396,18 @@ func (s *Engine) enrollDeviceKey(ctx context.Context, record deviceKeyEnrollment
 		if err := s.requireRegistrationAgreements(nil); err != nil {
 			return iam.DeviceKey{}, "", false, err
 		}
-		newID, err := newUUIDV7String()
-		if err != nil {
-			return iam.DeviceKey{}, "", false, err
+		newID, idErr := newUUIDV7String()
+		if idErr != nil {
+			return iam.DeviceKey{}, "", false, idErr
 		}
-		inserted, err := q.DeviceKeyEnrollUserInsert(ctx, db.DeviceKeyEnrollUserInsertParams{ID: newID, TenantID: tenantKey, Email: record.Email})
-		if err != nil {
-			return iam.DeviceKey{}, "", false, err
+		inserted, insertErr := q.DeviceKeyEnrollUserInsert(ctx, db.DeviceKeyEnrollUserInsertParams{ID: newID, TenantID: tenantKey, Email: record.Email})
+		if insertErr != nil {
+			return iam.DeviceKey{}, "", false, insertErr
 		}
 		if inserted == 1 {
 			createdAccount = true
-			if err := s.emitEvents(ctx, tx, iam.UserIdentity(newID), userEvent(iam.EventUserRegistered, newID)); err != nil {
-				return iam.DeviceKey{}, "", false, err
+			if emitErr := s.emitEvents(ctx, tx, iam.UserIdentity(newID), userEvent(iam.EventUserRegistered, newID)); emitErr != nil {
+				return iam.DeviceKey{}, "", false, emitErr
 			}
 		}
 		account, err = q.UserByEmail(ctx, db.UserByEmailParams{TenantID: tenantKey, Email: record.Email})
@@ -572,7 +576,7 @@ func (s *Engine) FinishDeviceKeyLogin(ctx context.Context, challengeID, signatur
 		return authflow.DeviceKeyAuthResult{}, errDeviceKeyInvalid
 	}
 	message, err := deviceKeySigningMessage(devicekey.LoginDomain, record.Challenge)
-	if err != nil || !ed25519.Verify(publicKey, message, sig) {
+	if err != nil || mldsa.Verify(publicKey, message, sig, nil) != nil {
 		return authflow.DeviceKeyAuthResult{}, errDeviceKeyInvalid
 	}
 	var consumed deviceKeyLogin

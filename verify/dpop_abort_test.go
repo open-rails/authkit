@@ -110,7 +110,7 @@ func TestVerifyRequestAbortedDPoPAndPublicHostsError(t *testing.T) {
 		reqReplay.Header.Set("DPoP", proof2)
 		_, err = v.VerifyRequest(reqReplay)
 		refusal := auth.Refuse(reqReplay, verify.Refusal(reqReplay, err))
-		if refusal.Status != http.StatusUnauthorized || refusal.Header.Get("WWW-Authenticate") != `DPoP error="invalid_dpop_proof", algs="ES256"` {
+		if refusal.Status != http.StatusUnauthorized || refusal.Header.Get("WWW-Authenticate") != `DPoP error="invalid_dpop_proof", algs="ML-DSA-65 ES256"` {
 			t.Fatalf("replay refusal = %d %q, want 401 invalid_dpop_proof", refusal.Status, refusal.Header.Get("WWW-Authenticate"))
 		}
 	})

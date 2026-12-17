@@ -1,8 +1,7 @@
 package authtest
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -18,25 +17,25 @@ import (
 	"github.com/open-rails/authkit/internal/jwa"
 )
 
-// DPoPKey is a client's RFC 9449 proof-of-possession key (ES256), as a
-// browser keeps it: tokens bound to it name its Thumbprint, and every
-// request using them carries a fresh Proof.
-type DPoPKey struct{ key *ecdsa.PrivateKey }
+// DPoPKey is a client's RFC 9449 proof-of-possession key (ML-DSA-65 AKP):
+// tokens bound to it name its Thumbprint, and every request using them carries
+// a fresh Proof.
+type DPoPKey struct{ key *mldsa.PrivateKey }
 
-// NewDPoPKey generates a P-256 key.
+// NewDPoPKey generates an ML-DSA-65 key.
 func NewDPoPKey(t testing.TB) *DPoPKey {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatalf("authtest: DPoP key: %v", err)
 	}
 	return &DPoPKey{key: key}
 }
 
-// Thumbprint is the key's RFC 7638 thumbprint: a bound token's cnf.jkt.
+// Thumbprint is the key's RFC 7638 / RFC 9964 thumbprint: a bound token's cnf.jkt.
 func (k *DPoPKey) Thumbprint() string {
-	x, y := k.coordinates()
-	sum := sha256.Sum256([]byte(`{"crv":"P-256","kty":"EC","x":"` + x + `","y":"` + y + `"}`))
+	pub := k.pubBase64()
+	sum := sha256.Sum256([]byte(`{"alg":"ML-DSA-65","kty":"AKP","pub":"` + pub + `"}`))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
@@ -65,11 +64,10 @@ func (k *DPoPKey) ProofAt(t testing.TB, at time.Time, method, target, accessToke
 	return k.sign(t, "dpop+jwt", claims)
 }
 
-// sign signs claims ES256 with the key, its public JWK in the header.
+// sign signs claims ML-DSA-65 with the key, its public AKP JWK in the header.
 func (k *DPoPKey) sign(t testing.TB, typ string, claims map[string]any) string {
 	t.Helper()
-	x, y := k.coordinates()
-	header, err := json.Marshal(map[string]any{"alg": "ES256", "typ": typ, "jwk": map[string]any{"kty": "EC", "crv": "P-256", "x": x, "y": y}})
+	header, err := json.Marshal(map[string]any{"alg": "ML-DSA-65", "typ": typ, "jwk": map[string]any{"kty": "AKP", "alg": "ML-DSA-65", "pub": k.pubBase64()}})
 	if err != nil {
 		t.Fatalf("authtest: %s header: %v", typ, err)
 	}
@@ -78,8 +76,8 @@ func (k *DPoPKey) sign(t testing.TB, typ string, claims map[string]any) string {
 		t.Fatalf("authtest: %s claims: %v", typ, err)
 	}
 	input := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
-	es256, _ := jwa.Lookup("ES256")
-	sig, err := es256.Sign(k.key, []byte(input))
+	mldsa65, _ := jwa.Lookup("ML-DSA-65")
+	sig, err := mldsa65.Sign(k.key, []byte(input))
 	if err != nil {
 		t.Fatalf("authtest: sign %s: %v", typ, err)
 	}
@@ -147,9 +145,8 @@ func (k *DPoPKey) Assertion(t testing.TB, a Assertion) string {
 	return k.sign(t, "JWT", claims)
 }
 
-func (k *DPoPKey) coordinates() (string, string) {
-	public, _ := k.key.PublicKey.Bytes()
-	return base64.RawURLEncoding.EncodeToString(public[1:33]), base64.RawURLEncoding.EncodeToString(public[33:])
+func (k *DPoPKey) pubBase64() string {
+	return base64.RawURLEncoding.EncodeToString(k.key.PublicKey().Bytes())
 }
 
 // Holds records that k binds tokens, which the host's own sign-ins

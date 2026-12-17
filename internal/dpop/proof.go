@@ -1,5 +1,6 @@
-// Package dpop verifies the ES256/P-256 profile of RFC 9449 sender proofs.
-// Proofs establish possession of a key, never user identity or authorization.
+// Package dpop verifies the ML-DSA-65 and ES256/P-256 profiles of RFC 9449
+// sender proofs. Proofs establish possession of a key, never user identity or
+// authorization.
 package dpop
 
 import (
@@ -89,14 +90,22 @@ func Verify(r *http.Request, c Check) (Proof, error) {
 		return zero, ErrInvalidProof
 	}
 	proof := r.Header.Get("DPoP")
-	if len(proof) > 4<<10 {
+	if len(proof) > 16<<10 {
 		return zero, ErrInvalidProof
 	}
 	parsed, err := jws.Parse(proof)
 	if err != nil || len(parsed.Header) != 3 || jws.String(parsed.Header["typ"]) != "dpop+jwt" {
 		return zero, ErrInvalidProof
 	}
-	thumbprint, err := parsed.VerifyEmbeddedES256()
+	var thumbprint string
+	switch parsed.Alg() {
+	case "ML-DSA-65":
+		thumbprint, err = parsed.VerifyEmbeddedMLDSA65()
+	case "ES256":
+		thumbprint, err = parsed.VerifyEmbeddedES256()
+	default:
+		err = jws.ErrInvalid
+	}
 	if err != nil {
 		return zero, ErrInvalidProof
 	}

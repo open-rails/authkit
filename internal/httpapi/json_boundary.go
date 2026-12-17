@@ -59,14 +59,14 @@ func classifyDPoPError(err error, resourceServer bool) dpopFailure {
 		return dpopFailure{
 			oauthCode:       authflow.OAuthUseDPoPNonce,
 			description:     desc,
-			wwwAuthenticate: `DPoP error="use_dpop_nonce", algs="ES256"`,
+			wwwAuthenticate: `DPoP error="use_dpop_nonce", algs="ML-DSA-65 ES256"`,
 			apiCode:         errmodel.CodeUseDPoPNonce,
 		}
 	default:
 		return dpopFailure{
 			oauthCode:       authflow.OAuthInvalidDPoPProof,
 			description:     "the DPoP proof is invalid or already used",
-			wwwAuthenticate: `DPoP error="invalid_dpop_proof", algs="ES256"`,
+			wwwAuthenticate: `DPoP error="invalid_dpop_proof", algs="ML-DSA-65 ES256"`,
 			apiCode:         errmodel.CodeSenderProofRequired,
 		}
 	}
@@ -165,7 +165,7 @@ func requireSignInKey(s *Service, next http.Handler) http.Handler {
 			}
 		}
 		if authflow.DPoPKey(r.Context()) == "" {
-			w.Header().Set("WWW-Authenticate", `DPoP algs="ES256"`)
+			w.Header().Set("WWW-Authenticate", `DPoP algs="ML-DSA-65 ES256"`)
 			s.fail(w, errmodel.CodeSenderProofRequired)
 			return
 		}

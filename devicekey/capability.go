@@ -2,7 +2,7 @@ package devicekey
 
 import (
 	"crypto"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -34,7 +34,7 @@ type Capability struct {
 	// authorization server declares it.
 	Audience string
 	// WorkloadThumbprint (cnf.jkt) is the RFC 7638 thumbprint of the
-	// workload's P-256 key, the key its assertion and DPoP proofs use.
+	// workload's ML-DSA-65 AKP key, the key its assertion and DPoP proofs use.
 	WorkloadThumbprint string
 	// AuthorizationDetails are the operations: an RFC 9396 JSON array whose
 	// types the client declares.
@@ -49,11 +49,11 @@ type Capability struct {
 	Claims map[string]any
 }
 
-// SignCapability signs c with the Ed25519 key enrolled as deviceKeyID and
+// SignCapability signs c with the ML-DSA-65 key enrolled as deviceKeyID and
 // returns the compact JWT.
 func SignCapability(key crypto.Signer, deviceKeyID string, c Capability) (string, error) {
-	if !isEd25519(key) {
-		return "", errors.New("devicekey: the key is not an Ed25519 signer")
+	if !isMLDSA65(key) {
+		return "", errors.New("devicekey: the key is not an ML-DSA-65 signer")
 	}
 	switch {
 	case deviceKeyID == "":
@@ -86,7 +86,7 @@ func SignCapability(key crypto.Signer, deviceKeyID string, c Capability) (string
 		}
 		claims[name] = value
 	}
-	header, err := json.Marshal(map[string]string{"alg": "EdDSA", "typ": CapabilityType, "kid": deviceKeyID})
+	header, err := json.Marshal(map[string]string{"alg": "ML-DSA-65", "typ": CapabilityType, "kid": deviceKeyID})
 	if err != nil {
 		return "", err
 	}
@@ -99,8 +99,8 @@ func SignCapability(key crypto.Signer, deviceKeyID string, c Capability) (string
 	if err != nil {
 		return "", fmt.Errorf("devicekey: sign: %w", err)
 	}
-	if len(sig) != ed25519.SignatureSize {
-		return "", errors.New("devicekey: the signer returned no Ed25519 signature")
+	if len(sig) != mldsa.MLDSA65SignatureSize {
+		return "", errors.New("devicekey: the signer returned no ML-DSA-65 signature")
 	}
 	return input + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }

@@ -111,7 +111,7 @@ func (s *Service) handleOAuthMetadata(w http.ResponseWriter, _ *http.Request) {
 		CodeChallengeMethodsSupported:    []string{"S256"},
 		ClaimsSupported:                  []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr", "sid", "azp", "preferred_username", "email", "email_verified", "phone_number", "phone_number_verified", "roles"},
 		PromptValuesSupported:            []string{"none", "login", "consent"},
-		DPoPSigningAlgValuesSupported:    []string{"ES256"},
+		DPoPSigningAlgValuesSupported:    []string{"ML-DSA-65", "ES256"},
 		AuthorizationResponseIss:         true,
 		RequestParameterSupported:        false,
 		RequestURIParameterSupported:     false,

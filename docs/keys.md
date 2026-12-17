@@ -50,7 +50,7 @@ To keep the private keys out of the process entirely, set `Deps.KeySource` to yo
 ML-DSA (FIPS 204) signs as pure ML-DSA with an empty context, and JWKS publishes it as an `AKP` key with its `alg` and `pub` (RFC 9964). Verifiers need AuthKit built with Go 1.27 or later; remote applications and `private_key_jwt` clients may sign with ML-DSA keys too.
 
 - Tokens grow: an ML-DSA-65 signature is 3,309 bytes, 4,412 characters in the token. With typical claims an access token is about 5.0 KB (RS256: 0.95 KB, ES256: 0.7 KB), a resource's access token 5.2 KB and an ID token 5.0 KB; ML-DSA-44 makes them about 3.8 KB and ML-DSA-87 6.8 KB. They travel in the `Authorization` header and never in a cookie, within every common header limit.
-- DPoP proofs stay ES256: browsers cannot sign ML-DSA yet, and AuthKit's own tokens bind to the browser's key either way.
+- DPoP proofs accept `ML-DSA-65` (AKP JWK, preferred for native/workload clients) and `ES256` (for browsers that cannot sign ML-DSA via WebCrypto yet); workload `jwt-bearer` assertions and device keys require pure `ML-DSA-65`.
 - OpenID Connect requires RS256 ID tokens of a provider (Core §15.1): keep an RS256 key second for relying parties outside your deployment that expect it. A client naming no algorithm gets RS256 while a key has it, else the first key's algorithm.
 
 ## How rotation works
