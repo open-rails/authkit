@@ -2,7 +2,7 @@ package critical_test
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -252,9 +252,9 @@ var innerBuckets = map[string]func(t *testing.T, g *fixture){
 	"device_key_enroll_begin_identifier": func(t *testing.T, g *fixture) {
 		u := g.user(t)
 		sendsOnce(t, g, u.Email, func() response {
-			pub, _, err := ed25519.GenerateKey(nil)
+			priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
 			noError(t, err)
-			return g.call(t, "POST", "/device-keys/enroll/begin", "", map[string]string{"email": u.Email, "public_key": base64.RawURLEncoding.EncodeToString(pub), "label": "bucket"})
+			return g.call(t, "POST", "/device-keys/enroll/begin", "", map[string]string{"email": u.Email, "public_key": base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()), "label": "bucket"})
 		})
 	},
 	// Per inviting account, and per invited address whoever invites.

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,7 +13,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -50,15 +49,15 @@ func NewClient(baseURL string, hc *http.Client) (*Client, error) {
 // BeginEnrollment asks AuthKit to email a code to email for enrolling key.
 // label names the machine to the account owner (at most 128 bytes). A new
 // address creates the account where registration is open.
-func (c *Client) BeginEnrollment(ctx context.Context, email string, key ed25519.PublicKey, label string) (Enrollment, error) {
-	if len(key) != ed25519.PublicKeySize {
-		return Enrollment{}, errors.New("devicekey: the public key is not Ed25519")
+func (c *Client) BeginEnrollment(ctx context.Context, email string, key *mldsa.PublicKey, label string) (Enrollment, error) {
+	if key == nil || key.Parameters() != mldsa.MLDSA65() {
+		return Enrollment{}, errors.New("devicekey: the public key is not ML-DSA-65")
 	}
 	req := struct {
 		Email     string `json:"email"`
 		PublicKey string `json:"public_key"`
 		Label     string `json:"label,omitempty"`
-	}{email, base64.RawURLEncoding.EncodeToString(key), label}
+	}{email, base64.RawURLEncoding.EncodeToString(key.Bytes()), label}
 	var out struct {
 		ID        string    `json:"enrollment_id"`
 		Challenge string    `json:"challenge"`
@@ -70,7 +69,7 @@ func (c *Client) BeginEnrollment(ctx context.Context, email string, key ed25519.
 	if out.ID == "" || !validChallenge(out.Challenge) {
 		return Enrollment{}, malformed("/device-keys/enroll/begin")
 	}
-	return Enrollment{ID: out.ID, Challenge: out.Challenge, PublicKey: slices.Clone(key), ExpiresAt: out.ExpiresAt}, nil
+	return Enrollment{ID: out.ID, Challenge: out.Challenge, PublicKey: key, ExpiresAt: out.ExpiresAt}, nil
 }
 
 // FinishEnrollment proves the emailed code and possession of key (the
@@ -79,7 +78,7 @@ func (c *Client) BeginEnrollment(ctx context.Context, email string, key ed25519.
 // account's email, which RevokeOthers requires: re-enrolling a key already
 // enrolled on the account is how a machine obtains that proof.
 func (c *Client) FinishEnrollment(ctx context.Context, e Enrollment, key crypto.Signer, code, secondFactor string) (Session, error) {
-	if !isEd25519(key) || !key.Public().(ed25519.PublicKey).Equal(e.PublicKey) {
+	if !isMLDSA65(key) || e.PublicKey == nil || !key.Public().(*mldsa.PublicKey).Equal(e.PublicKey) {
 		return Session{}, errors.New("devicekey: the key is not the enrollment's key")
 	}
 	sig, err := SignEnrollment(key, e.Challenge)

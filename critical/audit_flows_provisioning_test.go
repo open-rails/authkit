@@ -2,7 +2,7 @@ package critical_test
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -193,10 +193,10 @@ func TestAuditDeviceKeyBackupCodeAndIdempotentLogout(t *testing.T) {
 
 	machine, err := devicekey.NewClient(f.server.URL+f.auth.APIBase(), f.server.Client())
 	noError(t, err)
-	pub1, priv1, err := ed25519.GenerateKey(nil)
+	priv1, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	noError(t, err)
 
-	e1, err := machine.BeginEnrollment(t.Context(), u.Email, pub1, "backup-code-device")
+	e1, err := machine.BeginEnrollment(t.Context(), u.Email, priv1.PublicKey(), "backup-code-device")
 	noError(t, err)
 	code1 := f.out.Last(t, iam.MessageVerification, u.Email).Code
 
@@ -214,9 +214,9 @@ func TestAuditDeviceKeyBackupCodeAndIdempotentLogout(t *testing.T) {
 	}
 
 	// The spent backup code must not work a second time.
-	pub2, priv2, err := ed25519.GenerateKey(nil)
+	priv2, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	noError(t, err)
-	e2, err := machine.BeginEnrollment(t.Context(), u.Email, pub2, "second-device")
+	e2, err := machine.BeginEnrollment(t.Context(), u.Email, priv2.PublicKey(), "second-device")
 	noError(t, err)
 	code2 := f.out.Last(t, iam.MessageVerification, u.Email).Code
 	if _, err := machine.FinishEnrollment(t.Context(), e2, priv2, code2, dashedLower); err == nil {
@@ -243,9 +243,9 @@ func TestAuditDeviceKeyEnrollmentRejectsBannedUserAfterBegin(t *testing.T) {
 
 	// Case 1: Account does not exist at Begin, is created with MFA before Finish.
 	const raceEmail = "device-race-mfa@example.com"
-	pub1, priv1, err := ed25519.GenerateKey(nil)
+	priv1, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	noError(t, err)
-	e1, err := machine.BeginEnrollment(t.Context(), raceEmail, pub1, "race-key")
+	e1, err := machine.BeginEnrollment(t.Context(), raceEmail, priv1.PublicKey(), "race-key")
 	noError(t, err)
 	code1 := f.out.Last(t, iam.MessageVerification, raceEmail).Code
 
@@ -267,9 +267,9 @@ func TestAuditDeviceKeyEnrollmentRejectsBannedUserAfterBegin(t *testing.T) {
 
 	// Case 2: Existing account is banned between Begin and Finish.
 	u := f.user(t)
-	pub2, priv2, err := ed25519.GenerateKey(nil)
+	priv2, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	noError(t, err)
-	e2, err := machine.BeginEnrollment(t.Context(), u.Email, pub2, "banned-key")
+	e2, err := machine.BeginEnrollment(t.Context(), u.Email, priv2.PublicKey(), "banned-key")
 	noError(t, err)
 	code2 := f.out.Last(t, iam.MessageVerification, u.Email).Code
 	noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))

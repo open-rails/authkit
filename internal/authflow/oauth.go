@@ -2,7 +2,7 @@ package authflow
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -343,10 +343,11 @@ func NarrowsAuthorizationDetails(granted, narrowed json.RawMessage) bool {
 }
 
 // RFC 7523 §2.1 JWT-bearer grant with a device-key capability (#437): a
-// workload signs a short-lived assertion with its own P-256 key, carried in
-// the header, proves the same key with DPoP, and embeds a capability one of
-// the user's device keys signed offline (EdDSA) for that key: the operations
-// it may do for the user on one resource until the capability expires.
+// workload signs a short-lived assertion with its own ML-DSA-65 AKP key,
+// carried in the header, proves the same key with DPoP, and embeds a
+// capability one of the user's device keys signed offline (ML-DSA-65) for
+// that key: the operations it may do for the user on one resource until the
+// capability expires.
 
 // OAuthJWTBearer is a jwt-bearer token request: Assertion, and JKT, the key
 // the request's DPoP proof proved ("" without one).
@@ -367,7 +368,7 @@ const (
 	// AssertionSkew is the clock skew allowed on exp, nbf and iat.
 	AssertionSkew = 30 * time.Second
 
-	maxAssertionBytes = 16 << 10
+	maxAssertionBytes = 32 << 10
 )
 
 // Reasons a jwt-bearer refusal carries (OAuthError.Reason).
@@ -418,7 +419,7 @@ var (
 )
 
 // ParseJWTBearerAssertion verifies raw for clientID at tokenEndpoint: its
-// ES256 signature by the P-256 key its header carries (typ, when present,
+// ML-DSA-65 signature by the AKP key its header carries (typ, when present,
 // "JWT"), iss the client, a sub, aud the token endpoint alone, exp no
 // further than MaxAssertionLifetime ahead, a jti of 16-128 characters, and a
 // capability. The jti's replay is the caller's to check.
@@ -436,9 +437,9 @@ func ParseJWTBearerAssertion(raw, clientID, tokenEndpoint string, now time.Time)
 	if err != nil {
 		return invalid("the assertion must be a JWT")
 	}
-	jkt, err := parsed.VerifyEmbeddedES256()
+	jkt, err := parsed.VerifyEmbeddedMLDSA65()
 	if err != nil {
-		return invalid("the assertion must be signed with ES256 by the P-256 key in its jwk header")
+		return invalid("the assertion must be signed with ML-DSA-65 by the AKP key in its jwk header")
 	}
 	for name, value := range parsed.Header {
 		switch {
@@ -484,12 +485,12 @@ func CapabilityKeyID(raw string) (string, *OAuthError) {
 	return strings.ToLower(kid), nil
 }
 
-// VerifyCapability verifies raw's EdDSA signature by key, the device key
+// VerifyCapability verifies raw's ML-DSA-65 signature by key, the device key
 // kid, and its claims at now: typ devicekey.CapabilityType, a user sub, a sole aud,
 // cnf.jkt alone, a jti of 16-128 characters, authorization_details, and exp
 // no further than MaxCapabilityLifetime ahead. Whose key it is, the binding,
 // the operations' types and the replay are the caller's to check.
-func VerifyCapability(raw, kid string, key ed25519.PublicKey, now time.Time) (Capability, *OAuthError) {
+func VerifyCapability(raw, kid string, key *mldsa.PublicKey, now time.Time) (Capability, *OAuthError) {
 	invalid := func(description string) (Capability, *OAuthError) {
 		return Capability{}, JWTBearerRefusal(ReasonCapabilityInvalid, description)
 	}
@@ -498,9 +499,9 @@ func VerifyCapability(raw, kid string, key ed25519.PublicKey, now time.Time) (Ca
 		return invalid("the capability must be a JWT")
 	}
 	if len(parsed.Header) != 3 || !strings.EqualFold(jws.String(parsed.Header["kid"]), kid) || jws.String(parsed.Header["typ"]) != devicekey.CapabilityType {
-		return invalid("the capability header must be exactly alg EdDSA, typ " + devicekey.CapabilityType + " and kid")
+		return invalid("the capability header must be exactly alg ML-DSA-65, typ " + devicekey.CapabilityType + " and kid")
 	}
-	if parsed.VerifyEdDSA(key) != nil {
+	if parsed.VerifyMLDSA65(key) != nil {
 		return invalid("the capability's signature is not its device key's")
 	}
 	c := parsed.Claims

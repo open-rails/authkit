@@ -12,8 +12,8 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -130,8 +130,35 @@ func (p Parsed) VerifyEmbeddedES256() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
 }
 
-// VerifyEdDSA verifies an EdDSA (Ed25519) signature by key.
-func (p Parsed) VerifyEdDSA(key ed25519.PublicKey) error { return p.Verify(key, "EdDSA") }
+// VerifyEmbeddedMLDSA65 verifies an ML-DSA-65 signature by the public AKP key
+// the header carries (jwk: exactly kty "AKP", alg "ML-DSA-65" and canonical
+// unpadded base64url pub of 1952 bytes), and returns the key's RFC 7638 /
+// RFC 9964 thumbprint (unpadded base64url). It proves possession of that key,
+// nothing else.
+func (p Parsed) VerifyEmbeddedMLDSA65() (string, error) {
+	if p.Alg() != "ML-DSA-65" {
+		return "", ErrInvalid
+	}
+	jwk, err := Object(p.Header["jwk"])
+	if err != nil || len(jwk) != 3 || String(jwk["kty"]) != "AKP" || String(jwk["alg"]) != "ML-DSA-65" {
+		return "", ErrInvalid
+	}
+	pub := String(jwk["pub"])
+	pubBytes, err := base64.RawURLEncoding.Strict().DecodeString(pub)
+	if err != nil || len(pubBytes) != mldsa.MLDSA65PublicKeySize || base64.RawURLEncoding.EncodeToString(pubBytes) != pub {
+		return "", ErrInvalid
+	}
+	key, err := mldsa.NewPublicKey(mldsa.MLDSA65(), pubBytes)
+	if err != nil || p.Verify(key, "ML-DSA-65") != nil {
+		return "", ErrInvalid
+	}
+	// RFC 7638 / RFC 9964: lexicographic member order and only required public members.
+	sum := sha256.Sum256([]byte(`{"alg":"ML-DSA-65","kty":"AKP","pub":"` + pub + `"}`))
+	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
+}
+
+// VerifyMLDSA65 verifies an ML-DSA-65 signature by key.
+func (p Parsed) VerifyMLDSA65(key *mldsa.PublicKey) error { return p.Verify(key, "ML-DSA-65") }
 
 func decodeObject(encoded string) (map[string]json.RawMessage, error) {
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(encoded)

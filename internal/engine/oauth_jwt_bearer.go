@@ -10,6 +10,7 @@ package engine
 
 import (
 	"context"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -130,7 +131,11 @@ func (s *Engine) verifyCapability(ctx context.Context, raw string, now time.Time
 	case err != nil:
 		return authflow.Capability{}, err
 	}
-	c, oerr := authflow.VerifyCapability(raw, kid, key.PublicKey, now)
+	pub, err := mldsa.NewPublicKey(mldsa.MLDSA65(), key.PublicKey)
+	if err != nil {
+		return authflow.Capability{}, authflow.JWTBearerRefusal(authflow.ReasonCapabilityInvalid, "the capability's signature is not its device key's")
+	}
+	c, oerr := authflow.VerifyCapability(raw, kid, pub, now)
 	switch {
 	case oerr != nil:
 		return authflow.Capability{}, oerr

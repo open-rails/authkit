@@ -1,7 +1,6 @@
 package iam
 
 import (
-	"crypto/ed25519"
 	"strings"
 	"time"
 )
@@ -224,16 +223,17 @@ type UserEntry struct {
 	Entitlements []string `json:"entitlements"`
 }
 
-// DeviceKey is an Ed25519 key a native client signs in with. Current marks
-// the key behind the access token of the request that listed it.
+// DeviceKey is an ML-DSA-65 key (FIPS 204, 1952-byte public key) a native
+// client signs in with. Current marks the key behind the access token of the
+// request that listed it.
 type DeviceKey struct {
-	ID         string            `json:"id"`
-	Label      *string           `json:"label"`
-	PublicKey  ed25519.PublicKey `json:"public_key"`
-	CreatedAt  time.Time         `json:"created_at"`
-	LastUsedAt *time.Time        `json:"last_used_at"`
-	RevokedAt  *time.Time        `json:"revoked_at"`
-	Current    bool              `json:"current"`
+	ID         string     `json:"id"`
+	Label      *string    `json:"label"`
+	PublicKey  []byte     `json:"public_key"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	RevokedAt  *time.Time `json:"revoked_at"`
+	Current    bool       `json:"current"`
 }
 
 // Session is one refresh session on this deployment's issuer. Current marks

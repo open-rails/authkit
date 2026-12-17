@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/mldsa"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"strings"
@@ -29,7 +31,7 @@ func (s *Service) handleDeviceKeyEnrollBeginPOST(w http.ResponseWriter, r *http.
 		return
 	}
 	email := contact.NormalizeEmail(req.Email)
-	if len(email) > 320 || contact.ValidateEmail(email) != nil || len(strings.TrimSpace(req.PublicKey)) != 43 || len(strings.TrimSpace(req.Label)) > 128 {
+	if len(email) > 320 || contact.ValidateEmail(email) != nil || len(strings.TrimSpace(req.PublicKey)) != base64.RawURLEncoding.EncodedLen(mldsa.MLDSA65PublicKeySize) || len(strings.TrimSpace(req.Label)) > 128 {
 		s.fail(w, errmodel.CodeInvalidRequest)
 		return
 	}
@@ -51,7 +53,7 @@ func (s *Service) handleDeviceKeyEnrollFinishPOST(w http.ResponseWriter, r *http
 		s.fail(w, errmodel.CodeInvalidRequest)
 		return
 	}
-	if len(strings.TrimSpace(req.EnrollmentID)) != 43 || len(strings.TrimSpace(req.Code)) != 6 || len(strings.TrimSpace(req.Signature)) != 86 || len(strings.TrimSpace(req.SecondFactor)) > 32 {
+	if len(strings.TrimSpace(req.EnrollmentID)) != 43 || len(strings.TrimSpace(req.Code)) != 6 || len(strings.TrimSpace(req.Signature)) != base64.RawURLEncoding.EncodedLen(mldsa.MLDSA65SignatureSize) || len(strings.TrimSpace(req.SecondFactor)) > 32 {
 		s.fail(w, errmodel.CodeInvalidRequest)
 		return
 	}
@@ -113,7 +115,7 @@ func (s *Service) handleDeviceKeyLoginFinishPOST(w http.ResponseWriter, r *http.
 		s.fail(w, errmodel.CodeInvalidRequest)
 		return
 	}
-	if len(strings.TrimSpace(req.ChallengeID)) != 43 || len(strings.TrimSpace(req.Signature)) != 86 {
+	if len(strings.TrimSpace(req.ChallengeID)) != 43 || len(strings.TrimSpace(req.Signature)) != base64.RawURLEncoding.EncodedLen(mldsa.MLDSA65SignatureSize) {
 		s.fail(w, errmodel.CodeInvalidRequest)
 		return
 	}

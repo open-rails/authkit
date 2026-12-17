@@ -228,7 +228,7 @@ type User struct {
 	ImportedAt *time.Time
 }
 
-// Ed25519 public keys for native clients. Revoked rows remain tombstones and cannot be re-enrolled.
+// ML-DSA-65 public keys (FIPS 204, 1952 bytes) for native clients. Revoked rows remain tombstones and cannot be re-enrolled.
 type UserDeviceKey struct {
 	ID          string
 	UserID      string
