@@ -123,3 +123,23 @@ func TestCriticalDeviceKeys(t *testing.T) {
 		}
 	})
 }
+
+func TestAuditDeviceKeyEnrollmentCreatesNewAccount(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, authtest.WithConfig(func(c *authkit.Config) { mountGroups(c, iam.RouteDeviceKeys) }))
+	machine, err := devicekey.NewClient(f.server.URL+f.auth.APIBase(), f.server.Client())
+	noError(t, err)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	noError(t, err)
+
+	email := "new-device-user-" + t.Name() + "@example.test"
+	e, err := machine.BeginEnrollment(t.Context(), email, key.PublicKey(), "fresh laptop")
+	noError(t, err)
+	code := f.out.Last(t, iam.MessageVerification, email).Code
+	enrolled, err := machine.FinishEnrollment(t.Context(), e, key, code, "")
+	noError(t, err)
+	if enrolled.AccessToken == "" || enrolled.DeviceKey.ID == "" {
+		t.Fatalf("expected enrolled session for new account, got %+v", enrolled)
+	}
+	f.call(t, "GET", "/me", enrolled.AccessToken, nil).want(t, http.StatusOK, "")
+}

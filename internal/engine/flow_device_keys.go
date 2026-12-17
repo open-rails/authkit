@@ -396,18 +396,18 @@ func (s *Engine) enrollDeviceKey(ctx context.Context, record deviceKeyEnrollment
 		if err := s.requireRegistrationAgreements(nil); err != nil {
 			return iam.DeviceKey{}, "", false, err
 		}
-		newID, err := newUUIDV7String()
-		if err != nil {
-			return iam.DeviceKey{}, "", false, err
+		newID, idErr := newUUIDV7String()
+		if idErr != nil {
+			return iam.DeviceKey{}, "", false, idErr
 		}
-		inserted, err := q.DeviceKeyEnrollUserInsert(ctx, db.DeviceKeyEnrollUserInsertParams{ID: newID, TenantID: tenantKey, Email: record.Email})
-		if err != nil {
-			return iam.DeviceKey{}, "", false, err
+		inserted, insertErr := q.DeviceKeyEnrollUserInsert(ctx, db.DeviceKeyEnrollUserInsertParams{ID: newID, TenantID: tenantKey, Email: record.Email})
+		if insertErr != nil {
+			return iam.DeviceKey{}, "", false, insertErr
 		}
 		if inserted == 1 {
 			createdAccount = true
-			if err := s.emitEvents(ctx, tx, iam.UserIdentity(newID), userEvent(iam.EventUserRegistered, newID)); err != nil {
-				return iam.DeviceKey{}, "", false, err
+			if emitErr := s.emitEvents(ctx, tx, iam.UserIdentity(newID), userEvent(iam.EventUserRegistered, newID)); emitErr != nil {
+				return iam.DeviceKey{}, "", false, emitErr
 			}
 		}
 		account, err = q.UserByEmail(ctx, db.UserByEmailParams{TenantID: tenantKey, Email: record.Email})
