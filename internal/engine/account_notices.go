@@ -9,7 +9,25 @@ import (
 
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/db"
+	"github.com/open-rails/authkit/internal/errmodel"
 )
+
+// noticeErrorCode maps a notice error to a fixed, allowlisted classification so
+// raw provider error text (which may echo recipient addresses, phone numbers,
+// codes, links, or provider secrets) never enters server logs.
+func noticeErrorCode(err error) string {
+	switch code := errmodel.CodeOf(err); code {
+	case errmodel.CodeEmailDeliveryFailed,
+		errmodel.CodeSMSDeliveryFailed,
+		errmodel.CodeEmailUnavailable,
+		errmodel.CodeSMSUnavailable,
+		errmodel.CodePhoneNumberNotAllowed,
+		errmodel.CodePhoneCountryNotAllowed:
+		return code.String()
+	default:
+		return "notice_failed"
+	}
+}
 
 // notifyAccount sends n to u's email, else to its phone.
 func (s *Engine) notifyAccount(ctx context.Context, u *db.User, n note) {
@@ -25,7 +43,7 @@ func (s *Engine) notifyAccount(ctx context.Context, u *db.User, n note) {
 		err = s.sendSMS(ctx, *u.PhoneNumber, n)
 	}
 	if err != nil {
-		s.log.ErrorContext(ctx, "authkit: account notice failed", "kind", n.kind, "user_id", u.ID, "error", err)
+		s.log.ErrorContext(ctx, "authkit: account notice failed", "kind", n.kind, "user_id", u.ID, "error_code", noticeErrorCode(err))
 	}
 }
 
@@ -33,7 +51,7 @@ func (s *Engine) notifyAccount(ctx context.Context, u *db.User, n note) {
 func (s *Engine) notifyUser(ctx context.Context, userID string, n note) {
 	u, err := s.getUserByID(ctx, userID)
 	if err != nil {
-		s.log.ErrorContext(ctx, "authkit: account notice failed", "kind", n.kind, "user_id", userID, "error", err)
+		s.log.ErrorContext(ctx, "authkit: account notice failed", "kind", n.kind, "user_id", userID, "error_code", noticeErrorCode(err))
 		return
 	}
 	s.notifyAccount(ctx, u, n)
