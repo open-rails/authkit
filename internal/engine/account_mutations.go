@@ -902,7 +902,7 @@ func (s *Engine) notifyMFAReset(ctx context.Context, userID string) {
 		return
 	}
 	if err := s.sendEmail(ctx, *u.Email, note{kind: iam.MessageMFAReset, userID: userID, username: deref(u.Username), lang: s.userLanguage(ctx, userID)}); err != nil {
-		s.log.ErrorContext(ctx, "authkit: MFA reset notice failed", "user_id", userID, "error", err)
+		s.log.ErrorContext(ctx, "authkit: MFA reset notice failed", "user_id", userID, "error", redactDeliveryError(err, *u.Email))
 	}
 }
 
