@@ -71,7 +71,7 @@ func (s *Engine) sendAccountRegistrationInviteEmail(ctx context.Context, email, 
 		return false
 	}
 	if err := s.sendEmail(ctx, email, note{kind: iam.MessageInvite, lang: s.messageLanguage(ctx, ""), link: inviteURL, expires: expires}); err != nil {
-		s.log.ErrorContext(ctx, "authkit: account-registration invite email failed; the inviter holds its URL", "error", err)
+		s.log.ErrorContext(ctx, "authkit: account-registration invite email failed; the inviter holds its URL", "error_code", noticeErrorCode(err))
 		return false
 	}
 	return true

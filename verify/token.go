@@ -263,12 +263,12 @@ func dpopChallenge(r *http.Request, err error) http.Header {
 	switch {
 	case errors.As(err, &nonce):
 		h.Set("DPoP-Nonce", string(nonce))
-		h.Set("WWW-Authenticate", `DPoP error="use_dpop_nonce", error_description="Resource server requires nonce in DPoP proof", algs="ES256"`)
+		h.Set("WWW-Authenticate", `DPoP error="use_dpop_nonce", error_description="Resource server requires nonce in DPoP proof", algs="ML-DSA-65 ES256"`)
 	case errors.Is(err, errDPoPProofRequired) || (isDPoPRequest(r) && errors.Is(err, ErrSenderProofRequired)):
-		h.Set("WWW-Authenticate", `DPoP error="invalid_dpop_proof", algs="ES256"`)
+		h.Set("WWW-Authenticate", `DPoP error="invalid_dpop_proof", algs="ML-DSA-65 ES256"`)
 	case isDPoPRequest(r):
 		if e := errmodel.As(err); e == nil || e.Status() == http.StatusUnauthorized {
-			h.Set("WWW-Authenticate", `DPoP error="invalid_token", algs="ES256"`)
+			h.Set("WWW-Authenticate", `DPoP error="invalid_token", algs="ML-DSA-65 ES256"`)
 		}
 	}
 	if len(h) == 0 {

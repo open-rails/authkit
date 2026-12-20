@@ -2,6 +2,8 @@ package critical_test
 
 import (
 	"crypto/ed25519"
+	"crypto/mldsa"
+	"encoding/base64"
 	"net/http"
 	"testing"
 
@@ -11,7 +13,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 )
 
-// TestCriticalDeviceKeys drives a machine's Ed25519 sign-in key over HTTP:
+// TestCriticalDeviceKeys drives a machine's ML-DSA-65 sign-in key over HTTP:
 // enrolled by the emailed code and its own signature, then signing in by
 // signing a fresh challenge.
 func TestCriticalDeviceKeys(t *testing.T) {
@@ -20,9 +22,10 @@ func TestCriticalDeviceKeys(t *testing.T) {
 	u := f.user(t)
 	machine, err := devicekey.NewClient(f.server.URL+f.auth.APIBase(), f.server.Client())
 	noError(t, err)
-	pub, key, err := ed25519.GenerateKey(nil)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	noError(t, err)
-	_, stranger, err := ed25519.GenerateKey(nil)
+	pub := key.PublicKey()
+	stranger, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	noError(t, err)
 	var enrolled devicekey.Session
 
@@ -57,6 +60,14 @@ func TestCriticalDeviceKeys(t *testing.T) {
 		if who.ID != u.ID || enrolled.DeviceKey.ID == "" {
 			t.Fatalf("the enrolled key signed in %s with key %q", who.ID, enrolled.DeviceKey.ID)
 		}
+		// Legacy 32-byte Ed25519 device keys are refused cleanly on enroll/begin.
+		legacyPub, _, err := ed25519.GenerateKey(nil)
+		noError(t, err)
+		f.call(t, "POST", "/device-keys/enroll/begin", "", map[string]string{
+			"email":      u.Email,
+			"public_key": base64.RawURLEncoding.EncodeToString(legacyPub),
+			"label":      "legacy-ed25519",
+		}).expect(t, http.StatusBadRequest, "invalid_request")
 		// The enrollment is spent.
 		if _, err := machine.FinishEnrollment(t.Context(), e, key, code, ""); err == nil {
 			t.Error("an enrollment finished twice")
@@ -111,4 +122,24 @@ func TestCriticalDeviceKeys(t *testing.T) {
 			t.Error("another key signed in as the enrolled one")
 		}
 	})
+}
+
+func TestAuditDeviceKeyEnrollmentCreatesNewAccount(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, authtest.WithConfig(func(c *authkit.Config) { mountGroups(c, iam.RouteDeviceKeys) }))
+	machine, err := devicekey.NewClient(f.server.URL+f.auth.APIBase(), f.server.Client())
+	noError(t, err)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	noError(t, err)
+
+	email := "new-device-user-" + t.Name() + "@example.test"
+	e, err := machine.BeginEnrollment(t.Context(), email, key.PublicKey(), "fresh laptop")
+	noError(t, err)
+	code := f.out.Last(t, iam.MessageVerification, email).Code
+	enrolled, err := machine.FinishEnrollment(t.Context(), e, key, code, "")
+	noError(t, err)
+	if enrolled.AccessToken == "" || enrolled.DeviceKey.ID == "" {
+		t.Fatalf("expected enrolled session for new account, got %+v", enrolled)
+	}
+	f.call(t, "GET", "/me", enrolled.AccessToken, nil).want(t, http.StatusOK, "")
 }

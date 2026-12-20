@@ -3,8 +3,8 @@ package authtest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base32"
@@ -243,12 +243,12 @@ type DeviceKey struct {
 	ID string
 	// UserID is the account's.
 	UserID string
-	Key    ed25519.PrivateKey
+	Key    *mldsa.PrivateKey
 	// AccessToken is the enrollment's sign-in.
 	AccessToken string
 }
 
-// EnrollDeviceKey enrolls a new Ed25519 device key on u with the devicekey
+// EnrollDeviceKey enrolls a new ML-DSA-65 device key on u with the devicekey
 // client, reading the emailed code from outbox and answering a second factor
 // with u.TOTP. The Client needs HTTP.Groups to mount iam.RouteDeviceKeys.
 func EnrollDeviceKey(t testing.TB, auth *authkit.Client, outbox *Outbox, u User) DeviceKey {
@@ -258,11 +258,11 @@ func EnrollDeviceKey(t testing.TB, auth *authkit.Client, outbox *Outbox, u User)
 	if err != nil {
 		t.Fatalf("authtest: device-key client: %v", err)
 	}
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := c.BeginEnrollment(ctx, u.Email, pub, "authtest")
+	e, err := c.BeginEnrollment(ctx, u.Email, priv.PublicKey(), "authtest")
 	if err != nil {
 		t.Fatalf("authtest: begin device-key enrollment for %s: %v", u.Email, err)
 	}

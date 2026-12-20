@@ -539,7 +539,7 @@ pkg authkit/authtest, type DPoPKey struct
 pkg authkit/authtest, type DeviceKey struct
 pkg authkit/authtest, type DeviceKey struct, AccessToken string
 pkg authkit/authtest, type DeviceKey struct, ID string
-pkg authkit/authtest, type DeviceKey struct, Key ed25519.PrivateKey
+pkg authkit/authtest, type DeviceKey struct, Key *mldsa.PrivateKey
 pkg authkit/authtest, type DeviceKey struct, UserID string
 pkg authkit/authtest, type GrantAuthorizer struct
 pkg authkit/authtest, type GrantAuthorizer struct, Decide func(iam.OAuthGrantRequest) (iam.OAuthGrantDecision, error)
@@ -605,7 +605,7 @@ pkg authkit/devicekey, func NewClient(string, *http.Client) (*Client, error)
 pkg authkit/devicekey, func SignCapability(crypto.Signer, string, Capability) (string, error)
 pkg authkit/devicekey, func SignEnrollment(crypto.Signer, string) (string, error)
 pkg authkit/devicekey, func SignLogin(crypto.Signer, string) (string, error)
-pkg authkit/devicekey, method (*Client) BeginEnrollment(context.Context, string, ed25519.PublicKey, string) (Enrollment, error)
+pkg authkit/devicekey, method (*Client) BeginEnrollment(context.Context, string, *mldsa.PublicKey, string) (Enrollment, error)
 pkg authkit/devicekey, method (*Client) FinishEnrollment(context.Context, Enrollment, crypto.Signer, string, string) (Session, error)
 pkg authkit/devicekey, method (*Client) List(context.Context, string) ([]iam.DeviceKey, error)
 pkg authkit/devicekey, method (*Client) Login(context.Context, string, crypto.Signer) (Session, error)
@@ -628,7 +628,7 @@ pkg authkit/devicekey, type Enrollment struct
 pkg authkit/devicekey, type Enrollment struct, Challenge string
 pkg authkit/devicekey, type Enrollment struct, ExpiresAt time.Time
 pkg authkit/devicekey, type Enrollment struct, ID string
-pkg authkit/devicekey, type Enrollment struct, PublicKey ed25519.PublicKey
+pkg authkit/devicekey, type Enrollment struct, PublicKey *mldsa.PublicKey
 pkg authkit/devicekey, type SecondFactorRequired struct
 pkg authkit/devicekey, type SecondFactorRequired struct, Method string
 pkg authkit/devicekey, type Session struct
@@ -1013,7 +1013,7 @@ pkg authkit/iam, type DeviceKey struct, Current bool `json:"current"`
 pkg authkit/iam, type DeviceKey struct, ID string `json:"id"`
 pkg authkit/iam, type DeviceKey struct, Label *string `json:"label"`
 pkg authkit/iam, type DeviceKey struct, LastUsedAt *time.Time `json:"last_used_at"`
-pkg authkit/iam, type DeviceKey struct, PublicKey ed25519.PublicKey `json:"public_key"`
+pkg authkit/iam, type DeviceKey struct, PublicKey []byte `json:"public_key"`
 pkg authkit/iam, type DeviceKey struct, RevokedAt *time.Time `json:"revoked_at"`
 pkg authkit/iam, type Error interface
 pkg authkit/iam, type Error interface, Code() string

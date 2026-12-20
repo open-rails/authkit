@@ -1,8 +1,8 @@
 // Package devicekey is the client side of AuthKit's device-key protocol, for
-// CLIs and machines. A machine holds an Ed25519 key, enrolls it once with a
-// code emailed to the account (plus the account's second factor, when it has
-// one), then signs in with it for short access tokens. There is no refresh
-// token: signing a fresh challenge is the refresh.
+// CLIs and machines. A machine holds a FIPS 204 ML-DSA-65 key, enrolls it once
+// with a code emailed to the account (plus the account's second factor, when
+// it has one), then signs in with it for short access tokens. There is no
+// refresh token: signing a fresh challenge is the refresh.
 //
 // A device key signs domain || 0x00 || challenge, where challenge is the
 // server's raw 32-byte challenge. The domain separates enrollment from login,
@@ -13,7 +13,7 @@ package devicekey
 
 import (
 	"crypto"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -51,29 +51,29 @@ func SignLogin(key crypto.Signer, challenge string) (string, error) {
 }
 
 func sign(key crypto.Signer, domain, challenge string) (string, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(challenge)
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(challenge)
 	if err != nil || len(raw) != challengeSize {
 		return "", errors.New("devicekey: the challenge is not 32 base64url bytes")
 	}
-	if !isEd25519(key) {
-		return "", errors.New("devicekey: the key is not an Ed25519 signer")
+	if !isMLDSA65(key) {
+		return "", errors.New("devicekey: the key is not an ML-DSA-65 signer")
 	}
 	sig, err := key.Sign(nil, Message(domain, raw), crypto.Hash(0))
 	if err != nil {
 		return "", fmt.Errorf("devicekey: sign: %w", err)
 	}
-	if len(sig) != ed25519.SignatureSize {
-		return "", errors.New("devicekey: the signer returned no Ed25519 signature")
+	if len(sig) != mldsa.MLDSA65SignatureSize {
+		return "", errors.New("devicekey: the signer returned no ML-DSA-65 signature")
 	}
 	return base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
-func isEd25519(key crypto.Signer) bool {
+func isMLDSA65(key crypto.Signer) bool {
 	if key == nil {
 		return false
 	}
-	pub, ok := key.Public().(ed25519.PublicKey)
-	return ok && len(pub) == ed25519.PublicKeySize
+	pub, ok := key.Public().(*mldsa.PublicKey)
+	return ok && pub != nil && pub.Parameters() == mldsa.MLDSA65()
 }
 
 // Enrollment is a pending enrollment: BeginEnrollment's answer, finished with
@@ -82,7 +82,7 @@ func isEd25519(key crypto.Signer) bool {
 type Enrollment struct {
 	ID        string
 	Challenge string
-	PublicKey ed25519.PublicKey
+	PublicKey *mldsa.PublicKey
 	ExpiresAt time.Time
 }
 

@@ -1,16 +1,24 @@
 package critical_test
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/authtest"
+	"github.com/open-rails/authkit/devicekey"
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/internal/jwa"
 )
 
 // A workload keeps acting for its user without the user's device: its key
@@ -94,6 +102,59 @@ func TestCriticalWorkloads(t *testing.T) {
 		status, body = as.JWTBearerToken(t, authtest.JWTBearerRequest{ClientID: "once", Key: workload, Capability: once})
 		refused(t, "refused", status, body)
 
+		// Discovery metadata advertises ML-DSA-65 for DPoP.
+		metaResp, err := as.HTTPClient().Get(as.URL + iam.OpenIDConfigurationPath)
+		noError(t, err)
+		defer func() { _ = metaResp.Body.Close() }()
+		var meta struct {
+			DPoPAlgs []string `json:"dpop_signing_alg_values_supported"`
+		}
+		noError(t, json.NewDecoder(metaResp.Body).Decode(&meta))
+		if !slices.Contains(meta.DPoPAlgs, "ML-DSA-65") {
+			t.Fatalf("dpop_signing_alg_values_supported = %v, want ML-DSA-65", meta.DPoPAlgs)
+		}
+
+		// Legacy EdDSA capability is refused.
+		_, legacyEdPriv, err := ed25519.GenerateKey(rand.Reader)
+		noError(t, err)
+		edHdr, _ := json.Marshal(map[string]string{"alg": "EdDSA", "typ": devicekey.CapabilityType, "kid": device.ID})
+		edClaims, _ := json.Marshal(map[string]any{
+			"sub": device.UserID, "aud": resource, "cnf": map[string]string{"jkt": workload.Thumbprint()},
+			"authorization_details": json.RawMessage(reads(1)),
+			"jti":                   "0123456789abcdef", "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(),
+		})
+		edInput := base64.RawURLEncoding.EncodeToString(edHdr) + "." + base64.RawURLEncoding.EncodeToString(edClaims)
+		edCap := edInput + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(legacyEdPriv, []byte(edInput)))
+		status, body = as.JWTBearerToken(t, authtest.JWTBearerRequest{ClientID: "renewing", Key: workload, Capability: edCap})
+		refused(t, "capability_invalid", status, body)
+
+		// Legacy ES256 jwt-bearer assertion is refused.
+		ecPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		noError(t, err)
+		ecRaw, _ := ecPriv.PublicKey.Bytes()
+		esHdr, _ := json.Marshal(map[string]any{
+			"alg": "ES256", "typ": "JWT",
+			"jwk": map[string]string{
+				"kty": "EC", "crv": "P-256",
+				"x": base64.RawURLEncoding.EncodeToString(ecRaw[1:33]),
+				"y": base64.RawURLEncoding.EncodeToString(ecRaw[33:]),
+			},
+		})
+		esClaims, _ := json.Marshal(map[string]any{
+			"iss": "renewing", "sub": workload.Thumbprint(), "aud": as.TokenEndpoint(),
+			"jti": "fedcba9876543210", "iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(),
+			"capability": c,
+		})
+		esInput := base64.RawURLEncoding.EncodeToString(esHdr) + "." + base64.RawURLEncoding.EncodeToString(esClaims)
+		esAlg, _ := jwa.Lookup("ES256")
+		esSig, err := esAlg.Sign(ecPriv, []byte(esInput))
+		noError(t, err)
+		status, body = as.JWTBearerToken(t, authtest.JWTBearerRequest{
+			ClientID:  "renewing",
+			Key:       workload,
+			Assertion: esInput + "." + base64.RawURLEncoding.EncodeToString(esSig),
+		})
+		refused(t, "assertion_invalid", status, body)
 	})
 
 	t.Run("AK-J35-C02_a_capability_carries_up_to_64_operations", func(t *testing.T) {
