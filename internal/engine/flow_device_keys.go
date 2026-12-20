@@ -364,7 +364,7 @@ func (s *Engine) notifyDeviceKeyEnrolled(ctx context.Context, u *db.User, key ia
 	}
 	if err := s.sendEmail(ctx, *u.Email, note{kind: iam.MessageDeviceKeyEnrolled, userID: u.ID, username: deref(u.Username),
 		lang: s.userLanguage(ctx, u.ID), device: deref(key.Label), at: key.CreatedAt}); err != nil {
-		s.log.ErrorContext(ctx, "authkit: device-key enrollment notice failed", "user_id", u.ID, "error", redactDeliveryError(err, *u.Email))
+		s.log.ErrorContext(ctx, "authkit: device-key enrollment notice failed", "user_id", u.ID, "error_code", noticeErrorCode(err))
 	}
 }
 

@@ -5,40 +5,28 @@ package engine
 
 import (
 	"context"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/db"
+	"github.com/open-rails/authkit/internal/errmodel"
 )
 
-var (
-	noticeEmailRe = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
-	noticePhoneRe = regexp.MustCompile(`\+[1-9]\d{6,14}\b|\(\d{3}\)\s*\d{3}[\s-]\d{4}\b`)
-)
-
-// redactDeliveryError scrubs recipient contact details (the known recipient
-// address/number when provided, plus any email or phone pattern echoed by the
-// provider) from an error string before writing it to logs.
-func redactDeliveryError(err error, recipients ...string) string {
-	if err == nil {
-		return ""
+// noticeErrorCode maps a notice error to a fixed, allowlisted classification so
+// raw provider error text (which may echo recipient addresses, phone numbers,
+// codes, links, or provider secrets) never enters server logs.
+func noticeErrorCode(err error) string {
+	switch code := errmodel.CodeOf(err); code {
+	case errmodel.CodeEmailDeliveryFailed,
+		errmodel.CodeSMSDeliveryFailed,
+		errmodel.CodeEmailUnavailable,
+		errmodel.CodeSMSUnavailable,
+		errmodel.CodePhoneNumberNotAllowed,
+		errmodel.CodePhoneCountryNotAllowed:
+		return code.String()
+	default:
+		return "notice_failed"
 	}
-	s := err.Error()
-	for _, r := range recipients {
-		r = strings.TrimSpace(r)
-		if r == "" {
-			continue
-		}
-		s = strings.ReplaceAll(s, r, "[redacted]")
-		if lower := strings.ToLower(r); lower != r {
-			s = strings.ReplaceAll(s, lower, "[redacted]")
-		}
-	}
-	s = noticeEmailRe.ReplaceAllString(s, "[redacted-email]")
-	s = noticePhoneRe.ReplaceAllString(s, "[redacted-phone]")
-	return s
 }
 
 // notifyAccount sends n to u's email, else to its phone.
@@ -47,20 +35,15 @@ func (s *Engine) notifyAccount(ctx context.Context, u *db.User, n note) {
 		return
 	}
 	n.userID, n.username, n.lang = u.ID, deref(u.Username), s.messageLanguage(ctx, deref(u.PreferredLanguage))
-	var (
-		err       error
-		recipient string
-	)
+	var err error
 	switch {
 	case u.Email != nil && s.email != nil:
-		recipient = *u.Email
-		err = s.sendEmail(ctx, recipient, n)
+		err = s.sendEmail(ctx, *u.Email, n)
 	case u.Email == nil && u.PhoneNumber != nil && s.sms != nil:
-		recipient = *u.PhoneNumber
-		err = s.sendSMS(ctx, recipient, n)
+		err = s.sendSMS(ctx, *u.PhoneNumber, n)
 	}
 	if err != nil {
-		s.log.ErrorContext(ctx, "authkit: account notice failed", "kind", n.kind, "user_id", u.ID, "error", redactDeliveryError(err, recipient))
+		s.log.ErrorContext(ctx, "authkit: account notice failed", "kind", n.kind, "user_id", u.ID, "error_code", noticeErrorCode(err))
 	}
 }
 
@@ -68,7 +51,7 @@ func (s *Engine) notifyAccount(ctx context.Context, u *db.User, n note) {
 func (s *Engine) notifyUser(ctx context.Context, userID string, n note) {
 	u, err := s.getUserByID(ctx, userID)
 	if err != nil {
-		s.log.ErrorContext(ctx, "authkit: account notice failed", "kind", n.kind, "user_id", userID, "error", err)
+		s.log.ErrorContext(ctx, "authkit: account notice failed", "kind", n.kind, "user_id", userID, "error_code", noticeErrorCode(err))
 		return
 	}
 	s.notifyAccount(ctx, u, n)
@@ -92,7 +75,7 @@ func (s *Engine) notifyContactChanges(ctx context.Context, userID string, change
 		if u == nil {
 			var err error
 			if u, err = s.getUserByID(ctx, userID); err != nil {
-				s.notifyContactChanged(userID, err, c.Previous, c.Current)
+				s.notifyContactChanged(userID, err)
 				return
 			}
 		}
@@ -107,6 +90,6 @@ func (s *Engine) notifyContactChanges(ctx context.Context, userID string, change
 			n.contact = contactPhone
 			err = s.sendSMS(ctx, c.Previous, n)
 		}
-		s.notifyContactChanged(userID, err, c.Previous, c.Current)
+		s.notifyContactChanged(userID, err)
 	}
 }

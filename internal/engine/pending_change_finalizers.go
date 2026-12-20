@@ -126,8 +126,8 @@ func (s *Engine) applyContactChange(ctx context.Context, rec pendingChange, chan
 
 // notifyContactChanged logs a failed notice to a replaced address (without
 // the address): the change is already committed.
-func (s *Engine) notifyContactChanged(userID string, err error, recipients ...string) {
+func (s *Engine) notifyContactChanged(userID string, err error) {
 	if err != nil {
-		s.log.Error("authkit: contact-change notice to the previous address failed", "user_id", userID, "error", redactDeliveryError(err, recipients...))
+		s.log.Error("authkit: contact-change notice to the previous address failed", "user_id", userID, "error_code", noticeErrorCode(err))
 	}
 }
