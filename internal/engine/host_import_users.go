@@ -216,7 +216,7 @@ func (s *Engine) ImportUsers(ctx context.Context, rows []iam.ImportUser, opts ia
 	for start := 0; start < len(prepared) && err == nil; start += importUsersChunkSize {
 		chunk := prepared[start:min(start+importUsersChunkSize, len(prepared))]
 		for attempt := 1; ; attempt++ {
-			err = s.importChunk(ctx, chunk, merge, client)
+			err = s.importChunk(ctx, chunk, merge, client, opts.ReservedUsernameKeys)
 			if !errors.Is(err, errImportProviderRaced) || attempt == importChunkAttempts {
 				break
 			}
@@ -327,7 +327,7 @@ func (s *Engine) prepareImportRow(idx int, in iam.ImportUser) (*importRow, error
 
 // importChunk imports one chunk in one transaction. Outcomes stand only once
 // it commits; on error every row of the chunk is left unreported.
-func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool, client *river.Client[pgx.Tx]) (err error) {
+func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool, client *river.Client[pgx.Tx], reserved map[string]struct{}) (err error) {
 	for _, p := range chunk {
 		p.banned, p.revoked = false, nil
 		p.username, p.name, p.held = p.requested, naming.Key(p.requested), ""
@@ -385,7 +385,7 @@ func (s *Engine) importChunk(ctx context.Context, chunk []*importRow, merge bool
 	if fresh, err = s.rejectHeldProviders(ctx, q, fresh); err != nil {
 		return err
 	}
-	if fresh, err = s.nameImportRows(ctx, q, fresh); err != nil {
+	if fresh, err = s.nameImportRows(ctx, q, fresh, reserved); err != nil {
 		return err
 	}
 	inserted, err := s.insertImportRows(ctx, q, fresh)
@@ -587,11 +587,12 @@ const (
 )
 
 // nameImportRows gives each new row whose name is held, by a claim or an
-// earlier row of the chunk, the first <name>-<n> whose key is free, trimming
-// the name so it fits. Only a row with an ID is renamed: the name of a row
-// without one is its identifier, so its claim matched it. The chunk holds
-// its tenant's names. A row no suffix frees is rejected and left out.
-func (s *Engine) nameImportRows(ctx context.Context, q *db.Queries, rows []*importRow) ([]*importRow, error) {
+// earlier row of the chunk, the first free <name>-<n> outside the host's
+// reserved keys, trimming the name so it fits. Only a row with an ID is
+// renamed: the name of a row without one is its identifier, so its claim
+// matched it. The chunk holds its tenant's names. A row no suffix frees is
+// rejected and left out.
+func (s *Engine) nameImportRows(ctx context.Context, q *db.Queries, rows []*importRow, reserved map[string]struct{}) ([]*importRow, error) {
 	taken := map[string]bool{}
 	var pending []*importRow
 	for _, p := range rows {
@@ -622,7 +623,11 @@ func (s *Engine) nameImportRows(ctx context.Context, q *db.Queries, rows []*impo
 		next := pending[:0]
 		for _, p := range pending {
 			n := start
-			for ; n < start+importSuffixWindow && taken[naming.Key(suffixedName(p.requested, n))]; n++ {
+			for ; n < start+importSuffixWindow; n++ {
+				key := naming.Key(suffixedName(p.requested, n))
+				if _, held := reserved[key]; !held && !taken[key] {
+					break
+				}
 			}
 			if n == start+importSuffixWindow {
 				next = append(next, p)

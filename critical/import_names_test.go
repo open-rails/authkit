@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/naming"
 )
 
 // An imported row with an ID whose username AuthKit holds for anyone else
@@ -118,6 +119,36 @@ func TestCriticalImportNames(t *testing.T) {
 			t.Fatalf("the former name resolves to %+v, %v", got, err)
 		}
 		f.register(t, "pending-b-"+s+"@example.com", "Pending_"+s).want(t, http.StatusBadRequest, "username_in_use")
+	})
+
+	t.Run("a_legacy_username_is_preserved_across_batches", func(t *testing.T) {
+		f := newFixture(t)
+		held := create(t, f, "Legacy_"+suffix()).Username
+		control := create(t, f, "Control_"+suffix()).Username
+		later := iam.ImportUser{ID: uuid.NewString(), Username: strings.ToUpper(held) + "-I"}
+		first := []iam.ImportUser{
+			{ID: uuid.NewString(), Username: held},
+			{ID: uuid.NewString(), Username: control},
+		}
+		options := iam.ImportOptions{ReservedUsernameKeys: map[string]struct{}{
+			naming.Key(held):           {},
+			naming.Key(control):        {},
+			naming.Key(later.Username): {},
+		}}
+		batch1, err := f.auth.Imports().Users(t.Context(), first, options)
+		noError(t, err)
+		batch2, err := f.auth.Imports().Users(t.Context(), []iam.ImportUser{later}, options)
+		noError(t, err)
+		for _, row := range batch1.Rows {
+			wantRow(t, row, iam.ImportInserted, "")
+		}
+		wantRow(t, batch2.Rows[0], iam.ImportInserted, "")
+		named(t, f, first[1].ID, control+"-1")
+		if batch1.Rows[0].Username != held+"-2" || batch2.Rows[0].Username != "" {
+			t.Fatalf("first batch used %q and later owner was renamed to %q, want %q and no rename", batch1.Rows[0].Username, batch2.Rows[0].Username, held+"-2")
+		}
+		named(t, f, first[0].ID, held+"-2")
+		named(t, f, later.ID, later.Username)
 	})
 
 	t.Run("AK-J51-C11_an_imported_account_is_never_renamed_and_a_rerun_changes_nothing", func(t *testing.T) {
