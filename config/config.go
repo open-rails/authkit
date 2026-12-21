@@ -31,6 +31,10 @@ type Config struct {
 	// entries; its scheme decides whether cookies are Secure. Empty is the
 	// Issuer's origin.
 	FrontendURL string `yaml:"frontend_url"`
+	// SetupLinkReissue names how this host's operator issues a new setup
+	// link, shown in the no-administrator reminder. Empty keeps the
+	// IssueSetupLink method name.
+	SetupLinkReissue string `yaml:"setup_link_reissue"`
 
 	// Tenancy is how many account directories (tenants) the deployment has.
 	// TenancySingle, the zero value, is one, which AuthKit creates or adopts

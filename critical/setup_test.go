@@ -23,7 +23,7 @@ import (
 type setupLog struct {
 	mu        sync.Mutex
 	urls      []string
-	reminders int
+	reminders []string
 }
 
 func (l *setupLog) Enabled(context.Context, slog.Level) bool { return true }
@@ -41,7 +41,7 @@ func (l *setupLog) Handle(_ context.Context, r slog.Record) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if link == "" {
-		l.reminders++
+		l.reminders = append(l.reminders, r.Message)
 	} else {
 		l.urls = append(l.urls, link)
 	}
@@ -50,11 +50,11 @@ func (l *setupLog) Handle(_ context.Context, r slog.Record) error {
 func (l *setupLog) WithAttrs([]slog.Attr) slog.Handler { return l }
 func (l *setupLog) WithGroup(string) slog.Handler      { return l }
 
-// said is how many links and reminders Start has logged.
-func (l *setupLog) said() (links []string, reminders int) {
+// said returns the links and reminders Start has logged.
+func (l *setupLog) said() (links, reminders []string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return slices.Clone(l.urls), l.reminders
+	return slices.Clone(l.urls), slices.Clone(l.reminders)
 }
 
 // setupFixture is a fixture whose Logger is logs.
@@ -118,10 +118,20 @@ func TestCriticalFirstAdministrator(t *testing.T) {
 		}
 		token := setupToken(t, links[0])
 
-		// A restart while the link lives logs no other one, only a reminder.
-		noError(t, authtest.Replica(t, f.auth).Start(t.Context()))
-		if again, reminders := logs.said(); len(again) != 1 || reminders != 1 {
-			t.Fatalf("a restart logged %d links and %d reminders, want the first link alone and one reminder", len(again), reminders)
+		// A restart while the link lives logs a reminder without the URL.
+		for i, tc := range []struct{ hint, want string }{
+			{"", "the host's IssueSetupLink issues a new one"},
+			{"openrails setup-link", "openrails setup-link issues a new one"},
+		} {
+			replica := authtest.Replica(t, f.auth, authtest.WithConfig(func(c *authkit.Config) { c.SetupLinkReissue = tc.hint }))
+			noError(t, replica.Start(t.Context()))
+			again, reminders := logs.said()
+			if len(again) != 1 || len(reminders) != i+1 {
+				t.Fatalf("a restart logged %d links and %d reminders, want one link and %d reminders", len(again), len(reminders), i+1)
+			}
+			if reminder := reminders[i]; !strings.HasSuffix(reminder, tc.want) || strings.Contains(reminder, links[0]) {
+				t.Errorf("reminder for hint %q should end with %q and omit the link URL", tc.hint, tc.want)
+			}
 		}
 
 		// The link creates the owner, whose first sign-in enrolls a second
@@ -146,8 +156,8 @@ func TestCriticalFirstAdministrator(t *testing.T) {
 
 		// With an owner, a start logs nothing about setup.
 		noError(t, authtest.Replica(t, f.auth).Start(t.Context()))
-		if again, reminders := logs.said(); len(again) != 1 || reminders != 1 {
-			t.Fatalf("a start with an owner logged %d links and %d reminders", len(again), reminders)
+		if again, reminders := logs.said(); len(again) != 1 || len(reminders) != 2 {
+			t.Fatalf("a start with an owner logged %d links and %d reminders", len(again), len(reminders))
 		}
 	})
 	t.Run("AK-J48-C02_a_startup_link_dies_with_an_administrator_and_expiry_and_only_the_hosts_link_outlives_them", func(t *testing.T) {
@@ -244,8 +254,8 @@ func TestCriticalFirstAdministrator(t *testing.T) {
 		logs := &setupLog{}
 		f := setupFixture(t, logs, authtest.WithConfig(func(c *authkit.Config) { unmountGroup(c, iam.RouteSetup) }))
 		noError(t, f.auth.Start(t.Context()))
-		if links, reminders := logs.said(); len(links)+reminders != 0 {
-			t.Fatalf("Start logged %d setup links and %d reminders with setup unmounted", len(links), reminders)
+		if links, reminders := logs.said(); len(links)+len(reminders) != 0 {
+			t.Fatalf("Start logged %d setup links and %d reminders with setup unmounted", len(links), len(reminders))
 		}
 		if _, err := f.auth.IssueSetupLink(t.Context()); err == nil {
 			t.Fatal("IssueSetupLink issued a link nobody can open")
