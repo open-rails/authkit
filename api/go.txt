@@ -1109,6 +1109,7 @@ pkg authkit/iam, type ImportConflict string
 pkg authkit/iam, type ImportMatch string
 pkg authkit/iam, type ImportOptions struct
 pkg authkit/iam, type ImportOptions struct, OnConflict ImportConflict
+pkg authkit/iam, type ImportOptions struct, ReservedUsernameKeys map[string]struct{  }
 pkg authkit/iam, type ImportReason string
 pkg authkit/iam, type ImportResult struct
 pkg authkit/iam, type ImportResult struct, Inserted int `json:"inserted"`

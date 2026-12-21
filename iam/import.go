@@ -93,6 +93,11 @@ const (
 // ImportOptions tunes ImportUsers.
 type ImportOptions struct {
 	OnConflict ImportConflict
+	// ReservedUsernameKeys is the set of legacy usernames, keyed by naming.Key.
+	// Pass the full source set on every batch, including users imported later.
+	// Only generated suffixes avoid these keys. Rows can still claim their
+	// requested names under the usual rules. Keep the set read-only during import.
+	ReservedUsernameKeys map[string]struct{}
 }
 
 // ImportStatus is one row's outcome.

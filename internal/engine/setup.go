@@ -97,7 +97,11 @@ func (s *Engine) announceSetup(ctx context.Context) {
 	}
 	var live setupLink
 	if ok, err := s.ephemGetJSON(ctx, setupLinkKey, &live); err == nil && ok {
-		s.log.WarnContext(ctx, "authkit: no administrator yet: the setup link logged earlier works until it expires; the host's IssueSetupLink issues a new one", "expires_at", live.ExpiresAt)
+		reissue := s.cfg.SetupLinkReissue
+		if reissue == "" {
+			reissue = "the host's IssueSetupLink"
+		}
+		s.log.WarnContext(ctx, "authkit: no administrator yet: the setup link logged earlier works until it expires; "+reissue+" issues a new one", "expires_at", live.ExpiresAt)
 	}
 }
 
