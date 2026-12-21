@@ -21,7 +21,7 @@ Every persona has an `owner` role (`channel:owner`) that holds `<persona>:*`. `i
 
 A deployment that signs its own staff in needs its first administrator without a default password or a shell. While no usable account holds a role on root and `iam.RouteSetup` is mounted (it is by default), `Client.Start` logs a single-use setup link at warning level: `{FrontendURL}/setup#token=…`, valid 24 hours. Opening it (auth-ui's `OwnerSetup`) creates the owner account with an email, username and password of its own (`POST /setup`), holding `root:owner`; the owner's first sign-in enrolls a second factor before any session exists. The email stays unproven, as for any account a host creates.
 
-- Only the token's hash is stored, and one link lives at a time. A restart while it lives logs only its expiry; the first start after it expires logs a new one.
+- Only the token's hash is stored, and one link lives at a time. A restart while it lives logs a reminder with its expiry. Set `Config.SetupLinkReissue` (`setup_link_reissue` in YAML) to the host command operators use to issue a new link, such as `openrails setup-link`. When empty, the reminder names `IssueSetupLink`. The first start after expiry logs a new link.
 - Once anyone holds a root role, Start logs nothing and its link creates nobody (`setup_link_invalid`).
 - `Client.IssueSetupLink` is the break-glass: a host command run from the server's shell issues a fresh link, replacing a live one, that creates an owner even while administrators exist. To invite instead, `Client.CreateInvitation` with `iam.SystemIdentity()` on `iam.RootGroup()`.
 - In a multi-tenant deployment the owner is created in the request's tenant, so set `DefaultTenantID`.
