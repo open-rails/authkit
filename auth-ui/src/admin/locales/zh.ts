@@ -36,7 +36,7 @@ export const zh: AdminMessageTree = {
   },
   errors: {
     tenant_scope_mismatch:
-      "账户响应与配置的租户不匹配。请检查管理 API 路径后重试。",
+      "由于网站设置有问题，无法显示此内容。你没有做错任何事。请告知技术团队。",
     account_authority_escalation:
       "你的权限不高于此账号：需先降级同级或更高级的账号。",
     cannot_target_self: "不能对自己的账号执行此操作。",

@@ -36,7 +36,7 @@ export const es: AdminMessageTree = {
   },
   errors: {
     tenant_scope_mismatch:
-      "La respuesta de la cuenta no coincide con el espacio configurado. Comprueba la ruta de la API de administración e inténtalo de nuevo.",
+      "No podemos mostrar esto por un problema de configuración del sitio. No has hecho nada mal. Avisa al equipo técnico, por favor.",
     account_authority_escalation:
       "No tienes más rango que esta cuenta: primero hay que degradar a un par o superior.",
     cannot_target_self: "No puedes hacer esto con tu propia cuenta.",

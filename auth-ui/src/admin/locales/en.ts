@@ -36,7 +36,7 @@ export const en = {
   },
   errors: {
     tenant_scope_mismatch:
-      "The account response does not match the configured tenant. Check the admin API mount and try again.",
+      "We can't show this because of a setup problem on the site. You did nothing wrong. Please tell the technical team.",
     account_authority_escalation:
       "You don't outrank this account: a peer or senior must be demoted first.",
     cannot_target_self: "You can't do this to your own account.",

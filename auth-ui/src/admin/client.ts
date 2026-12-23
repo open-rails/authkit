@@ -147,19 +147,28 @@ export type AdminClient = ReturnType<typeof createAdminClient>
 export function createAdminClient(options: AdminClientOptions) {
   const base = (options.baseUrl ?? "/auth/v1").replace(/\/+$/, "")
 
-  const mismatch = () =>
-    new AuthKitError(0, {
+  const mismatch = (
+    expected: Record<string, unknown>,
+    received: Record<string, unknown>
+  ) => {
+    const message =
+      "The account response does not match the configured tenant. Check the admin API mount."
+    console.error(message, { expected, received })
+    return new AuthKitError(0, {
       type: "local",
       code: "tenant_scope_mismatch",
-      message:
-        "The account response does not match the configured tenant. Check the admin API mount.",
+      message,
     })
+  }
   const checkUser = (entry: UserEntry): UserEntry => {
     if (
       options.tenantId &&
       (!("tenant_id" in entry) || entry.tenant_id !== options.tenantId)
     )
-      throw mismatch()
+      throw mismatch(
+        { tenant_id: options.tenantId },
+        { tenant_id: entry.tenant_id }
+      )
     return entry
   }
 
@@ -242,11 +251,23 @@ export function createAdminClient(options: AdminClientOptions) {
         ((group === "root"
           ? result.persona !== "root"
           : result.group_id !== group) ||
+          // An empty persona is the server hiding a group the caller holds nothing in.
           (group === options.tenantId &&
-            "persona" in result &&
+            result.persona &&
             result.persona !== "tenant"))
       )
-        throw mismatch()
+        throw mismatch(
+          {
+            group_id: group,
+            persona:
+              group === "root"
+                ? "root"
+                : group === options.tenantId
+                  ? "tenant"
+                  : undefined,
+          },
+          { group_id: result.group_id, persona: result.persona }
+        )
       return result
     },
 

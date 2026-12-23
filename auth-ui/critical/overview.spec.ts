@@ -10,7 +10,8 @@ test("AK-UI-36: the users overview shows AuthKit's registrations and active user
   request,
 }) => {
   const operator = await seed(request, { rootRole: "operator" })
-  await open(page, "?admin-users")
+  // A root operator holds nothing in the tenant, so its persona is hidden.
+  await open(page, `?admin-users&tenant=${operator.tenant_id}`)
   const signedIn = await login(page, operator)
   if (signedIn.status !== "enrollment_required")
     throw new Error("operator needs MFA")

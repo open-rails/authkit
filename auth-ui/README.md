@@ -732,8 +732,9 @@ credential permissions do not grant tenant role-management powers. Omitting
 
 Changing the target clears prior data, pagination, open forms and registered
 action resumes. A returned account must have the expected `tenant_id`; a
-missing or different owner produces a configuration error with retry, without
-invalidating the operator's session. `createAdminClient` accepts the same
+missing or different owner produces a configuration error without retry, and
+the expected and received ids go to the browser console. The operator's session
+stays valid. `createAdminClient` accepts the same
 optional `tenantId` when used directly. Continue keying the admin mount by the
 source account/session when that identity changes.
 

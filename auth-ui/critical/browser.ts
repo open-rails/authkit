@@ -63,7 +63,7 @@ export async function seed(
     data: { ...who, verified: true, ...options },
   })
   expect(response.status(), await response.text()).toBe(201)
-  const user = (await response.json()) as { id: string }
+  const user = (await response.json()) as { id: string; tenant_id: string }
   return { ...who, ...user }
 }
 type Outcome = { value?: unknown; error?: string }
