@@ -186,6 +186,32 @@ test("AK-UI-27: a refresh that falls due while the page is hidden waits until it
   await page.evaluate(() => window.probe.stops.splice(0).forEach((s) => s()))
 })
 
+test("AK-UI-39: a browser that lost its session key settles signed out and signs in again", async ({
+  page,
+  request,
+}) => {
+  await open(page)
+  const who = await seed(request)
+  expect((await login(page, who)).status).toBe("complete")
+  // The refresh cookie and the hint outlive the key the session is bound to.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const gone = indexedDB.deleteDatabase("authkit")
+        gone.onsuccess = () => resolve()
+        gone.onerror = () => reject(gone.error)
+      })
+  )
+  await page.reload()
+  await expect(page.getByTestId("session-status")).toHaveText("anonymous")
+  expect(
+    await page.evaluate(() => localStorage.getItem("authkit:session:/auth/v1"))
+  ).toBeNull()
+  expect((await login(page, who)).status).toBe("complete")
+  await page.reload()
+  await expect(page.getByTestId("session-status")).toHaveText("authenticated")
+})
+
 test("AK-UI-31: the stylesheet installs when the first surface shows, not on import", async ({
   page,
 }) => {
