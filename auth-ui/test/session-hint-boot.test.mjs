@@ -365,3 +365,67 @@ test("explicit refresh() still calls /token even after anonymous cold boot", asy
     env.restore()
   }
 })
+
+// A browser holding a remembered session, against a /token that refuses the
+// first `refusals` proofs.
+async function bootRefused(refusals) {
+  const env = createBrowserEnv("https://app.example/home", {
+    "__Host-authkit_session": "1",
+  })
+  const data = new Map([
+    ["hint", JSON.stringify({ userId: "user-1", expiresAt: Date.now() + 60_000 })],
+  ])
+  const proofs = []
+  const client = createAuthClient({
+    baseUrl: "https://app.example/auth/v1",
+    sessionHint: {
+      key: "hint",
+      storage: {
+        getItem: (k) => data.get(k) ?? null,
+        setItem: (k, v) => data.set(k, v),
+        removeItem: (k) => data.delete(k),
+      },
+    },
+    fetch: async (_input, init) => {
+      proofs.push(new Headers(init.headers).get("DPoP"))
+      const refused = proofs.length <= refusals
+      return new Response(
+        JSON.stringify(
+          refused
+            ? { error: { code: "sender_proof_required", message: "refused" } }
+            : {
+                status: "complete",
+                token_set: {
+                  access_token: makeJwt({ sub: "user-1", iat: 1000, exp: 1900 }),
+                  expires_in: 900,
+                },
+              }
+        ),
+        { status: refused ? 401 : 200, headers: { "Content-Type": "application/json" } }
+      )
+    },
+  })
+  const stop = client.start()
+  try {
+    await client.ready(AbortSignal.timeout(2_000))
+    return { snapshot: client.getSnapshot(), proofs, hint: data.get("hint"), jar: env.jar }
+  } finally {
+    stop()
+    env.restore()
+  }
+}
+
+test("a session refused with a fresh proof too settles signed out and forgets its hints", async () => {
+  const { snapshot, proofs, hint, jar } = await bootRefused(Infinity)
+  assert.equal(snapshot.status, "anonymous")
+  assert.equal(proofs.length, 2)
+  assert.ok(proofs[0] && proofs[1] && proofs[0] !== proofs[1])
+  assert.equal(hint, undefined)
+  assert.equal(jar.has("__Host-authkit_session"), false)
+})
+
+test("one refused proof is retried and keeps the session", async () => {
+  const { snapshot, proofs } = await bootRefused(1)
+  assert.equal(snapshot.status, "authenticated")
+  assert.equal(proofs.length, 2)
+})
