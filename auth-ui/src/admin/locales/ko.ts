@@ -36,7 +36,7 @@ export const ko: AdminMessageTree = {
   },
   errors: {
     tenant_scope_mismatch:
-      "계정 응답이 설정된 테넌트와 일치하지 않습니다. 관리자 API 경로를 확인하고 다시 시도하세요.",
+      "사이트 설정에 문제가 있어 이 내용을 표시할 수 없습니다. 사용자의 잘못이 아닙니다. 기술팀에 알려 주세요.",
     account_authority_escalation:
       "이 계정보다 권한이 높지 않습니다. 동급 이상의 계정은 먼저 강등해야 합니다.",
     cannot_target_self: "자신의 계정에는 이 작업을 할 수 없습니다.",

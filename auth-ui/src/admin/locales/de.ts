@@ -36,7 +36,7 @@ export const de: AdminMessageTree = {
   },
   errors: {
     tenant_scope_mismatch:
-      "Die Kontenantwort stimmt nicht mit dem konfigurierten Mandanten überein. Prüfen Sie den Admin-API-Pfad und versuchen Sie es erneut.",
+      "Wir können dies wegen eines Problems bei der Einrichtung der Website nicht anzeigen. Du hast nichts falsch gemacht. Bitte gib dem technischen Team Bescheid.",
     account_authority_escalation:
       "Du stehst nicht über diesem Konto: Ein gleichrangiges oder höheres Konto muss zuerst herabgestuft werden.",
     cannot_target_self: "Das kannst du nicht mit deinem eigenen Konto tun.",

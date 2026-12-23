@@ -180,6 +180,7 @@ export function App() {
           auth={client}
           baseUrl={baseUrl}
           basePath="/directory"
+          tenantId={params.get("tenant") ?? undefined}
           language={params.get("admin-language") ?? undefined}
           extraGroups={
             params.get("extra-group")
