@@ -258,6 +258,38 @@ func TestAuditSQLHardening(t *testing.T) {
 		}
 	})
 
+	t.Run("migration_0017_eventlog_flush_scans_linearly", func(t *testing.T) {
+		f := newFixture(t)
+		ctx := t.Context()
+		pending := pgx.Identifier{f.schema, "eventlog_pending"}.Sanitize()
+		// Rows the flush and its later per-row firings read from the pending
+		// table and its indexes, dead index entries included.
+		scanned := func(n int) int64 {
+			tx, err := f.pool.Begin(ctx)
+			noError(t, err)
+			defer func() { _ = tx.Rollback(ctx) }()
+			_, err = tx.Exec(ctx, `INSERT INTO `+pending+` (source,scope,id,event_source,event_type,version,occurred_at,data)
+SELECT 'audit', 'flush', 'e' || g, 'audit', 'audit.flush', 1, now(), '{}'::jsonb FROM generate_series(1, $1::int) g`, n)
+			noError(t, err)
+			read := func() int64 {
+				var rows int64
+				noError(t, tx.QueryRow(ctx, `SELECT sum(pg_stat_get_xact_tuples_returned(oid))::bigint FROM pg_class
+WHERE oid = $1::regclass OR oid IN (SELECT indexrelid FROM pg_index WHERE indrelid = $1::regclass)`, pending).Scan(&rows))
+				return rows
+			}
+			before := read()
+			_, err = tx.Exec(ctx, `SET CONSTRAINTS ALL IMMEDIATE`)
+			noError(t, err)
+			return read() - before
+		}
+		small, large := scanned(500), scanned(2000)
+		// Linear work reads about 4x as many rows for 4x the events; per-row
+		// rescans of the transaction's pending rows read about 16x.
+		if large > 8*small {
+			t.Fatalf("flushing 2000 events read %d pending rows, 500 read %d: not linear", large, small)
+		}
+	})
+
 	t.Run("migration_0012_schema_hardening_invariants", func(t *testing.T) {
 		f := newFixture(t)
 		ctx := t.Context()
