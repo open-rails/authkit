@@ -212,6 +212,34 @@ test("AK-UI-39: a browser that lost its session key settles signed out and signs
   await expect(page.getByTestId("session-status")).toHaveText("authenticated")
 })
 
+test("AK-UI-40: a tab open since before the site's data was cleared follows another tab's new sign-in", async ({
+  page,
+  request,
+}) => {
+  await open(page)
+  const who = await seed(request)
+  expect((await login(page, who)).status).toBe("complete")
+  await page.context().clearCookies()
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        localStorage.clear()
+        const gone = indexedDB.deleteDatabase("authkit")
+        gone.onsuccess = () => resolve()
+        gone.onerror = () => reject(gone.error)
+      })
+  )
+  const other = await page.context().newPage()
+  await open(other)
+  expect((await login(other, who)).status).toBe("complete")
+  // This tab still signs with the key the new sign-in replaced.
+  expect(await page.evaluate(() => window.ak.client.refresh())).toBe(true)
+  await expect(page.getByTestId("session-status")).toHaveText("authenticated")
+  await expect(other.getByTestId("session-status")).toHaveText("authenticated")
+  await other.reload()
+  await expect(other.getByTestId("session-status")).toHaveText("authenticated")
+})
+
 test("AK-UI-31: the stylesheet installs when the first surface shows, not on import", async ({
   page,
 }) => {
