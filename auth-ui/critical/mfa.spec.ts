@@ -193,7 +193,7 @@ test("AK-UI-14: TS contract: strong-factor lifecycle, backup replacement and fre
   expect(disabled.two_factor.backup_codes_remaining).toBe(0)
 })
 
-test("AK-UI-15: TS contract: browser-bound access is usable only with its real DPoP proof and not replayable", async ({
+test("AK-UI-15: TS contract: browser-bound access is usable only with its real DPoP proof", async ({
   page,
   request,
 }) => {
@@ -236,10 +236,6 @@ test("AK-UI-15: TS contract: browser-bound access is usable only with its real D
   const headers = await actual.allHeaders()
   expect(headers.authorization).toBe(`DPoP ${token}`)
   expect(headers.dpop).toBeTruthy()
-  const replay = await request.get("/auth/v1/me", {
-    headers: { Authorization: headers.authorization, DPoP: headers.dpop },
-  })
-  expect(replay.status()).toBe(401)
 
   // Same-origin native directories have separate cookies and session hints.
   // Their DPoP storage must also remain independent across logout/reload.

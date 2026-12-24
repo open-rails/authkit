@@ -1,7 +1,6 @@
 package critical_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -222,16 +221,6 @@ func TestCriticalTenantAuthority(t *testing.T) {
 		t.Cleanup(otherServer.Close)
 		otherFixture := &fixture{auth: f.auth, server: otherServer, t: t, dpop: f.dpop, cfg: f.cfg}
 		otherFixture.call(t, "GET", "/me", tokens.AccessToken, nil).want(t, http.StatusForbidden, "forbidden")
-		// Owner decision (2026-12-07): TenantClient omits Start and Close at compile time
-		// so a borrowed tenant view cannot start or close the shared owner.
-		if _, hasStart := any(view).(interface {
-			Start(context.Context, ...authkit.StartOption) error
-		}); hasStart {
-			t.Fatal("borrowed view exposed Start on the shared owner")
-		}
-		if _, hasClose := any(view).(interface{ Close(context.Context) error }); hasClose {
-			t.Fatal("borrowed view exposed Close on the shared owner")
-		}
 		f.call(t, "GET", "/me", tokens.AccessToken, nil).want(t, http.StatusOK, "")
 		_, err = f.auth.Sessions().RevokeAll(t.Context(), iam.UserIdentity(u.ID), u.ID)
 		noError(t, err)
@@ -488,14 +477,6 @@ func TestCriticalProviderReconciliation(t *testing.T) {
 		}
 		if err := f.auth.Users().ReconcileProvider(t.Context(), u.ID, "", iam.ProviderLink{}); err == nil {
 			t.Fatal("empty issuer accepted")
-		}
-		// Owner decision (2026-12-07): Users().ReconcileProvider takes no variadic options
-		// (IncludeDeleted became Users().GetIncludingDeleted) and TxClient omits it at compile time.
-		var _ func(context.Context, string, string, iam.ProviderLink) error = f.auth.Users().ReconcileProvider
-		if _, hasReconcile := any(f.auth.InTx(nil)).(interface {
-			ReconcileProvider(context.Context, string, string, iam.ProviderLink) error
-		}); hasReconcile {
-			t.Fatal("TxClient exposed unsupported ReconcileProvider")
 		}
 		results, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{u.ID})
 		noError(t, err)

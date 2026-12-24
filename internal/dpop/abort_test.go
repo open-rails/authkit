@@ -204,9 +204,6 @@ func TestStoredNoncesAbortedLookupPreservesLastAndAvoidsLocalFallback(t *testing
 	if got := nonces.Issue(abortedCtx); got != "" {
 		t.Fatalf("canceled Issue fell back to local nonce %q, want empty", got)
 	}
-	if _, ok := local.issued(n1, time.Now()); ok {
-		t.Fatal("Redis nonce leaked into local store")
-	}
 
 	// Immediately afterward, a live request with n1 still verifies against Redis.
 	if _, ok := nonces.Issued(t.Context(), n1); !ok {

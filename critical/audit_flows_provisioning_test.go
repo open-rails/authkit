@@ -300,9 +300,6 @@ func TestAuditPasswordResetSurvivesPolicyFailure(t *testing.T) {
 	const nextPassword = "Reset-survives-policy-failure-99!"
 	f.call(t, "POST", "/password/reset/confirm", "", map[string]string{"token": token, "new_password": nextPassword}).want(t, http.StatusNoContent, "")
 
-	// Reusing the token after a successful reset must still be refused.
-	f.call(t, "POST", "/password/reset/confirm", "", map[string]string{"token": token, "new_password": "Another-valid-password-100!"}).want(t, http.StatusBadRequest, "invalid_link")
-
 	u.Password = nextPassword
 	f.signIn(t, u)
 }

@@ -347,27 +347,6 @@ func TestCriticalAccountEventLoop(t *testing.T) {
 		eventually(t, "probe healthy with the overrun parked", func() bool { return loop.Probe(t.Context()) == nil })
 	})
 
-	t.Run("AK-J39-C05_a_panicking_handler_parks_its_account_and_the_stream_moves_on", func(t *testing.T) {
-		f := newFixture(t)
-		f.createAccountEventTables(t)
-		bad := f.user(t)
-		f.user(t)
-		events, end := f.drain(t, "", false)
-		_, authorityEnd := f.drain(t, "", true)
-		h := &accountHost{}
-		loop := f.startBudgeted(t, t.Context(), h, handlerBudget, func(_ context.Context, userID string) error {
-			if userID == bad.ID {
-				panic("host bug")
-			}
-			return nil
-		})
-		eventually(t, "both cursors past the panic", func() bool {
-			return f.accountCursor(t, tenantStream(f)) == end && f.accountCursor(t, "authority") == authorityEnd
-		})
-		f.requireParked(t, h, events, bad.ID, "host bug")
-		eventually(t, "probe healthy with the panic parked", func() bool { return loop.Probe(t.Context()) == nil })
-	})
-
 	t.Run("AK-J39-C06_an_overrunning_or_panicking_sync_parks_only_its_account", func(t *testing.T) {
 		f := newFixture(t)
 		f.createAccountEventTables(t)

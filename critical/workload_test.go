@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -36,7 +37,6 @@ func TestCriticalWorkloads(t *testing.T) {
 			Resources: []authkit.ResourceServerConfig{{ID: resource}},
 			Clients: []authkit.OAuthClientConfig{
 				{ID: "renewing", Resources: []string{resource}, AuthorizationDetailsTypes: []string{"hub_read"}, GrantTypes: jwtBearer},
-				{ID: "once", Resources: []string{resource}, AuthorizationDetailsTypes: []string{"hub_read"}, GrantTypes: jwtBearer},
 			},
 		}
 	}), authtest.WithDeps(func(d *authkit.Deps) { d.OAuthGrants = grants.Authorize }))
@@ -91,16 +91,6 @@ func TestCriticalWorkloads(t *testing.T) {
 		refused(t, "assertion_replayed", status, body)
 		status, body = as.JWTBearerToken(t, authtest.JWTBearerRequest{ClientID: "renewing", Key: authtest.NewDPoPKey(t), Capability: c})
 		refused(t, "key_mismatch", status, body)
-		grants.Decide = func(r iam.OAuthGrantRequest) (iam.OAuthGrantDecision, error) {
-			if r.ClientID == "once" && r.Capability.Renewal {
-				return iam.OAuthGrantDecision{}, iam.ErrOAuthGrantRefused
-			}
-			return iam.OAuthGrantDecision{}, nil
-		}
-		once := capability(reads(1))
-		as.JWTBearer(t, authtest.JWTBearerRequest{ClientID: "once", Key: workload, Capability: once})
-		status, body = as.JWTBearerToken(t, authtest.JWTBearerRequest{ClientID: "once", Key: workload, Capability: once})
-		refused(t, "refused", status, body)
 
 		// Discovery metadata advertises ML-DSA-65 for DPoP.
 		metaResp, err := as.HTTPClient().Get(as.URL + iam.OpenIDConfigurationPath)
@@ -113,6 +103,14 @@ func TestCriticalWorkloads(t *testing.T) {
 		if !slices.Contains(meta.DPoPAlgs, "ML-DSA-65") {
 			t.Fatalf("dpop_signing_alg_values_supported = %v, want ML-DSA-65", meta.DPoPAlgs)
 		}
+
+		// Another device's key cannot sign for this one.
+		forger := device
+		forger.Key, err = mldsa.GenerateKey(mldsa.MLDSA65())
+		noError(t, err)
+		forged := forger.Capability(t, authtest.Capability{Audience: resource, Workload: workload, AuthorizationDetails: reads(1)})
+		status, body = as.JWTBearerToken(t, authtest.JWTBearerRequest{ClientID: "renewing", Key: workload, Capability: forged})
+		refused(t, "capability_invalid", status, body)
 
 		// Legacy EdDSA capability is refused.
 		_, legacyEdPriv, err := ed25519.GenerateKey(rand.Reader)

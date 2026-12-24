@@ -140,10 +140,12 @@ func TestCriticalMFA(t *testing.T) {
 			t.Fatalf("an email second factor was offered: %d %s", r.status, r.body)
 		}
 	})
-	t.Run("AK-J07-C03_wrong_replayed_expired_and_parallel_factor_proofs", func(t *testing.T) {
+	t.Run("AK-J07-C03_wrong_replayed_and_parallel_factor_proofs", func(t *testing.T) {
 		f := mfaFixture(t, iam.TwoFactorOptional)
 		u := f.user(t)
-		_, created := f.totp(t, f.signIn(t, u).AccessToken)
+		session := f.signIn(t, u)
+		enrolled := time.Now()
+		secret, created := f.totp(t, session.AccessToken)
 		step := f.challenge(t, u)
 		f.call(t, "POST", "/2fa/verify", "", map[string]any{"user_id": u.ID, "challenge": step.Challenge, "factor_id": created.Factor.ID, "code": "not-a-code"}).want(t, http.StatusUnauthorized, "invalid_code")
 		body := map[string]any{"user_id": u.ID, "challenge": step.Challenge, "code": created.Backup[0], "backup_code": true}
@@ -176,19 +178,24 @@ func TestCriticalMFA(t *testing.T) {
 		}
 		next := f.challenge(t, u)
 		f.call(t, "POST", "/2fa/verify", "", map[string]any{"user_id": u.ID, "challenge": next.Challenge, "code": created.Backup[0], "backup_code": true}).want(t, http.StatusUnauthorized, "invalid_code")
-		f.expireProofs(t)
-		f.call(t, "POST", "/2fa/verify", "", map[string]any{"user_id": u.ID, "challenge": next.Challenge, "code": created.Backup[1], "backup_code": true}).want(t, http.StatusUnauthorized, "invalid_code")
+		// An authenticator code works once. Each replay is still inside its
+		// time window, so only the spent step can refuse it.
+		totp := func(challenge, code string) response {
+			return f.call(t, "POST", "/2fa/verify", "", map[string]any{"user_id": u.ID, "challenge": challenge, "factor_id": created.Factor.ID, "code": code})
+		}
+		totp(next.Challenge, authtest.TOTPCode(t, secret, enrolled)).want(t, http.StatusUnauthorized, "invalid_code")
+		code := authtest.TOTPCode(t, secret, time.Now().Add(30*time.Second))
+		tokensFrom(t, totp(next.Challenge, code), u.ID)
+		totp(f.challenge(t, u).Challenge, code).want(t, http.StatusUnauthorized, "invalid_code")
 	})
-	t.Run("AK-J07-C04_default_factor_and_required_last_factor_policy", func(t *testing.T) {
+	t.Run("AK-J07-C04_required_last_factor_policy", func(t *testing.T) {
 		f := mfaFixture(t, iam.TwoFactorRequired)
 		u := f.user(t)
 		enroll := enrollmentToken(t, f.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}))
 		_, created := f.totp(t, enroll)
 		token := factorSession(t, created, u.ID)
-		f.call(t, "PATCH", "/me/2fa/factors/"+created.Factor.ID, token.AccessToken, map[string]bool{"default": true}).want(t, http.StatusOK, "")
 		f.call(t, "DELETE", "/me/2fa/factors/"+created.Factor.ID, token.AccessToken, nil).want(t, http.StatusForbidden, "2fa_required_by_policy")
 		f.call(t, "DELETE", "/me/2fa", token.AccessToken, nil).want(t, http.StatusForbidden, "2fa_required_by_policy")
-		f.call(t, "GET", "/me/security", token.AccessToken, nil).want(t, http.StatusOK, "")
 		f.challenge(t, u)
 	})
 	t.Run("AK-J07-C05_backup_regeneration_retires_the_previous_set", func(t *testing.T) {

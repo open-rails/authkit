@@ -208,11 +208,17 @@ func TestCriticalImportNames(t *testing.T) {
 			named(t, f, live.ID, "Live_"+s)
 		}
 
-		// A row without an ID is identified by its name: never renamed.
-		bare := imported(t, f, false, []iam.ImportUser{{Username: "Other_" + s}, {Username: "Self_" + s}})
-		if row := bare.Rows[0]; row.Status != iam.ImportSkipped || row.MatchedBy != iam.ImportMatchUsername || row.UserID != other.ID {
+		// A row without an ID is identified by its name, in any spelling of its
+		// key: never renamed.
+		bare := imported(t, f, false, []iam.ImportUser{{Username: "OTHER_" + s}, {Username: "Self_" + s}, {Username: "Solo_" + s}, {Username: "S0LO_" + s}})
+		if row := bare.Rows[0]; row.Status != iam.ImportSkipped || row.Reason != iam.ImportAlreadyExists || row.MatchedBy != iam.ImportMatchUsername || row.UserID != other.ID {
 			t.Fatalf("a row without an ID naming an account imported as %+v", row)
 		}
 		wantRow(t, bare.Rows[1], iam.ImportRejected, iam.ImportUsernameUnavailable)
+		wantRow(t, bare.Rows[2], iam.ImportInserted, "")
+		if row := bare.Rows[3]; row.Status != iam.ImportSkipped || row.Reason != iam.ImportDuplicateInBatch || row.MatchedBy != iam.ImportMatchUsername || row.UserID != bare.Rows[2].UserID {
+			t.Fatalf("a lookalike without an ID in one batch imported as %+v", row)
+		}
+		named(t, f, bare.Rows[2].UserID, "Solo_"+s)
 	})
 }

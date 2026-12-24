@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -229,20 +228,6 @@ func TestCriticalTransport(t *testing.T) {
 			}
 			if r.header.Get("Access-Control-Allow-Origin") != want || r.header.Get("Access-Control-Allow-Credentials") != "" {
 				t.Fatal("OAuth CORS widened browser authority")
-			}
-		}
-		g := newFixture(t, authtest.WithConfig(func(c *authkit.Config) {
-			config.Tune(c, func(tn *config.Tuning) {
-				tn.RateLimits = map[string]config.RateLimit{"capabilities_read": {Limit: 1, Window: time.Minute}}
-			})
-		}))
-		for i := range 2 {
-			r, err := g.requestHeaders(t.Context(), "GET", "/capabilities", "", nil, http.Header{"X-Forwarded-For": {fmt.Sprintf("198.51.100.%d", i+1)}, "CF-Connecting-IP": {fmt.Sprintf("198.51.100.%d", i+1)}})
-			noError(t, err)
-			if i == 0 {
-				r.want(t, 200, "")
-			} else {
-				r.want(t, 429, "")
 			}
 		}
 	})

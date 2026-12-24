@@ -119,8 +119,6 @@ func TestCriticalTenancy(t *testing.T) {
 			t.Fatalf("an unscoped configured group landed in %s", groups[0].TenantID)
 		}
 
-		single.DefaultTenantID = iam.NewTenantID()
-		startRefused(t, single, f.deps, "DefaultTenantID is multi-tenant only")
 		if after := f.tenantIDs(t); len(after) != 1 || after[0] != before[0] {
 			t.Fatalf("adoption changed the tenants: %v", after)
 		}

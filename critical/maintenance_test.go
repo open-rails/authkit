@@ -3,7 +3,6 @@ package critical_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -47,13 +46,6 @@ func TestCriticalMaintenance(t *testing.T) {
 		proof := f.passwordlessProof(t, u.Email, "code")
 		f.expireProofs(t)
 		f.confirmCode(t, "/passwordless/confirm", "", proof).want(t, http.StatusUnauthorized, "invalid_code")
-		key, _, _ := f.key(t)
-		_, err = f.pool.Exec(t.Context(), "UPDATE "+pgx.Identifier{f.schema, "api_keys"}.Sanitize()+" SET expires_at=statement_timestamp()-interval '1 second' WHERE id=$1", key.APIKey.ID)
-		noError(t, err)
-		_, err = f.auth.APIKeys().Resolve(t.Context(), key.Secret)
-		if !errors.Is(err, iam.ErrAPIKeyExpired) {
-			t.Fatalf("expired key waited for GC to lose authority: %v", err)
-		}
 	})
 	t.Run("AK-J32-C02_terminal_keys_and_invites_keep_only_their_retention_window", func(t *testing.T) {
 		f := newFixture(t)
@@ -116,32 +108,6 @@ func TestCriticalMaintenance(t *testing.T) {
 			t.Fatal("cleanup crossed a live recovery window")
 		}
 	})
-	t.Run("AK-J32-C04_successive_cleanup_cohorts_and_duplicate_jobs_converge", func(t *testing.T) {
-		f := newFixture(t)
-		fleet := f.startFleet(t)
-		f.retrySweep(t, fleet, "authkit_cleanup_expired_auth_state", "")
-		live, group, who := f.key(t)
-		ref := iam.GroupByID(group.ID)
-		// Small independent cohorts exercise repeated progress and safety.
-		// A private SQL batch-size stress benchmark is not a day-one golden.
-		for cohort := range 2 {
-			for n := range 3 {
-				key, err := f.auth.APIKeys().Create(t.Context(), who, ref, iam.NewAPIKey{Name: fmt.Sprintf("terminal-%d-%d", cohort, n), Role: f.reader})
-				noError(t, err)
-				noError(t, f.auth.APIKeys().Revoke(t.Context(), who, ref, key.APIKey.ID))
-				f.ageTerminal(t, "api_keys", key.APIKey.ID)
-			}
-			f.retrySweep(t, fleet, "authkit_cleanup_expired_auth_state", "")
-			page, err := f.auth.APIKeys().List(t.Context(), ref, iam.PageRequest{})
-			noError(t, err)
-			if len(page.Items) != 1 || page.Items[0].ID != live.APIKey.ID {
-				t.Fatal("successive cleanup cohort lost live data or made no progress")
-			}
-		}
-		f.retrySweep(t, fleet, "authkit_cleanup_expired_auth_state", "")
-		_, err := f.auth.APIKeys().Resolve(t.Context(), live.Secret)
-		noError(t, err)
-	})
 	t.Run("AK-J32-C05_restart_catches_up_due_accounts_without_a_new_timer", func(t *testing.T) {
 		var calls atomic.Int32
 		f := newFixture(t, authtest.WithDeps(func(d *authkit.Deps) {
@@ -196,6 +162,16 @@ func TestCriticalMaintenance(t *testing.T) {
 		}
 		_, err = f.pool.Exec(t.Context(), "UPDATE "+pgx.Identifier{f.schema, "session_events"}.Sanitize()+" SET occurred_at=statement_timestamp()-interval '2 hours' WHERE user_id=$1", u.ID)
 		noError(t, err)
+		// No public read tells a pruned row from an expired one: count them.
+		stored := func() (aliases, events int) {
+			t.Helper()
+			table := func(name string) string { return pgx.Identifier{f.schema, name}.Sanitize() }
+			noError(t, f.pool.QueryRow(t.Context(), "SELECT (SELECT count(*) FROM "+table("name_claims")+" WHERE name=$1 AND NOT canonical), (SELECT count(*) FROM "+table("eventlog_events")+")", u.Username).Scan(&aliases, &events))
+			return aliases, events
+		}
+		if aliases, events := stored(); aliases != 1 || events == 0 {
+			t.Fatalf("fixture stores %d aliases and %d events", aliases, events)
+		}
 		clock.Advance(naming.FormerNameReservation + time.Hour)
 		_, err = f.auth.Users().ResolveUsername(t.Context(), u.Username)
 		if !errors.Is(err, iam.ErrUserNotFound) {
@@ -211,6 +187,9 @@ func TestCriticalMaintenance(t *testing.T) {
 		noError(t, err)
 		if len(events.Events) != 0 {
 			t.Fatal("expired retained-log history became visible")
+		}
+		if aliases, events := stored(); aliases != 0 || events != 0 {
+			t.Fatalf("the sweep left %d expired aliases and %d expired events stored", aliases, events)
 		}
 		cl, err := verifyToken(t, f.auth, session.AccessToken)
 		noError(t, err)

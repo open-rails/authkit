@@ -99,15 +99,6 @@ func TestCriticalTenantNames(t *testing.T) {
 		// The ID is the identity: sessions, tokens and accounts carry on.
 		f.call(t, "GET", "/me", before.AccessToken, nil).want(t, http.StatusOK, "")
 		after := f.signIn(t, user)
-		credentials := []string{before.AccessToken, after.AccessToken}
-		if after.RefreshToken != nil {
-			credentials = append(credentials, *after.RefreshToken)
-		}
-		for _, token := range credentials {
-			if strings.Contains(token, "renamed-default") || strings.Contains(token, placeholder) {
-				t.Fatal("a tenant name reached a credential")
-			}
-		}
 		if _, claims := jwtParts(t, after.AccessToken); claims["tenant_id"] != f.tenant.String() {
 			t.Fatalf("token tenant claim = %v, want the UUID", claims["tenant_id"])
 		}

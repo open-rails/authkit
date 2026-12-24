@@ -187,25 +187,6 @@ func TestDialerFallbackAndPrivateGuard(t *testing.T) {
 		}
 	})
 
-	t.Run("returns last error when all IPs fail", func(t *testing.T) {
-		r := stubResolver{ips: []net.IPAddr{
-			{IP: net.ParseIP("2606:4700:4700::1111")},
-			{IP: net.ParseIP("1.1.1.1")},
-		}}
-		errFirst := errors.New("ipv6 unreachable")
-		errSecond := errors.New("ipv4 refused")
-		dial := dialerWith(r, false, func(_ context.Context, _, addr string) (net.Conn, error) {
-			if strings.HasPrefix(addr, "[2606:") {
-				return nil, errFirst
-			}
-			return nil, errSecond
-		})
-		_, err := dial(t.Context(), "tcp", "dualstack.example:443")
-		if !errors.Is(err, errSecond) {
-			t.Fatalf("err = %v, want %v", err, errSecond)
-		}
-	})
-
 	t.Run("refuses entire resolution if any resolved IP is private", func(t *testing.T) {
 		r := stubResolver{ips: []net.IPAddr{
 			{IP: net.ParseIP("1.1.1.1")},

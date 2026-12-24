@@ -77,7 +77,7 @@ func TestParseJSON(t *testing.T) {
 		doc    map[string]any
 		refuse string
 	}{
-		{"several algorithms, defaults derived", map[string]any{"signing_keys": []any{signing("es", "", es), signing("rs", "", rs), signing("ed", "", ed), signing("ps", "PS256", rs2)}, "verify_keys": []any{verify("old", "RS256", rsaPEM(t)), verify("old-ec", "", ecPEM(t))}}, ""},
+		{"several algorithms, defaults derived", map[string]any{"signing_keys": []any{signing("es", "", es), signing("rs", "", rs), signing("ed", "", ed), signing("ps", "PS256", rs2)}, "verify_keys": []any{verify("old", "PS256", rsaPEM(t)), verify("old-ec", "", ecPEM(t))}}, ""},
 		{"an RSA verify-only key naming no alg", map[string]any{"signing_keys": []any{signing("a", "", es)}, "verify_keys": []any{verify("old", "", rs)}}, "names its alg"},
 		{"no signing key", map[string]any{"verify_keys": []any{verify("old", "", rs)}}, "at least one signing key"},
 		{"two keys for one algorithm", map[string]any{"signing_keys": []any{signing("a", "", rs), signing("b", "RS256", rs2)}}, "one key per algorithm"},
@@ -110,8 +110,8 @@ func TestParseJSON(t *testing.T) {
 			if keys.SignerFor(ks, "").KID() != "es" || keys.SignerFor(ks, "PS256").KID() != "ps" || keys.SignerFor(ks, "RS512") != nil {
 				t.Fatal("SignerFor picked the wrong key")
 			}
-			if old, ec := keys.VerificationKeys(ks)["old"], keys.VerificationKeys(ks)["old-ec"]; old.Alg != "RS256" || ec.Alg != "ES256" {
-				t.Fatalf("verify-only keys bound to %q and %q, want RS256 as named and ES256 by default", old.Alg, ec.Alg)
+			if old, ec := keys.VerificationKeys(ks)["old"], keys.VerificationKeys(ks)["old-ec"]; old.Alg != "PS256" || ec.Alg != "ES256" {
+				t.Fatalf("verify-only keys bound to %q and %q, want PS256 as named and ES256 by default", old.Alg, ec.Alg)
 			}
 		})
 	}

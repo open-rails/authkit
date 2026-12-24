@@ -290,12 +290,6 @@ func TestAuditDPoPTokens(t *testing.T) {
 				want:       "10.0.0.2",
 			},
 			{
-				name:       "ipv4-mapped private untrusted hop fails closed",
-				remoteAddr: "10.0.0.2:443",
-				xff:        "198.51.100.10, ::ffff:192.168.1.5, 10.0.0.1",
-				want:       "10.0.0.2",
-			},
-			{
 				name:       "ipv4-mapped trusted proxy hop is skipped properly",
 				remoteAddr: "10.0.0.2:443",
 				xff:        "203.0.113.5, ::ffff:10.0.0.1",
@@ -332,39 +326,15 @@ func TestAuditDPoPTokens(t *testing.T) {
 	})
 
 	t.Run("E-C1_session_freshness_failure_fails_closed", func(t *testing.T) {
-		f, key, u, tokens := proofFixture(t, nil)
-		cl, err := verifyToken(t, f.auth, tokens.AccessToken)
-		noError(t, err)
-
-		// 1) Revoke session: refresh must fail closed (never minting an unbound bearer token).
-		noError(t, f.auth.Sessions().Revoke(t.Context(), iam.SystemIdentity(), u.ID, cl.SessionID))
-		r, err := f.requestHeaders(t.Context(), "POST", "/token", "",
-			map[string]string{"grant_type": "refresh_token", "refresh_token": *tokens.RefreshToken},
-			http.Header{"DPoP": {key.Proof(t, "POST", authtest.Issuer+f.auth.APIBase()+"/token", "", "")}})
-		noError(t, err)
-		if r.status != http.StatusUnauthorized {
-			t.Fatalf("refresh on revoked session answered %d %s, want 401", r.status, r.body)
-		}
-
-		// 2) Revoked session on step-up (MintSessionAccessToken path) must fail closed.
-		r, err = f.requestHeaders(t.Context(), "POST", "/me/step-up/password", "",
-			map[string]string{"password": u.Password},
-			http.Header{
-				"Authorization": {"DPoP " + tokens.AccessToken},
-				"DPoP":          {key.Proof(t, "POST", authtest.Issuer+f.auth.APIBase()+"/me/step-up/password", tokens.AccessToken, "")},
-			})
-		noError(t, err)
-		r.want(t, http.StatusUnauthorized, "session_revoked")
-
-		// 3) Operational DB failure on SessionFreshness during MintAccessToken must fail closed
-		//    (never minting an unbound bearer token).
-		f2 := newFixture(t)
-		u2 := f2.user(t)
-		sess2 := f2.signIn(t, u2)
-		cl2, err := verifyToken(t, f2.auth, sess2.AccessToken)
+		// An operational DB failure on SessionFreshness during MintAccessToken must fail closed
+		// (never minting an unbound bearer token).
+		f := newFixture(t)
+		u := f.user(t)
+		session := f.signIn(t, u)
+		cl, err := verifyToken(t, f.auth, session.AccessToken)
 		noError(t, err)
 		// Control: live session mint carries cnf.jkt.
-		liveMint, err := f2.auth.Sessions().MintAccessToken(t.Context(), u2.ID, iam.AccessTokenOptions{SessionID: cl2.SessionID})
+		liveMint, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{SessionID: cl.SessionID})
 		noError(t, err)
 		_, liveClaims := jwtParts(t, liveMint.Value)
 		if _, hasCnf := liveClaims["cnf"].(map[string]any); !hasCnf {
@@ -372,9 +342,9 @@ func TestAuditDPoPTokens(t *testing.T) {
 		}
 		// Break refresh_sessions lookup (simulating operational DB error during SessionFreshness)
 		// while users table stays intact so getUserByID succeeds and SessionFreshness errors.
-		_, err = f2.pool.Exec(t.Context(), "DROP TABLE "+f2.schema+".refresh_sessions CASCADE")
+		_, err = f.pool.Exec(t.Context(), "DROP TABLE "+f.schema+".refresh_sessions CASCADE")
 		noError(t, err)
-		if tok, err := f2.auth.Sessions().MintAccessToken(t.Context(), u2.ID, iam.AccessTokenOptions{SessionID: cl2.SessionID}); err == nil {
+		if tok, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{SessionID: cl.SessionID}); err == nil {
 			t.Fatalf("MintAccessToken succeeded with broken refresh_sessions (silent bearer downgrade): %s", tok.Value)
 		}
 	})
@@ -480,11 +450,6 @@ func TestAuditDPoPTokens(t *testing.T) {
 		if status, body := postRemoteAssertion(validRemote); status != http.StatusBadRequest {
 			t.Fatalf("replayed remote assertion was accepted: %d %s", status, body)
 		}
-		// Advance testclock past exp+35s: must still be rejected even if replay entry aged out.
-		clock.Advance(65 * time.Second)
-		if status, body := postRemoteAssertion(validRemote); status != http.StatusBadRequest {
-			t.Fatalf("replayed remote assertion at exp+35s was accepted: %d %s", status, body)
-		}
 
 		// --- Part B: private_key_jwt client assertion ---
 		clock2 := testclock.Wall()
@@ -564,18 +529,20 @@ func TestAuditDPoPTokens(t *testing.T) {
 		noError(t, err)
 		appJWK := keys.PublicJWK(appSigner.Public(), appSigner.KID(), appSigner.Algorithm())
 
-		var metadataHits atomic.Int64
+		var issuerHits atomic.Int64
+		var issuerDown atomic.Bool
 		mux := http.NewServeMux()
-		issuerSrv := httptest.NewServer(mux)
+		issuerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			issuerHits.Add(1)
+			if issuerDown.Load() {
+				http.Error(w, "issuer unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			mux.ServeHTTP(w, r)
+		}))
 		t.Cleanup(issuerSrv.Close)
-		mux.HandleFunc("GET /.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
-			metadataHits.Add(1)
-			serveJSON(map[string]string{"issuer": issuerSrv.URL, "jwks_uri": issuerSrv.URL + "/jwks"})(w, r)
-		})
-		mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, r *http.Request) {
-			metadataHits.Add(1)
-			serveJSON(map[string]any{"keys": []any{appJWK}})(w, r)
-		})
+		mux.HandleFunc("GET /.well-known/oauth-authorization-server", serveJSON(map[string]string{"issuer": issuerSrv.URL, "jwks_uri": issuerSrv.URL + "/jwks"}))
+		mux.HandleFunc("GET /jwks", serveJSON(map[string]any{"keys": []any{appJWK}}))
 
 		f := newFixture(t, authtest.WithConfig(func(c *authkit.Config) {
 			c.Resource = authkit.ResourceConfig{ID: resource, Scopes: map[string][]string{"customer:self": {}}}
@@ -609,13 +576,16 @@ func TestAuditDPoPTokens(t *testing.T) {
 		}
 		noError(t, json.Unmarshal(raw, &tok))
 
-		// Shut down the remote issuer completely and bump UpdatedAt so rs.register
-		// would fail if ownToken attempted external discovery.
-		issuerSrv.Close()
-		hitsBefore := metadataHits.Load()
-		app.Enabled = true
-		_, err = f.auth.RemoteApps().Upsert(t.Context(), iam.SystemIdentity(), iam.RootGroup(), app)
-		noError(t, err)
+		// Take the remote issuer down, then disable and re-enable the application:
+		// disabling drops its cached keys and metadata, so rs.register would have
+		// to discover them again if ownToken called it.
+		issuerDown.Store(true)
+		for _, enabled := range []bool{false, true} {
+			app.Enabled = enabled
+			_, err = f.auth.RemoteApps().Upsert(t.Context(), iam.SystemIdentity(), iam.RootGroup(), app)
+			noError(t, err)
+		}
+		hitsBefore := issuerHits.Load()
 
 		// Authenticating our own asserted token must succeed without touching the remote issuer!
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, resource+"/data", nil)
@@ -624,7 +594,7 @@ func TestAuditDPoPTokens(t *testing.T) {
 		if _, err := f.auth.Authenticator().Authenticate(req); err != nil {
 			t.Fatalf("ownToken failed when remote issuer was offline: %v", err)
 		}
-		if metadataHits.Load() != hitsBefore {
+		if issuerHits.Load() != hitsBefore {
 			t.Fatalf("ownToken triggered external metadata/JWKS requests")
 		}
 

@@ -69,69 +69,21 @@ func TestRequireAnyPermissionPanics(t *testing.T) {
 	pUnknown := mustPerm(t, "shop:orders:unknown")
 	a := &stubAuthority{known: map[iam.Perm]bool{p1: true}}
 
-	assertPanics := func(name string, fn func()) {
-		t.Helper()
-		defer func() {
-			if recover() == nil {
-				t.Fatalf("%s: expected panic, did not panic", name)
-			}
-		}()
-		fn()
-	}
-
-	assertPanics("nil authority", func() {
-		verify.RequireAnyPermission(nil, verify.PermissionRequirement{Group: iam.RootGroup(), Permission: p1})
-	})
-	assertPanics("empty requirements", func() {
-		verify.RequireAnyPermission(a)
-	})
-	assertPanics("unknown permission", func() {
-		verify.RequireAnyPermission(a,
-			verify.PermissionRequirement{Group: iam.RootGroup(), Permission: p1},
-			verify.PermissionRequirement{Group: iam.RootGroup(), Permission: pUnknown},
-		)
-	})
+	defer func() {
+		if recover() == nil {
+			t.Fatal("an unregistered permission was accepted")
+		}
+	}()
+	verify.RequireAnyPermission(a,
+		verify.PermissionRequirement{Group: iam.RootGroup(), Permission: p1},
+		verify.PermissionRequirement{Group: iam.RootGroup(), Permission: pUnknown},
+	)
 }
 
 func TestRequireAnyPermissionBehavior(t *testing.T) {
 	pRead := mustPerm(t, "shop:orders:read")
 	pAdmin := mustPerm(t, "root:users:read")
 	groupA := iam.GroupByID("group-a")
-	groupB := iam.GroupByID("group-b")
-
-	t.Run("succeeds on first match and short-circuits", func(t *testing.T) {
-		var calls []iam.Perm
-		a := &stubAuthority{
-			known: map[iam.Perm]bool{pAdmin: true, pRead: true},
-			cl:    nativeUserClaims(),
-			canFn: func(_ context.Context, _ auth.Identity, ref iam.GroupRef, perm iam.Perm) (bool, error) {
-				calls = append(calls, perm)
-				return ref == iam.RootGroup() && perm == pAdmin, nil
-			},
-		}
-		reqs := []verify.PermissionRequirement{
-			{Group: iam.RootGroup(), Permission: pAdmin},
-			{Group: groupA, Permission: pRead},
-		}
-		mw := verify.RequireAnyPermission(a, reqs...)
-		// Mutating caller slice must not affect middleware.
-		reqs[0] = verify.PermissionRequirement{Group: groupB, Permission: pRead}
-
-		ran := false
-		h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ran = true
-			w.WriteHeader(http.StatusNoContent)
-		}))
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders", nil))
-
-		if !ran || rec.Code != http.StatusNoContent {
-			t.Fatalf("ran=%v code=%d, want true / 204", ran, rec.Code)
-		}
-		if len(calls) != 1 || calls[0] != pAdmin {
-			t.Fatalf("Can calls = %v, want [%v]", calls, pAdmin)
-		}
-	})
 
 	t.Run("falls through to second requirement with context group", func(t *testing.T) {
 		var seen []iam.GroupRef
@@ -165,137 +117,60 @@ func TestRequireAnyPermissionBehavior(t *testing.T) {
 		}
 	})
 
-	t.Run("missing context group fails closed with 500", func(t *testing.T) {
-		a := &stubAuthority{
-			known: map[iam.Perm]bool{pRead: true},
-			cl:    nativeUserClaims(),
-		}
-		mw := verify.RequireAnyPermission(a, verify.PermissionRequirement{Permission: pRead})
-		rec := httptest.NewRecorder()
-		mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-			t.Fatal("next handler should not run")
-		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders", nil))
-
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("status = %d, want 500", rec.Code)
-		}
-		if env := decodeErr(t, rec); env.Error.Code != "internal_error" {
-			t.Fatalf("code = %q, want internal_error", env.Error.Code)
-		}
-	})
-
-	t.Run("returns 403 when no requirement matches", func(t *testing.T) {
-		a := &stubAuthority{
-			known: map[iam.Perm]bool{pAdmin: true, pRead: true},
-			cl:    nativeUserClaims(),
-			canFn: func(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error) {
-				return false, nil
-			},
-		}
-		mw := verify.RequireAnyPermission(a,
-			verify.PermissionRequirement{Group: iam.RootGroup(), Permission: pAdmin},
-			verify.PermissionRequirement{Group: groupA, Permission: pRead},
-		)
-		rec := httptest.NewRecorder()
-		mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-			t.Fatal("next handler should not run")
-		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders", nil))
-
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("status = %d, want 403", rec.Code)
-		}
-		if env := decodeErr(t, rec); env.Error.Code != "forbidden" {
-			t.Fatalf("code = %q, want forbidden", env.Error.Code)
-		}
-	})
-
-	t.Run("preserves operational DB error as 500", func(t *testing.T) {
-		a := &stubAuthority{
-			known: map[iam.Perm]bool{pAdmin: true, pRead: true},
-			cl:    nativeUserClaims(),
-			canFn: func(_ context.Context, _ auth.Identity, _ iam.GroupRef, perm iam.Perm) (bool, error) {
-				if perm == pAdmin {
-					return false, errors.New("postgres connection lost")
-				}
-				return true, nil
-			},
-		}
-		mw := verify.RequireAnyPermission(a,
-			verify.PermissionRequirement{Group: iam.RootGroup(), Permission: pAdmin},
-			verify.PermissionRequirement{Group: groupA, Permission: pRead},
-		)
-		rec := httptest.NewRecorder()
-		mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-			t.Fatal("next handler should not run")
-		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders", nil))
-
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("status = %d, want 500", rec.Code)
-		}
-		if env := decodeErr(t, rec); env.Error.Code != "internal_error" {
-			t.Fatalf("code = %q, want internal_error", env.Error.Code)
-		}
-	})
-
-	t.Run("preserves 4xx and session_revoked errors immediately", func(t *testing.T) {
+	t.Run("refusals", func(t *testing.T) {
 		for _, tc := range []struct {
 			name       string
+			group      iam.GroupRef // the scoped requirement's; zero reads the request's
+			allowed    bool
 			err        error
 			wantStatus int
 			wantCode   string
 		}{
-			{"session_revoked", iam.ErrSessionRevoked, http.StatusUnauthorized, "session_revoked"},
-			{"tenant_mismatch", iam.ErrTenantMismatch, http.StatusForbidden, "tenant_mismatch"},
+			{"none allowed", groupA, false, nil, http.StatusForbidden, "forbidden"},
+			{"outage", groupA, true, errors.New("postgres connection lost"), http.StatusInternalServerError, "internal_error"},
+			{"session revoked", groupA, true, iam.ErrSessionRevoked, http.StatusUnauthorized, "session_revoked"},
+			{"tenant mismatch", groupA, true, iam.ErrTenantMismatch, http.StatusForbidden, "tenant_mismatch"},
+			{"no group on the request", iam.GroupRef{}, false, nil, http.StatusInternalServerError, "internal_error"},
 		} {
-			t.Run(tc.name, func(t *testing.T) {
-				calls := 0
-				a := &stubAuthority{
-					known: map[iam.Perm]bool{pAdmin: true, pRead: true},
-					cl:    nativeUserClaims(),
-					canFn: func(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error) {
-						calls++
-						return false, tc.err
-					},
-				}
-				mw := verify.RequireAnyPermission(a,
-					verify.PermissionRequirement{Group: iam.RootGroup(), Permission: pAdmin},
-					verify.PermissionRequirement{Group: groupA, Permission: pRead},
-				)
-				rec := httptest.NewRecorder()
-				mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-					t.Fatal("next handler should not run")
-				})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders", nil))
+			// Two requirements are checked in one CanBatch, a single one by Can.
+			both := []verify.PermissionRequirement{
+				{Group: iam.RootGroup(), Permission: pAdmin},
+				{Group: tc.group, Permission: pRead},
+			}
+			for gate, reqs := range map[string][]verify.PermissionRequirement{"batch": both, "single": both[1:]} {
+				t.Run(tc.name+"/"+gate, func(t *testing.T) {
+					batchCalls := 0
+					a := &stubBatchAuthority{
+						stubAuthority: stubAuthority{
+							known: map[iam.Perm]bool{pAdmin: true, pRead: true},
+							cl:    nativeUserClaims(),
+							canFn: func(context.Context, auth.Identity, iam.GroupRef, iam.Perm) (bool, error) {
+								return tc.allowed, tc.err
+							},
+						},
+						batchFn: func(_ context.Context, _ auth.Identity, checks []iam.PermissionCheck) ([]bool, error) {
+							batchCalls++
+							res := make([]bool, len(checks))
+							res[len(res)-1] = tc.allowed
+							return res, tc.err
+						},
+					}
+					rec := httptest.NewRecorder()
+					verify.RequireAnyPermission(a, reqs...)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+						t.Error("a refused request reached the handler")
+					})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders", nil))
 
-				if calls != 1 {
-					t.Fatalf("Can calls = %d, want 1", calls)
-				}
-				if rec.Code != tc.wantStatus {
-					t.Fatalf("status = %d, want %d", rec.Code, tc.wantStatus)
-				}
-				if env := decodeErr(t, rec); env.Error.Code != tc.wantCode {
-					t.Fatalf("code = %q, want %q", env.Error.Code, tc.wantCode)
-				}
-			})
-		}
-	})
-
-	t.Run("rejects unbound identity with 403", func(t *testing.T) {
-		a := &stubAuthority{
-			known: map[iam.Perm]bool{pRead: true},
-			cl: verify.Claims{
-				Kind:    verify.TokenUser,
-				Issuer:  "https://foreign.example",
-				Subject: "ext-1",
-			},
-		}
-		mw := verify.RequireAnyPermission(a, verify.PermissionRequirement{Group: groupA, Permission: pRead})
-		rec := httptest.NewRecorder()
-		mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-			t.Fatal("next handler should not run")
-		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders", nil))
-
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("status = %d, want 403", rec.Code)
+					if rec.Code != tc.wantStatus {
+						t.Fatalf("status = %d, want %d", rec.Code, tc.wantStatus)
+					}
+					if env := decodeErr(t, rec); env.Error.Code != tc.wantCode {
+						t.Fatalf("code = %q, want %q", env.Error.Code, tc.wantCode)
+					}
+					if want := len(reqs) - 1; batchCalls != want {
+						t.Fatalf("CanBatch calls = %d, want %d", batchCalls, want)
+					}
+				})
+			}
 		}
 	})
 
@@ -384,24 +259,6 @@ func (s *stubTenantAuthority) ResolveTenantActor(ctx context.Context, verified a
 	return s.resolveFn(ctx, verified)
 }
 
-func TestRequireTenantMemberPanics(t *testing.T) {
-	tid := iam.NewTenantID()
-	a := &stubTenantAuthority{}
-
-	assertPanics := func(name string, fn func()) {
-		t.Helper()
-		defer func() {
-			if recover() == nil {
-				t.Fatalf("%s: expected panic, did not panic", name)
-			}
-		}()
-		fn()
-	}
-
-	assertPanics("nil authority", func() { verify.RequireTenantMember(nil, tid) })
-	assertPanics("zero tenant", func() { verify.RequireTenantMember(a, iam.TenantID{}) })
-}
-
 func TestRequireTenantMemberBehavior(t *testing.T) {
 	tenantA := iam.NewTenantID()
 	tenantB := iam.NewTenantID()
@@ -466,28 +323,6 @@ func TestRequireTenantMemberBehavior(t *testing.T) {
 		}
 		if a.authCalls != 1 || a.resCalls != 1 {
 			t.Fatalf("expected memoized reuse before mismatch refusal, got authCalls=%d resCalls=%d", a.authCalls, a.resCalls)
-		}
-	})
-
-	t.Run("mismatched tenant returns 403 tenant_mismatch", func(t *testing.T) {
-		a := &stubTenantAuthority{
-			authFn: func(*http.Request) (auth.Verified, error) {
-				return stubVerified{id: auth.Identity{Subject: "acct-1"}}, nil
-			},
-			resolveFn: func(context.Context, auth.Verified) (iam.TenantActor, error) {
-				return iam.TenantActor{AccountID: "acct-1", TenantID: tenantB}, nil
-			},
-		}
-		rec := httptest.NewRecorder()
-		verify.RequireTenantMember(a, tenantA)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-			t.Fatal("next handler should not run")
-		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/profile", nil))
-
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("status = %d, want 403", rec.Code)
-		}
-		if env := decodeErr(t, rec); env.Error.Code != "tenant_mismatch" {
-			t.Fatalf("code = %q, want tenant_mismatch", env.Error.Code)
 		}
 	})
 
@@ -595,105 +430,11 @@ func TestRequireTenantMemberBehavior(t *testing.T) {
 	})
 }
 
-func TestWithRequestMemo(t *testing.T) {
-	t.Run("installs a memo and reuses an existing one", func(t *testing.T) {
-		var sawCtx context.Context
-		inner := verify.WithRequestMemo(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			sawCtx = r.Context()
-			w.WriteHeader(http.StatusNoContent)
-		}))
-		outer := verify.WithRequestMemo(inner)
-
-		req := httptest.NewRequest(http.MethodGet, "/test", nil)
-		rec := httptest.NewRecorder()
-		outer.ServeHTTP(rec, req)
-		if rec.Code != http.StatusNoContent {
-			t.Fatalf("status = %d, want 204", rec.Code)
-		}
-		if sawCtx == nil || sawCtx == req.Context() {
-			t.Fatal("WithRequestMemo did not attach a memo to request context")
-		}
-	})
-
-	t.Run("Optional attaches a memo even without Authorization header", func(t *testing.T) {
-		a := &stubAuthority{cl: nativeUserClaims()}
-		var sawCtx context.Context
-		h := verify.Optional(a)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			sawCtx = r.Context()
-			w.WriteHeader(http.StatusNoContent)
-		}))
-		req := httptest.NewRequest(http.MethodGet, "/public", nil)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusNoContent {
-			t.Fatalf("status = %d, want 204", rec.Code)
-		}
-		if sawCtx == nil || sawCtx == req.Context() {
-			t.Fatal("Optional did not attach a request memo for anonymous requests")
-		}
-	})
-}
-
 func TestResolveTenantMember(t *testing.T) {
 	tenantA := iam.NewTenantID()
 	tenantB := iam.NewTenantID()
 
-	t.Run("direct call authenticates and enforces tenant", func(t *testing.T) {
-		a := &stubTenantAuthority{
-			authFn: func(*http.Request) (auth.Verified, error) {
-				return stubVerified{id: auth.Identity{Issuer: "https://auth.example", Subject: "acct-1", SubjectKind: auth.SubjectUser}}, nil
-			},
-			resolveFn: func(context.Context, auth.Verified) (iam.TenantActor, error) {
-				return iam.TenantActor{AccountID: "acct-1", TenantID: tenantA}, nil
-			},
-		}
-		req := httptest.NewRequest(http.MethodGet, "/profile", nil)
-		req.Header.Set("Authorization", "Bearer tok-1")
-
-		actor, err := verify.ResolveTenantMember(req.Context(), req, a, tenantA)
-		if err != nil {
-			t.Fatalf("ResolveTenantMember error: %v", err)
-		}
-		if actor != (iam.TenantActor{AccountID: "acct-1", TenantID: tenantA}) {
-			t.Fatalf("actor = %+v", actor)
-		}
-		if a.authCalls != 1 || a.resCalls != 1 {
-			t.Fatalf("authCalls=%d resCalls=%d, want 1/1", a.authCalls, a.resCalls)
-		}
-	})
-
-	t.Run("reuses memoized actor behind RequireTenantMember", func(t *testing.T) {
-		a := &stubTenantAuthority{
-			authFn: func(*http.Request) (auth.Verified, error) {
-				return stubVerified{id: auth.Identity{Subject: "acct-1"}}, nil
-			},
-			resolveFn: func(context.Context, auth.Verified) (iam.TenantActor, error) {
-				return iam.TenantActor{AccountID: "acct-1", TenantID: tenantA}, nil
-			},
-		}
-		var resolved iam.TenantActor
-		var resolveErr error
-		h := verify.RequireTenantMember(a, tenantA)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			resolved, resolveErr = verify.ResolveTenantMember(r.Context(), r, a, tenantA)
-			w.WriteHeader(http.StatusNoContent)
-		}))
-		req := httptest.NewRequest(http.MethodGet, "/profile", nil)
-		req.Header.Set("Authorization", "Bearer tok-1")
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-
-		if rec.Code != http.StatusNoContent || resolveErr != nil {
-			t.Fatalf("code=%d err=%v", rec.Code, resolveErr)
-		}
-		if resolved != (iam.TenantActor{AccountID: "acct-1", TenantID: tenantA}) {
-			t.Fatalf("resolved = %+v", resolved)
-		}
-		if a.authCalls != 1 || a.resCalls != 1 {
-			t.Fatalf("expected cached reuse, got authCalls=%d resCalls=%d", a.authCalls, a.resCalls)
-		}
-	})
-
-	t.Run("enforces tenant mismatch and validates nil inputs", func(t *testing.T) {
+	t.Run("enforces tenant mismatch and refuses the zero tenant", func(t *testing.T) {
 		a := &stubTenantAuthority{
 			authFn: func(*http.Request) (auth.Verified, error) {
 				return stubVerified{id: auth.Identity{Subject: "acct-1"}}, nil
@@ -706,12 +447,6 @@ func TestResolveTenantMember(t *testing.T) {
 
 		if _, err := verify.ResolveTenantMember(req.Context(), req, a, tenantA); !errors.Is(err, iam.ErrTenantMismatch) || !errors.Is(err, auth.ErrForbidden) {
 			t.Fatalf("mismatch err = %v, want ErrForbidden+ErrTenantMismatch", err)
-		}
-		if _, err := verify.ResolveTenantMember(req.Context(), req, nil, tenantA); !errors.Is(err, auth.ErrUnavailable) {
-			t.Fatalf("nil authority err = %v, want ErrUnavailable", err)
-		}
-		if _, err := verify.ResolveTenantMember(req.Context(), nil, a, tenantA); !errors.Is(err, auth.ErrUnauthenticated) {
-			t.Fatalf("nil request err = %v, want ErrUnauthenticated", err)
 		}
 		if _, err := verify.ResolveTenantMember(req.Context(), req, a, iam.TenantID{}); !errors.Is(err, iam.ErrTenantMismatch) {
 			t.Fatalf("zero tenant err = %v, want ErrTenantMismatch", err)

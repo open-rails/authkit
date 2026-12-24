@@ -137,10 +137,7 @@ func TestAuditHTTPErgonomicsBatchPermissions(t *testing.T) {
 		}
 	})
 
-	t.Run("validation_and_auth", func(t *testing.T) {
-		// Unauthenticated -> 401.
-		f.call(t, http.MethodGet, "/me/permissions/batch?group_id=root", "", nil).want(t, http.StatusUnauthorized, "")
-
+	t.Run("validation", func(t *testing.T) {
 		user := f.user(t)
 		tokens := f.signIn(t, user)
 

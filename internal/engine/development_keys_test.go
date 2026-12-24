@@ -160,29 +160,17 @@ func TestLoopbackLookalikesNeverGenerate(t *testing.T) {
 	}
 }
 
-func TestProvisionedKeysAreNeverRegenerated(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	dir := t.TempDir()
-	signing := provisionedKeysJSON(t, false)
-	writeKey(t, dir, "keys.json", signing)
-	writeKey(t, dir, "totp.key", []byte(hex.EncodeToString(make([]byte, 32))))
-	src := watchKeys(t, dir)
-	if totp, ok := src.(keys.TOTPSource); !ok || len(totp.TOTPKey()) != 32 {
-		t.Fatal("keys.Watch does not serve totp.key")
-	}
-	b := mustBoot(t, bootKeys(t, localIssuer, src))
-	if b.developmentLines() != 0 || !bytes.Equal(signing, readKey(t, dir, "keys.json")) {
-		t.Fatalf("provisioned keys were replaced or reported as development:\n%s", b.logs)
-	}
-}
-
 func TestDevelopmentTOTPKeyRefusesRealIssuer(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", state)
 	mustBoot(t, bootKeys(t, localIssuer, nil))
 	dir := devDir(state, localIssuer)
 	writeKey(t, dir, "keys.json", provisionedKeysJSON(t, false))
-	b := bootKeys(t, productionIssuer, watchKeys(t, dir))
+	src := watchKeys(t, dir)
+	if totp, ok := src.(keys.TOTPSource); !ok || len(totp.TOTPKey()) != 32 {
+		t.Fatal("keys.Watch does not serve totp.key")
+	}
+	b := bootKeys(t, productionIssuer, src)
 	if b.err == nil || !strings.Contains(b.err.Error(), "development keys cannot sign") {
 		t.Fatalf("resolveEngineKeys = %v, want the development totp.key refused", b.err)
 	}

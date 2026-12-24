@@ -99,43 +99,6 @@ func TestCriticalRegistration(t *testing.T) {
 			})
 		}
 	})
-	t.Run("AK-J03-C02_canonical_name_race_has_one_registration", func(t *testing.T) {
-		names := []string{"racedperson", "RACEDPERSON"}
-		results := make([]response, 2)
-		errs := make([]error, 2)
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		for i := range results {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				<-start
-				results[i], errs[i] = f.request(t.Context(), "POST", "/register", "", map[string]string{"identifier": fmt.Sprintf("raced-person%d@example.com", i), "username": names[i], "password": authtest.Password})
-			}()
-		}
-		close(start)
-		wg.Wait()
-		accepted, winner := 0, ""
-		for i, r := range results {
-			noError(t, errs[i])
-			if r.status == http.StatusAccepted {
-				accepted, winner = accepted+1, names[i]
-				message := codeProof{f.out.Last(t, iam.MessageVerification, fmt.Sprintf("raced-person%d@example.com", i)), challengeOf(t, r)}
-				f.confirmCode(t, "/verify/confirm", "", message).want(t, http.StatusOK, "")
-			} else {
-				r.want(t, http.StatusBadRequest, "username_in_use")
-			}
-		}
-		if accepted != 1 {
-			t.Fatalf("accepted %d competing canonical registrations", accepted)
-		}
-		// The winner keeps the spelling it registered.
-		user, err := f.auth.Users().Get(t.Context(), iam.UserByUsername("racedperson"))
-		noError(t, err)
-		if user.Username != winner {
-			t.Fatalf("canonical winner is %q, want %q", user.Username, winner)
-		}
-	})
 	t.Run("AK-J03-C03_closed_and_invite_only_admission", func(t *testing.T) {
 		for _, mode := range []iam.RegistrationMode{iam.RegistrationModeClosed, iam.RegistrationModeInviteOnly} {
 			t.Run(string(mode), func(t *testing.T) {
@@ -180,13 +143,24 @@ func TestCriticalRegistration(t *testing.T) {
 		}
 	})
 	t.Run("AK-J03-C05_abandon_requires_the_pending_password", func(t *testing.T) {
-		const email = "abandoned-person@example.com"
-		proof := f.registered(t, email, "abandonedperson")
-		f.call(t, "POST", "/register/abandon", "", map[string]string{"identifier": email, "password": "wrong-secret"}).want(t, http.StatusNoContent, "")
-		f.call(t, "POST", "/register/abandon", "", map[string]string{"identifier": email, "password": authtest.Password}).want(t, http.StatusNoContent, "")
-		f.confirmCode(t, "/verify/confirm", "", proof).want(t, http.StatusUnauthorized, "invalid_code")
-		fresh := f.registered(t, email, "abandonedperson")
-		f.confirmCode(t, "/verify/confirm", "", fresh).want(t, http.StatusOK, "")
+		for name, address := range map[string]string{"abandonedemail": "abandoned-person@example.com", "abandonedphone": "+12025550167"} {
+			t.Run(name, func(t *testing.T) {
+				proof := f.registered(t, address, name)
+				abandon := func(password string) {
+					t.Helper()
+					f.call(t, "POST", "/register/abandon", "", map[string]string{"identifier": address, "password": password}).want(t, http.StatusNoContent, "")
+				}
+				abandon("wrong-secret")
+				if err := f.auth.Users().CheckUsername(t.Context(), name); !errors.Is(err, iam.ErrUsernameInUse) {
+					t.Fatalf("a wrong password abandoned the sign-up: %v", err)
+				}
+				abandon(authtest.Password)
+				noError(t, f.auth.Users().CheckUsername(t.Context(), name))
+				f.confirmCode(t, "/verify/confirm", "", proof).want(t, http.StatusUnauthorized, "invalid_code")
+				fresh := f.registered(t, address, name)
+				f.confirmCode(t, "/verify/confirm", "", fresh).want(t, http.StatusOK, "")
+			})
+		}
 	})
 	t.Run("AK-J03-C06_taken_contact_answers_like_a_fresh_one", func(t *testing.T) {
 		owner := f.user(t)

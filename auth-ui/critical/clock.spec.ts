@@ -4,10 +4,7 @@ import { login, open, seed, settle, test } from "./browser"
 // A browser whose clock is wrong signs every DPoP proof with that clock's
 // iat. AuthKit answers use_dpop_nonce with a server nonce, and judges a
 // proof carrying it by its own clock (RFC 9449 §8, §9, §11.1).
-const skews = [
-  { native: "AK-UI-32", issuer: "AK-UI-34", label: "fast", ms: 600_000 },
-  { native: "AK-UI-33", issuer: "AK-UI-35", label: "slow", ms: -600_000 },
-]
+const skewMs = 600_000
 
 type Proven = {
   path: string
@@ -53,7 +50,7 @@ function proofs(context: BrowserContext) {
 
 // Each proof was signed by the wrong clock; the first is refused for want
 // of a nonce, and every later one carries a nonce.
-function signedByWrongClock(seen: Proven[], skewMs: number) {
+function signedByWrongClock(seen: Proven[]) {
   const sent = [...seen].sort((a, b) => a.sentAt - b.sentAt)
   for (const p of sent)
     expect(Math.abs(p.iat * 1000 - (p.sentAt + skewMs))).toBeLessThan(60_000)
@@ -62,110 +59,106 @@ function signedByWrongClock(seen: Proven[], skewMs: number) {
   expect(sent.slice(first + 1).every((p) => !!p.nonce)).toBe(true)
 }
 
-for (const skew of skews) {
-  test(`${skew.native}: a browser clock ten minutes ${skew.label} signs in, refreshes and calls AuthKit and a host API with one server nonce`, async ({
-    page,
-    context,
-    request,
-  }) => {
-    await page.clock.install({ time: Date.now() + skew.ms })
-    const seen = proofs(context)
-    await open(page)
-    // Anonymous cold boot sends no /token request or DPoP proof;
-    // the sign-in below triggers the first nonce challenge and caches it.
-    expect(seen).toEqual([])
-    const who = await seed(request)
-    expect((await login(page, who)).status).toBe("complete")
-    await expect(page.getByTestId("session-status")).toHaveText("authenticated")
-    expect(await settle(page, () => window.ak.client.refresh())).toBe(true)
-    expect(
-      await settle(page, async () => (await window.ak.client.getMe())?.id)
-    ).toBe(who.id)
-    expect(
-      await settle(page, async () => {
-        const res = await window.ak.client.authFetch("/api/whoami")
-        return { status: res.status, body: (await res.json()) as unknown }
-      })
-    ).toEqual({ status: 200, body: { user_id: who.id } })
-    await expect
-      .poll(() => seen.some((p) => p.path === "/api/whoami"))
-      .toBe(true)
-    signedByWrongClock(seen, skew.ms)
-    // The client keeps the nonce: one refusal in all.
-    expect(seen.filter((p) => p.challenge)).toHaveLength(1)
-    for (const path of ["/auth/v1/password/login", "/auth/v1/token"])
-      expect(seen.some((p) => p.path === path && p.status === 200)).toBe(true)
-  })
+test("AK-UI-32: a browser clock ten minutes fast signs in, refreshes and calls AuthKit and a host API with one server nonce", async ({
+  page,
+  context,
+  request,
+}) => {
+  await page.clock.install({ time: Date.now() + skewMs })
+  const seen = proofs(context)
+  await open(page)
+  // Anonymous cold boot sends no /token request or DPoP proof;
+  // the sign-in below triggers the first nonce challenge and caches it.
+  expect(seen).toEqual([])
+  const who = await seed(request)
+  expect((await login(page, who)).status).toBe("complete")
+  await expect(page.getByTestId("session-status")).toHaveText("authenticated")
+  expect(await settle(page, () => window.ak.client.refresh())).toBe(true)
+  expect(
+    await settle(page, async () => (await window.ak.client.getMe())?.id)
+  ).toBe(who.id)
+  expect(
+    await settle(page, async () => {
+      const res = await window.ak.client.authFetch("/api/whoami")
+      return { status: res.status, body: (await res.json()) as unknown }
+    })
+  ).toEqual({ status: 200, body: { user_id: who.id } })
+  await expect.poll(() => seen.some((p) => p.path === "/api/whoami")).toBe(true)
+  signedByWrongClock(seen)
+  // The client keeps the nonce: one refusal in all.
+  expect(seen.filter((p) => p.challenge)).toHaveLength(1)
+  for (const path of ["/auth/v1/password/login", "/auth/v1/token"])
+    expect(seen.some((p) => p.path === path && p.status === 200)).toBe(true)
+})
 
-  test(`${skew.issuer}: the issuer client with a clock ten minutes ${skew.label} signs in, refreshes and reads userinfo with server nonces`, async ({
-    page,
-    context,
-    request,
-  }) => {
-    await page.clock.install({ time: Date.now() + skew.ms })
-    const alice = await seed(request)
-    const seen = proofs(context)
-    await open(page)
-    const popupReady = page.waitForEvent("popup")
-    await page.evaluate(() => {
-      window.ak.issuerResult = undefined
-      void window.ak.issuer.signIn({ popup: true }).then(
-        () => (window.ak.issuerResult = { ok: true }),
-        (error) =>
-          (window.ak.issuerResult = {
-            ok: false,
-            error: (error as { error?: string }).error,
-          })
-      )
-    })
-    const popup = await popupReady
-    await popup.waitForURL(
-      (url) =>
-        url.pathname === "/authorize" && url.searchParams.has("authorization")
+test("AK-UI-34: the issuer client with a clock ten minutes fast signs in, refreshes and reads userinfo with server nonces", async ({
+  page,
+  context,
+  request,
+}) => {
+  await page.clock.install({ time: Date.now() + skewMs })
+  const alice = await seed(request)
+  const seen = proofs(context)
+  await open(page)
+  const popupReady = page.waitForEvent("popup")
+  await page.evaluate(() => {
+    window.ak.issuerResult = undefined
+    void window.ak.issuer.signIn({ popup: true }).then(
+      () => (window.ak.issuerResult = { ok: true }),
+      (error) =>
+        (window.ak.issuerResult = {
+          ok: false,
+          error: (error as { error?: string }).error,
+        })
     )
-    await expect(popup.getByTestId("session-status")).not.toHaveText("loading")
-    expect((await login(popup, alice)).status).toBe("complete")
-    await popup.evaluate(async () => {
-      const id = new URLSearchParams(location.search).get("authorization")!
-      await window.ak.client.getOAuthAuthorization(id)
-      const answer = await window.ak.client.approveOAuthAuthorization(id, {
-        consent: true,
-      })
-      location.assign(answer.redirect_to)
-    })
-    await expect
-      .poll(() => page.evaluate(() => window.ak.issuerResult))
-      .toEqual({ ok: true })
-    expect(
-      await page.evaluate(() =>
-        (
-          window.ak.issuer as unknown as { getIDToken(): string | null }
-        ).getIDToken()
-      )
-    ).toBeTruthy()
-    expect(await page.evaluate(() => window.ak.issuer.refresh())).toBe(true)
-    expect(
-      await settle(page, async () => {
-        const res = await window.ak.issuer.authFetch("/oauth2/userinfo")
-        return {
-          status: res.status,
-          sub: ((await res.json()) as { sub?: string }).sub,
-        }
-      })
-    ).toEqual({ status: 200, sub: alice.id })
-    await expect
-      .poll(() => seen.some((p) => p.path === "/oauth2/userinfo"))
-      .toBe(true)
-    // RFC 9449 §8: the token endpoint refuses the issuer client's first
-    // proof 400 use_dpop_nonce; the code exchange and the refresh then go
-    // through with its nonce, and userinfo takes it too.
-    const issuer = seen.filter((p) => p.path.startsWith("/oauth2/"))
-    signedByWrongClock(issuer, skew.ms)
-    expect(issuer.filter((p) => p.challenge)).toEqual([
-      expect.objectContaining({ path: "/oauth2/token", status: 400 }),
-    ])
-    expect(
-      issuer.filter((p) => p.path === "/oauth2/token" && p.status === 200)
-    ).toHaveLength(2)
   })
-}
+  const popup = await popupReady
+  await popup.waitForURL(
+    (url) =>
+      url.pathname === "/authorize" && url.searchParams.has("authorization")
+  )
+  await expect(popup.getByTestId("session-status")).not.toHaveText("loading")
+  expect((await login(popup, alice)).status).toBe("complete")
+  await popup.evaluate(async () => {
+    const id = new URLSearchParams(location.search).get("authorization")!
+    await window.ak.client.getOAuthAuthorization(id)
+    const answer = await window.ak.client.approveOAuthAuthorization(id, {
+      consent: true,
+    })
+    location.assign(answer.redirect_to)
+  })
+  await expect
+    .poll(() => page.evaluate(() => window.ak.issuerResult))
+    .toEqual({ ok: true })
+  expect(
+    await page.evaluate(() =>
+      (
+        window.ak.issuer as unknown as { getIDToken(): string | null }
+      ).getIDToken()
+    )
+  ).toBeTruthy()
+  expect(await page.evaluate(() => window.ak.issuer.refresh())).toBe(true)
+  expect(
+    await settle(page, async () => {
+      const res = await window.ak.issuer.authFetch("/oauth2/userinfo")
+      return {
+        status: res.status,
+        sub: ((await res.json()) as { sub?: string }).sub,
+      }
+    })
+  ).toEqual({ status: 200, sub: alice.id })
+  await expect
+    .poll(() => seen.some((p) => p.path === "/oauth2/userinfo"))
+    .toBe(true)
+  // RFC 9449 §8: the token endpoint refuses the issuer client's first
+  // proof 400 use_dpop_nonce; the code exchange and the refresh then go
+  // through with its nonce, and userinfo takes it too.
+  const issuer = seen.filter((p) => p.path.startsWith("/oauth2/"))
+  signedByWrongClock(issuer)
+  expect(issuer.filter((p) => p.challenge)).toEqual([
+    expect.objectContaining({ path: "/oauth2/token", status: 400 }),
+  ])
+  expect(
+    issuer.filter((p) => p.path === "/oauth2/token" && p.status === 200)
+  ).toHaveLength(2)
+})

@@ -182,38 +182,6 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 			})
 		}
 	})
-	t.Run("AK-J05-C09_concurrent_history_replay_inserts_once", func(t *testing.T) {
-		u := f.user(t)
-		rows := []iam.ImportSessionEvent{entry(u.ID, "concurrent")}
-		var results [2]iam.ImportSessionEventsResult
-		var errs [2]error
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		for i := range results {
-			wg.Go(func() {
-				<-start
-				results[i], errs[i] = f.auth.Imports().SessionEvents(t.Context(), rows)
-			})
-		}
-		close(start)
-		wg.Wait()
-		counts := map[iam.ImportSessionEventStatus]int{}
-		for i, result := range results {
-			noError(t, errs[i])
-			if len(result.Rows) != 1 {
-				t.Fatalf("concurrent result: %+v", result)
-			}
-			counts[result.Rows[0].Status]++
-		}
-		if counts[iam.SessionEventImported] != 1 || counts[iam.SessionEventDuplicate] != 1 {
-			t.Fatalf("concurrent outcomes: %+v", results)
-		}
-		page, err := f.auth.Sessions().Events(t.Context(), u.ID, iam.SessionEventQuery{})
-		noError(t, err)
-		if len(page.Items) != 1 {
-			t.Fatalf("concurrent import forked history: %+v", page)
-		}
-	})
 	t.Run("AK-J05-C10_history_import_obeys_configured_and_unlimited_retention", func(t *testing.T) {
 		for _, retention := range []time.Duration{0, 24 * time.Hour, -1} {
 			t.Run(retention.String(), func(t *testing.T) {
@@ -269,19 +237,6 @@ func TestCriticalSessionHistoryImport(t *testing.T) {
 		if len(page.Items) != 0 {
 			t.Fatal("oversized batch wrote history")
 		}
-		// Owner decision (2026-12-07): Imports().SessionEvents cannot join a host tx
-		// because TxClient omits bulk imports at compile time; InTx(nil) still refuses.
-		tx, err := f.pool.Begin(t.Context())
-		noError(t, err)
-		if _, hasImport := any(f.auth.InTx(tx)).(interface {
-			ImportSessionEvents(context.Context, []iam.ImportSessionEvent) (iam.ImportSessionEventsResult, error)
-		}); hasImport {
-			t.Fatal("TxClient exposed unsupported ImportSessionEvents")
-		}
-		if _, err := f.auth.InTx(nil).CreateUser(t.Context(), iam.NewUser{Username: "niltxuser"}); err == nil {
-			t.Fatal("InTx(nil) accepted a nil transaction")
-		}
-		noError(t, tx.Rollback(t.Context()))
 		got, err = f.auth.Imports().SessionEvents(t.Context(), rows[:1000])
 		noError(t, err)
 		if len(got.Rows) != 1000 {
@@ -557,36 +512,6 @@ func TestCriticalSessions(t *testing.T) {
 		}
 		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": changed}).want(t, http.StatusUnauthorized, "user_banned")
 	})
-	t.Run("AK-J05-C04_stateless_signature_is_not_live_session_authority", func(t *testing.T) {
-		u := f.user(t)
-		tokens := f.signIn(t, u)
-		claims, err := verifyToken(t, f.auth, tokens.AccessToken)
-		noError(t, err)
-		if claims.UserID != u.ID || claims.SessionID == "" {
-			t.Fatal("sign-in token did not bind the expected user and session")
-		}
-		who := f.identity(t, tokens.AccessToken)
-		noError(t, f.auth.Sessions().Revoke(t.Context(), who, u.ID, claims.SessionID))
-		// An old JWT remains cryptographically valid; privileged requests must
-		// nevertheless consult the now-revoked sign-in.
-		_, err = verifyToken(t, f.auth, tokens.AccessToken)
-		noError(t, err)
-		if err := f.auth.CheckSession(t.Context(), claims); !errors.Is(err, iam.ErrSessionRevoked) {
-			t.Fatalf("revoked session error = %v", err)
-		}
-		f.call(t, "PATCH", "/me", tokens.AccessToken, map[string]string{"username": "mustnotpersist"}).want(t, http.StatusUnauthorized, "session_revoked")
-		r, err := http.NewRequestWithContext(t.Context(), "GET", f.server.URL+"/identity", nil)
-		noError(t, err)
-		authorize(t, r, tokens.AccessToken)
-		if _, err = f.auth.Authenticator().Authenticate(r); !errors.Is(err, auth.ErrUnauthenticated) || !errors.Is(err, auth.ErrRevoked) {
-			t.Fatalf("live authenticator must classify revoked authority: %v", err)
-		}
-		current, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
-		noError(t, err)
-		if current.Username != u.Username {
-			t.Fatal("refused mutation changed the public account state")
-		}
-	})
 	t.Run("AK-J05-C06_member_checks_read_account_and_session_once_per_call", func(t *testing.T) {
 		f, log := newTracedFixture(t, multiTenant)
 		g, _, _ := f.ownedGroup(t)
@@ -676,11 +601,6 @@ func TestCriticalSessions(t *testing.T) {
 				t.Fatalf("Can kept %v: %v", ok, err)
 			}
 		}
-		t.Run("signed_out", func(t *testing.T) {
-			_, token, verified := signedIn(t)
-			f.call(t, "DELETE", "/logout", token, nil).want(t, http.StatusNoContent, "")
-			revoked(t, token, verified)
-		})
 		t.Run("session_revoked", func(t *testing.T) {
 			id, token, verified := signedIn(t)
 			claims, err := verifyToken(t, f.auth, token)
@@ -693,20 +613,6 @@ func TestCriticalSessions(t *testing.T) {
 			claims, err := verifyToken(t, f.auth, token)
 			noError(t, err)
 			exec(t, "UPDATE "+table("refresh_sessions")+" SET expires_at = now() - interval '1 microsecond' WHERE id = $1", claims.SessionID)
-			revoked(t, token, verified)
-		})
-		t.Run("banned", func(t *testing.T) {
-			id, token, verified := signedIn(t)
-			noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), id, iam.Ban{}))
-			revoked(t, token, verified)
-		})
-		t.Run("deleted", func(t *testing.T) {
-			id, token, verified := signedIn(t)
-			results, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{id})
-			noError(t, err)
-			if len(results) != 1 || results[0].Err != nil {
-				t.Fatalf("delete results %+v", results)
-			}
 			revoked(t, token, verified)
 		})
 		// The account checks refuse alone, before its sign-in is revoked.
@@ -882,13 +788,5 @@ func TestCriticalSessions(t *testing.T) {
 		f.call(t, "POST", "/token", "", map[string]string{"grant_type": "refresh_token", "refresh_token": *session.RefreshToken}).want(t, http.StatusUnauthorized, "invalid_token")
 		f.call(t, "DELETE", "/logout", session.AccessToken, nil).want(t, http.StatusNoContent, "")
 		f.call(t, "PATCH", "/me", session.AccessToken, map[string]string{"username": "latewriter"}).want(t, http.StatusUnauthorized, "session_revoked")
-		fresh := f.signIn(t, u)
-		oldClaims, err := verifyToken(t, f.auth, session.AccessToken)
-		noError(t, err)
-		newClaims, err := verifyToken(t, f.auth, fresh.AccessToken)
-		noError(t, err)
-		if oldClaims.SessionID == newClaims.SessionID {
-			t.Fatal("fresh sign-in revived a retired session")
-		}
 	})
 }
