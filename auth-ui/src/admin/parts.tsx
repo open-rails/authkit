@@ -121,7 +121,8 @@ export function ErrorText({
       className={className}
       tone="error"
       action={
-        onRetry && (
+        onRetry &&
+        code !== "tenant_scope_mismatch" && (
           <Button
             variant="outline"
             size="sm"

@@ -9,6 +9,7 @@ import {
   readAuthKitError,
 } from "./errors.ts"
 import {
+  adoptStoredDPoPKey,
   deleteDPoPKey,
   hasDPoPKey,
   loadDPoPKey,
@@ -358,15 +359,15 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       ? { Authorization: `DPoP ${token}`, DPoP: proof }
       : { DPoP: proof }
   }
+  const refusesProof = async (res: Response): Promise<boolean> => {
+    if (res.status !== 401) return false
+    const err = await readAuthKitError(res.clone()).catch(() => null)
+    return err?.code === "sender_proof_required"
+  }
   // A refusal that asks this call, sent without a proof, to prove a key: the
   // AuthKit requires DPoP-bound sessions.
-  const asksForSessionKey = async (
-    res: Response,
-    proved = bindSessions
-  ): Promise<boolean> => {
-    if (proved || res.status !== 401) return false
-    const err = await readAuthKitError(res.clone()).catch(() => null)
-    if (err?.code !== "sender_proof_required") return false
+  const asksForSessionKey = async (res: Response): Promise<boolean> => {
+    if (bindSessions || !(await refusesProof(res))) return false
     bindSessions = true
     return true
   }
@@ -590,8 +591,14 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     let res: Response
     try {
       res = await post(proveInitial)
-      if (!coldProbe && (await asksForSessionKey(res, proveInitial)))
+      // A refused proof may only have been spent already (a transport retry), or
+      // signed with a key another tab's sign-in replaced: a fresh proof with the
+      // stored key is tried before the refusal ends every tab's session.
+      if (!coldProbe && (await refusesProof(res))) {
+        bindSessions = true
+        await adoptStoredDPoPKey(sessionKeyName)
         res = await post(true)
+      }
     } catch {
       if (gen === generation) backoff(gen)
       return false
@@ -601,7 +608,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       const err = await readAuthKitError(res)
       if (gen !== generation) return false
       if (
-        (coldProbe && err.code === "sender_proof_required") ||
+        (res.status === 401 && err.code === "sender_proof_required") ||
         ([400, 401, 403].includes(res.status) &&
           TERMINAL_REFRESH.has(err.code as AuthErrorCode))
       )

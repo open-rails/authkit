@@ -36,7 +36,7 @@ export const ja: AdminMessageTree = {
   },
   errors: {
     tenant_scope_mismatch:
-      "アカウントの応答が設定されたテナントと一致しません。管理 API のパスを確認して再試行してください。",
+      "サイトの設定に問題があるため、表示できません。あなたの操作に問題はありません。技術チームにお知らせください。",
     account_authority_escalation:
       "このアカウントより上位ではありません。同格以上のアカウントは先に降格が必要です。",
     cannot_target_self: "自分のアカウントにはこの操作はできません。",

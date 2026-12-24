@@ -50,6 +50,14 @@ export async function hasDPoPKey(name: string): Promise<boolean> {
   return true
 }
 
+// Takes the stored key over this page's: another tab may have replaced it, as
+// after the site's data was cleared. With none stored, this page keeps its own.
+export async function adoptStoredDPoPKey(name: string): Promise<void> {
+  const found = await idbGet<CryptoKeyPair>(STORE, name).catch(() => null)
+  if (found?.privateKey && found.publicKey)
+    memory.set(name, Promise.resolve(found))
+}
+
 // Forgets the key named name (sign-out): tokens bound to it become useless.
 export async function deleteDPoPKey(name: string): Promise<void> {
   memory.delete(name)
