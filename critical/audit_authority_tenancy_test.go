@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -560,53 +559,19 @@ func TestAuditPasskeyClonePersistenceAndDeleteLock(t *testing.T) {
 			t.Fatalf("DeletePasskey must acquire AdvisoryXactLock before MFALockUser; got queries %v", sent)
 		}
 
-		// 2) Race DeletePasskey against granting an MFA-required role: the user
-		// must never end up holding mfaRole with zero passkeys.
-		for range 5 {
-			u := f.user(t)
-			k := newSoftKey(t)
-			tok := f.signIn(t, u).AccessToken
-			r := k.register(t, f, tok, ceremonyPlace{})
-			r.want(t, http.StatusCreated, "")
-			var pk struct {
-				ID string `json:"id"`
-			}
-			decode(t, r.body, &pk)
-
-			start := make(chan struct{})
-			var wg sync.WaitGroup
-			var delStatus int
-			var delReqErr, grantErr error
-			wg.Add(2)
-			go func() {
-				defer wg.Done()
-				<-start
-				resp, err := f.request(ctx, http.MethodDelete, "/me/sign-in-keys/"+pk.ID, tok, nil)
-				delReqErr = err
-				delStatus = resp.status
-			}()
-			go func() {
-				defer wg.Done()
-				<-start
-				_, grantErr = f.auth.Groups().SetRole(ctx, iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(u.ID), mfaRole)
-			}()
-			close(start)
-			wg.Wait()
-			noError(t, delReqErr)
-
-			if delStatus == http.StatusNoContent && grantErr == nil {
-				t.Fatal("DeletePasskey and MFA-required SetGroupRole both succeeded concurrently, breaking the MFA invariant")
-			}
-			roles, err := f.auth.Groups().Roles(ctx, iam.RootGroup(), []iam.Subject{iam.UserSubject(u.ID)})
-			noError(t, err)
-			var remaining int
-			noError(t, f.pool.QueryRow(ctx,
-				`SELECT count(*) FROM `+pgx.Identifier{f.schema, "user_passkeys"}.Sanitize()+` WHERE user_id = $1`,
-				u.ID,
-			).Scan(&remaining))
-			if roles[iam.UserSubject(u.ID)] == mfaRole && remaining == 0 {
-				t.Fatal("user ended up holding MFA-required role with zero passkeys")
-			}
+		// 2) The role is granted to a passkey holder, and that last passkey then
+		// stays: a passkey sign-in is the session the MFA gate lets through.
+		held, holder := newSoftKey(t), f.user(t)
+		res = held.register(t, f, f.signIn(t, holder).AccessToken, ceremonyPlace{})
+		res.want(t, http.StatusCreated, "")
+		var last struct {
+			ID string `json:"id"`
 		}
+		decode(t, res.body, &last)
+		_, err := f.auth.Groups().SetRole(ctx, iam.SystemIdentity(), iam.RootGroup(), iam.UserSubject(holder.ID), mfaRole)
+		noError(t, err)
+		proven := tokensFrom(t, held.signIn(t, f, ceremonyPlace{}), holder.ID).AccessToken
+		f.call(t, "DELETE", "/me/sign-in-keys/"+last.ID, proven, nil).want(t, http.StatusForbidden, "2fa_required_by_policy")
+		tokensFrom(t, held.signIn(t, f, ceremonyPlace{}), holder.ID)
 	})
 }

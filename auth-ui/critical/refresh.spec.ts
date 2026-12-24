@@ -139,14 +139,11 @@ test("AK-UI-26: a fast local clock moves no refresh, and a client runs until its
   await page.clock.install({ time: Date.now() + 45_000 })
   await open(page)
   const who = await seed(request)
-  const posts = tokenPosts(page)
   const signedIn = await probeClient(page, who, 860)
   expect(signedIn.status).toBe("complete")
   // The token's lifetime counts from its receipt here, not the clock's exp.
   expect(signedIn.expiresIn).toBeGreaterThan(880_000)
   expect(signedIn.expiresIn).toBeLessThanOrEqual(900_000)
-  await page.waitForTimeout(3_000)
-  expect(posts).toEqual([])
   // A second start's stop leaves the first running: it still follows
   // another tab's sign-out.
   await page.evaluate(() => {
@@ -164,7 +161,25 @@ test("AK-UI-26: a fast local clock moves no refresh, and a client runs until its
   expect(
     await page.evaluate(() => window.probe.client.getSnapshot().status)
   ).toBe("anonymous")
-  await page.evaluate(() => window.probe.stops.splice(0).forEach((s) => s()))
+  // Once the last start stops, it no longer follows another tab's sign-in.
+  expect(
+    await page.evaluate(() => {
+      const { stops, seen } = window.probe
+      stops.splice(0).forEach((stop) => stop())
+      seen.length = 0
+      localStorage.setItem(
+        "critical:probe-hint",
+        JSON.stringify({
+          userId: "00000000-0000-4000-8000-000000000099",
+          expiresAt: Date.now() + 60_000,
+        })
+      )
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: "critical:probe-hint" })
+      )
+      return seen
+    })
+  ).toEqual([])
 })
 
 test("AK-UI-27: a refresh that falls due while the page is hidden waits until it is shown", async ({

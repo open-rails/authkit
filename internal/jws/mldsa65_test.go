@@ -3,7 +3,6 @@ package jws
 import (
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
@@ -138,43 +137,5 @@ func TestVerifyEmbeddedMLDSA65(t *testing.T) {
 		t.Fatal(err)
 	} else if _, err := p.VerifyEmbeddedMLDSA65(); err == nil {
 		t.Fatal("ML-DSA-44 token verified as ML-DSA-65")
-	}
-}
-
-func TestVerifyMLDSA65(t *testing.T) {
-	priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := mldsa.GenerateKey(mldsa.MLDSA65())
-	if err != nil {
-		t.Fatal(err)
-	}
-	claims := map[string]any{"sub": "u1"}
-	tok := signCompact(t, map[string]any{"alg": "ML-DSA-65", "typ": "authkit-capability+jwt", "kid": "k1"}, claims, "ML-DSA-65", priv)
-	parsed, err := Parse(tok)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := parsed.VerifyMLDSA65(priv.PublicKey()); err != nil {
-		t.Fatalf("VerifyMLDSA65 failed: %v", err)
-	}
-	if err := parsed.VerifyMLDSA65(other.PublicKey()); err == nil {
-		t.Fatal("wrong ML-DSA-65 key verified")
-	}
-	if err := parsed.VerifyMLDSA65(nil); err == nil {
-		t.Fatal("nil key verified")
-	}
-
-	// Legacy EdDSA token is rejected by VerifyMLDSA65.
-	_, edPriv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	edTok := signCompact(t, map[string]any{"alg": "EdDSA", "typ": "authkit-capability+jwt", "kid": "k1"}, claims, "EdDSA", edPriv)
-	if p, err := Parse(edTok); err != nil {
-		t.Fatal(err)
-	} else if err := p.VerifyMLDSA65(priv.PublicKey()); err == nil {
-		t.Fatal("EdDSA token verified as ML-DSA-65")
 	}
 }

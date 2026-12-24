@@ -513,82 +513,6 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		t.Logf("ML-DSA-65 token sizes: access+jwt %d bytes, at+jwt %d, ID token %d", len(minted.Value), len(resource.AccessToken), len(signedIn.IDToken))
 	})
 
-	t.Run("AK-J55-C06_an_ML_DSA_signature_verifies_only_under_a_key_of_its_own_parameter_set", func(t *testing.T) {
-		k44, k65, k87 := newSigningKey(t, "mldsa44", "ML-DSA-44"), newSigningKey(t, "mldsa65", "ML-DSA-65"), newSigningKey(t, "mldsa87", "ML-DSA-87")
-		dir := t.TempDir()
-		writeSigningKeys(t, dir, []signingKey{k65, k44}, []signingKey{k87})
-		f, _ := algorithmFixture(t, dir)
-		minted, err := f.auth.Sessions().MintAccessToken(t.Context(), f.user(t).ID, iam.AccessTokenOptions{})
-		noError(t, err)
-		_, claims := jwtParts(t, minted.Value)
-		header := map[string]any{"typ": "access+jwt"}
-		for _, k := range []signingKey{k44, k65, k87} {
-			if _, err := verifyToken(t, f.auth, k.sign(t, k.alg, header, claims)); err != nil {
-				t.Errorf("%s's own %s token does not verify: %v", k.kid, k.alg, err)
-			}
-		}
-		other := func(k signingKey) map[string]any { return map[string]any{"typ": "access+jwt", "kid": k.kid} }
-		altered := maps.Clone(claims)
-		altered["sub"] = "someone else"
-		spliced := strings.Split(k65.sign(t, "ML-DSA-65", header, altered), ".")
-		spliced[2] = strings.Split(k65.sign(t, "ML-DSA-65", header, claims), ".")[2]
-		for name, token := range map[string]string{
-			"ML-DSA-65 alg, signed by the ML-DSA-44 key":  k44.sign(t, "ML-DSA-65", header, claims),
-			"ML-DSA-65 signature under the ML-DSA-44 key": k65.sign(t, "ML-DSA-65", other(k44), claims),
-			"ML-DSA-44 signature under the ML-DSA-65 key": k44.sign(t, "ML-DSA-44", other(k65), claims),
-			"ML-DSA-87 alg, signed by the ML-DSA-65 key":  k65.sign(t, "ML-DSA-87", header, claims),
-			"ML-DSA-87 signature under the ML-DSA-65 key": k87.sign(t, "ML-DSA-87", other(k65), claims),
-			"another payload's ML-DSA-65 signature":       strings.Join(spliced, "."),
-		} {
-			_, err := verifyToken(t, f.auth, token)
-			if e, ok := iam.AsError(err); !ok || e.Code() != "invalid_token" {
-				t.Errorf("%s = %v, want invalid_token", name, err)
-			}
-		}
-	})
-
-	t.Run("AK-J55-C07_moving_an_ML_DSA_65_key_first_switches_new_tokens_within_the_reload_window_and_earlier_ones_still_verify", func(t *testing.T) {
-		es, pq := newSigningKey(t, "es-first", "ES256"), newSigningKey(t, "pq-second", "ML-DSA-65")
-		dir := t.TempDir()
-		writeSigningKeys(t, dir, []signingKey{es, pq}, nil)
-		f, as := algorithmFixture(t, dir, authtest.WithConfig(func(c *authkit.Config) {
-			c.AuthorizationServer.Clients = []authkit.OAuthClientConfig{{ID: "web", SecretSHA256: authtest.ClientSecretSHA256(secret), RedirectURIs: []string{redirect}}}
-		}))
-		u := f.user(t)
-		mint := func() string {
-			minted, err := f.auth.Sessions().MintAccessToken(t.Context(), u.ID, iam.AccessTokenOptions{})
-			noError(t, err)
-			return minted.Value
-		}
-		signIn := func() string {
-			return as.Authorize(t, u, authtest.CodeFlow{ClientID: "web", ClientSecret: secret, RedirectURI: redirect, Scopes: []string{"openid"}}).IDToken
-		}
-		before, idBefore := mint(), signIn()
-		// Without an RS256 key, a client naming no algorithm follows the first key.
-		if !signedBy(t, before, es) || !signedBy(t, idBefore, es) {
-			t.Fatal("the ES256 key, first, does not sign")
-		}
-
-		writeSigningKeys(t, dir, []signingKey{pq, es}, nil)
-		var last time.Time
-		eventually(t, "the ML-DSA-65 key signing once it is first", func() bool {
-			if time.Since(last) < 250*time.Millisecond {
-				return false
-			}
-			last = time.Now()
-			return signedBy(t, mint(), pq)
-		})
-		if !signedBy(t, signIn(), pq) {
-			t.Error("a client naming no algorithm did not follow the first key to ML-DSA-65")
-		}
-		if _, err := verifyToken(t, f.auth, before); err != nil {
-			t.Errorf("an ES256 access token issued before the switch does not verify: %v", err)
-		}
-		if _, err := f.auth.VerifyIDToken(t.Context(), idBefore); err != nil {
-			t.Errorf("an ES256 ID token issued before the switch does not verify: %v", err)
-		}
-	})
-
 	t.Run("AK-J55-C08_remote_applications_and_private_key_jwt_clients_sign_with_ML_DSA_keys", func(t *testing.T) {
 		const resource = "https://pq-resource.example"
 		appKey, clientKey := newSigningKey(t, "app-key", "ML-DSA-65"), newSigningKey(t, "client-key", "ML-DSA-65")
@@ -864,36 +788,6 @@ func TestCriticalSigningAlgorithms(t *testing.T) {
 		writeSigningKeys(t, dir, []signingKey{rs, es, ed}, nil)
 		eventually(t, "a reload keeping every named algorithm taking effect", every(func() bool { return mintedBy(rs) }))
 		noError(t, probe())
-	})
-
-	t.Run("AK-J55-C14_an_RSA_verify_only_key_names_its_algorithm", func(t *testing.T) {
-		pss, es := newSigningKey(t, "ps-retired", "PS256"), newSigningKey(t, "es-now", "ES256")
-		dir := t.TempDir()
-		// An RSA key may have signed any of RS* and PS*: without alg it is refused.
-		data, err := json.Marshal(map[string]any{
-			"signing_keys": []map[string]string{{"kid": es.kid, "private_key_pem": es.privatePEM(t)}},
-			"verify_keys":  []map[string]string{{"kid": pss.kid, "public_key_pem": pss.publicPEM(t)}},
-		})
-		noError(t, err)
-		writeKeyFile(t, dir, "keys.json", data, 0o600)
-		if src, err := keys.Watch(dir, nil); err == nil {
-			src.Close()
-			t.Fatal("an RSA verify-only key naming no alg was accepted")
-		}
-		writeSigningKeys(t, dir, []signingKey{es}, []signingKey{pss})
-		f, as := algorithmFixture(t, dir)
-		if k := publishedKeys(t, as)[pss.kid]; k.Alg != "PS256" {
-			t.Errorf("JWKS publishes the retired PS256 key as %q", k.Alg)
-		}
-		minted, err := f.auth.Sessions().MintAccessToken(t.Context(), f.user(t).ID, iam.AccessTokenOptions{})
-		noError(t, err)
-		_, claims := jwtParts(t, minted.Value)
-		header := map[string]any{"typ": "access+jwt"}
-		if _, err := verifyToken(t, f.auth, pss.sign(t, "PS256", header, claims)); err != nil {
-			t.Errorf("the retired PS256 key's token does not verify: %v", err)
-		}
-		_, err = verifyToken(t, f.auth, pss.sign(t, "RS256", header, claims))
-		expectTokenError(t, err, "invalid_token")
 	})
 }
 

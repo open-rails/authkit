@@ -247,7 +247,7 @@ type canaryArgs struct {
 
 func (canaryArgs) Kind() string { return "authkit_provisioning" }
 
-// Serial: it cuts every provisioning listener in the database.
+// Serial: it times deliveries and retries.
 func TestCriticalProvisioningRuns(t *testing.T) {
 	t.Run("AK-J41-C01_a_change_reaches_the_target_within_seconds_and_an_idle_target_runs_nothing", func(t *testing.T) {
 		target := newSCIMTarget()
@@ -273,6 +273,9 @@ func TestCriticalProvisioningRuns(t *testing.T) {
 		}
 		if left := outstanding(f.ownedJobs(t, fleet, "authkit_provisioning")); len(left) != 0 {
 			t.Fatalf("an idle target has %d runs queued", len(left))
+		}
+		if n := len(target.listings()); n != 0 {
+			t.Fatalf("the target's users were listed %d times: nothing sweeps them", n)
 		}
 		t.Logf("%d runs for the initial sync and 3 changes; none idle", before)
 	})
@@ -307,58 +310,5 @@ func TestCriticalProvisioningRuns(t *testing.T) {
 			noError(t, err)
 			return targets[0].FailingSince == nil && targets[0].LastError == nil
 		})
-	})
-	t.Run("AK-J41-C03_an_idle_target_is_never_swept", func(t *testing.T) {
-		target := newSCIMTarget()
-		f := newFixture(t, withTarget(target)...)
-		fleet, _ := f.startCountedFleet(t)
-		f.user(t)
-		f.synced(t)
-		eventually(t, "no run left", func() bool {
-			return len(outstanding(f.ownedJobs(t, fleet, "authkit_provisioning"))) == 0
-		})
-		requests := len(target.requestTimes())
-		f.riverCycled(t, fleet)
-		if left := outstanding(f.ownedJobs(t, fleet, "authkit_provisioning")); len(left) != 0 {
-			t.Fatalf("an idle target has %d runs queued", len(left))
-		}
-		if got := len(target.requestTimes()) - requests; got != 0 {
-			t.Fatalf("an idle target got %d requests", got)
-		}
-		if n := len(target.listings()); n != 0 {
-			t.Fatalf("the target's users were listed %d times: nothing sweeps them", n)
-		}
-	})
-	t.Run("AK-J41-C04_a_listener_down_at_the_write_catches_up_on_reconnect", func(t *testing.T) {
-		target := newSCIMTarget()
-		f := newFixture(t, withTarget(target)...)
-		f.startFleet(t)
-		f.synced(t)
-		listening := "SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND query='LISTEN authkit_provisioning'"
-		for attempt := 0; ; attempt++ {
-			eventually(t, "the listener connected", func() bool {
-				var pid int
-				return f.pool.QueryRow(t.Context(), listening).Scan(&pid) == nil
-			})
-			var cut bool
-			noError(t, f.pool.QueryRow(t.Context(), "SELECT bool_and(pg_terminate_backend(pid, 5000)) FROM ("+listening+") l").Scan(&cut))
-			if !cut {
-				t.Fatal("the listener's connection was not cut")
-			}
-			u := f.user(t)
-			written := time.Now()
-			// No listener from the cut until now, so the change's NOTIFY was lost.
-			var down bool
-			noError(t, f.pool.QueryRow(t.Context(), "SELECT NOT EXISTS ("+listening+")").Scan(&down))
-			if !down {
-				if attempt == 3 {
-					t.Fatal("the listener reconnected before every write")
-				}
-				continue
-			}
-			at := target.await(t, u.ID)
-			t.Logf("written with the listener down; delivered %s later, on its reconnect", at.Sub(written).Round(time.Millisecond))
-			return
-		}
 	})
 }

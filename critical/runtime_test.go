@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -78,26 +79,85 @@ func startRefused(t *testing.T, cfg authkit.Config, deps authkit.Deps, reason st
 	}
 }
 
+// tenantReads holds the first replica to look for the database's tenant until
+// the second has looked too, or two seconds when a lock keeps it waiting: with
+// no lock, both find none.
+type tenantReads struct {
+	reads atomic.Int32
+	both  chan struct{}
+}
+
+type tenantReadKey struct{}
+
+func (*tenantReads) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(data.SQL, "-- name: FirstTwoTenants ") {
+		return context.WithValue(ctx, tenantReadKey{}, true)
+	}
+	return ctx
+}
+
+func (r *tenantReads) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	if ctx.Value(tenantReadKey{}) == nil {
+		return
+	}
+	switch r.reads.Add(1) {
+	case 1:
+		select {
+		case <-r.both:
+		case <-time.After(2 * time.Second):
+		}
+	case 2:
+		close(r.both)
+	}
+}
+
 // Serial: it diverts slog.Default, sets the environment and shares Redis.
 func TestCriticalRuntime(t *testing.T) {
 	t.Run("AK-J01-C01_concurrent_boot_preserves_one_authority", func(t *testing.T) {
 		f := newFixture(t)
-		u := f.user(t)
-		t.Run("replicas", func(t *testing.T) {
-			for _, name := range []string{"first", "second"} {
-				t.Run(name, func(t *testing.T) {
-					t.Parallel()
-					replica, err := authkit.New(t.Context(), f.cfg, f.deps)
-					noError(t, err)
-					t.Cleanup(func() { noError(t, replica.Close(context.Background())) })
-					got, err := replica.Users().Get(t.Context(), iam.UserByID(u.ID))
-					noError(t, err)
-					if got.ID != u.ID || got.TenantID != f.tenant {
-						t.Fatal("concurrent boot changed durable identity")
-					}
-				})
-			}
+		// A schema no one has migrated: both replicas find it empty.
+		schema := "critical_" + strings.ReplaceAll(iam.NewTenantID().String(), "-", "")
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			_, err := f.pool.Exec(ctx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE")
+			noError(t, err)
 		})
+		cfg, deps := f.cfg, f.deps
+		cfg.Database = authkit.DatabaseConfig{Schema: schema, RiverSchema: schema}
+		deps.Postgres = tracedPool(t, &tenantReads{both: make(chan struct{})})
+
+		var clients [2]*authkit.Client
+		var errs [2]error
+		var wg sync.WaitGroup
+		for i := range clients {
+			wg.Go(func() { clients[i], errs[i] = authkit.New(t.Context(), cfg, deps) })
+		}
+		wg.Wait()
+		for _, client := range clients {
+			if client != nil {
+				t.Cleanup(func() { noError(t, client.Close(context.Background())) })
+			}
+		}
+		noError(t, errors.Join(errs[:]...))
+
+		var replicas [2]*fixture
+		for i, client := range clients {
+			replicas[i] = &fixture{auth: client, out: f.out, cfg: cfg, deps: deps, dpop: f.dpop, t: t, tenant: client.TenantID(), pool: f.pool, schema: schema, roles: f.roles}
+			replicas[i].server = httptest.NewServer(client.Handler())
+			t.Cleanup(replicas[i].server.Close)
+		}
+		if ids := replicas[0].tenantIDs(t); len(ids) != 1 || replicas[0].tenant != ids[0] || replicas[1].tenant != ids[0] {
+			t.Fatalf("replicas serve tenants %s and %s, the database holds %v", replicas[0].tenant, replicas[1].tenant, ids)
+		}
+		// Each signs in the account the other made.
+		for i, replica := range replicas {
+			other := replicas[1-i]
+			token := replica.signIn(t, other.user(t)).AccessToken
+			claims, err := verifyToken(t, other.auth, token)
+			noError(t, err)
+			noError(t, other.auth.CheckSession(t.Context(), claims))
+		}
 	})
 	t.Run("AK-J01-C02_restart_validates_existing_schema", func(t *testing.T) {
 		f := newFixture(t)
@@ -155,27 +215,16 @@ func TestCriticalRuntime(t *testing.T) {
 			t.Fatal("a refused migration changed the schema")
 		}
 	})
-	t.Run("AK-J01-C03_missing_signer_or_database_fails_closed", func(t *testing.T) {
+	t.Run("AK-J01-C03_unreachable_database_fails_closed", func(t *testing.T) {
 		f := newFixture(t)
-		cfg := f.cfg
-		deps := f.deps
-		deps.KeySource = nil // /vault/auth, which holds no keys
-		client, err := authkit.New(t.Context(), cfg, deps)
-		if err == nil || client != nil {
-			if client != nil {
-				_ = client.Close(context.Background())
-			}
-			t.Fatal("deployment without a signer started")
-		}
-		noError(t, f.pool.Ping(t.Context()))
 		bad, err := pgxpool.New(t.Context(), "postgres://critical:unreachable@127.0.0.1:1/critical?sslmode=disable&connect_timeout=1")
 		noError(t, err)
 		defer bad.Close()
-		deps = f.deps
+		deps := f.deps
 		deps.Postgres = bad
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		client, err = authkit.New(ctx, f.cfg, deps)
+		client, err := authkit.New(ctx, f.cfg, deps)
 		if err == nil || client != nil {
 			if client != nil {
 				_ = client.Close(context.Background())

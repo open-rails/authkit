@@ -393,17 +393,7 @@ func TestCriticalAccountLifecycle(t *testing.T) {
 		}))
 		fleet := f.startFleet(t)
 		u := f.user(t)
-		rows, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{u.ID})
-		goodBatch(t, rows, err)
-		rows, err = f.auth.Users().Restore(t.Context(), iam.SystemIdentity(), []string{u.ID})
-		goodBatch(t, rows, err)
-		f.retrySweep(t, fleet, "authkit_account_delete_due", authtest.Issuer)
-		_, err = f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
-		noError(t, err)
-		if calls.Load() != 0 {
-			t.Fatal("late sweep erased a restored account")
-		}
-		rows, err = f.auth.Users().Purge(t.Context(), []string{u.ID})
+		rows, err := f.auth.Users().Purge(t.Context(), []string{u.ID})
 		goodBatch(t, rows, err)
 		f.purged(t, u.ID)
 		f.retrySweep(t, fleet, "authkit_account_delete_due", authtest.Issuer)

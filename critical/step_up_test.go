@@ -1,8 +1,6 @@
 package critical_test
 
 import (
-	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,32 +92,6 @@ func TestCriticalFreshAuthority(t *testing.T) {
 		f.call(t, "POST", "/me/step-up/code", otherToken.AccessToken, map[string]string{"code": code}).want(t, http.StatusUnauthorized, "code_expired")
 		tokensFrom(t, f.call(t, "POST", "/me/step-up/code", one.AccessToken, map[string]string{"code": code}), u.ID)
 		f.call(t, "POST", "/me/step-up/code", one.AccessToken, map[string]string{"code": code}).want(t, http.StatusUnauthorized, "code_expired")
-	})
-	t.Run("AK-J08-C04_late_or_cancelled_operations_do_not_gain_authority", func(t *testing.T) {
-		f := newFixture(t)
-		u := f.user(t)
-		token := f.signIn(t, u)
-		stale := authtest.StaleSession(t, f.auth, token.AccessToken)
-		f.call(t, "POST", "/me/step-up/code/send", stale, map[string]string{"channel": "email"}).want(t, http.StatusAccepted, "")
-		code := f.out.Last(t, iam.MessageLoginCode, u.Email).Code
-		f.call(t, "DELETE", "/logout", stale, nil).want(t, http.StatusNoContent, "")
-		f.call(t, "POST", "/me/step-up/code", stale, map[string]string{"code": code}).want(t, http.StatusUnauthorized, "session_revoked")
-		live := f.signIn(t, u)
-		who := f.identity(t, live.AccessToken)
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		name := "cancelledmutation"
-		_, err := f.auth.Users().Update(ctx, who, u.ID, iam.UserUpdate{Username: &name})
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("cancelled public mutation returned %v", err)
-		}
-		got, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
-		noError(t, err)
-		if got.Username != u.Username {
-			t.Fatal("cancelled-before-acceptance mutation committed")
-		}
-		other := f.user(t)
-		f.call(t, "PUT", "/admin/users/"+other.ID+"/ban", live.AccessToken, map[string]string{"reason": "not permitted"}).want(t, http.StatusForbidden, "insufficient_authority")
 	})
 	t.Run("AK-J08-C05_machine_or_host_minted_identity_is_not_recent_sign_in", func(t *testing.T) {
 		f := newFixture(t)

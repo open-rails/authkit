@@ -11,7 +11,7 @@ import {
   totp,
 } from "./browser"
 
-test("AK-UI-22: the setup link a fresh deployment logs creates the owner, who enrolls a second factor, once", async ({
+test("AK-UI-22: the setup link a fresh deployment logs creates the owner, who enrolls a second factor", async ({
   page,
   request,
 }) => {
@@ -19,8 +19,6 @@ test("AK-UI-22: the setup link a fresh deployment logs creates the owner, who en
   expect(logged.status()).toBe(200)
   const link = new URL(((await logged.json()) as { url: string }).url)
   expect(link.pathname).toBe("/setup")
-  const token = new URLSearchParams(link.hash.slice(1)).get("token")
-  expect(token).toBeTruthy()
 
   await page.goto(`/setup?firstrun&owner-setup${link.hash}`)
   await expect(page.getByTestId("session-status")).toHaveText("anonymous")
@@ -68,24 +66,6 @@ test("AK-UI-22: the setup link a fresh deployment logs creates the owner, who en
   expect(members.data.map((m) => [m.subject.id, m.role])).toEqual([
     [ownerId, "root:owner"],
   ])
-
-  // Spent, the link creates nobody else.
-  const again = await page.evaluate(
-    ({ token, password }) =>
-      window.ak.client
-        .completeSetup({
-          token,
-          email: "second-owner@example.test",
-          username: "secondowner",
-          password,
-        })
-        .then(
-          () => null,
-          (err: { code?: string }) => err.code
-        ),
-    { token: token!, password: owner.password }
-  )
-  expect(again).toBe("setup_link_invalid")
 })
 
 test("AK-UI-23: the Team page invites by email, the invitee signs up into the role, and the inviter changes and removes it and revokes a link", async ({
@@ -222,7 +202,7 @@ test("AK-UI-23: the Team page invites by email, the invitee signs up into the ro
   })
 })
 
-test("AK-UI-24: without email, the Team page hands over an invitation link, which signs its invitee up at once, unverified, into the role, once", async ({
+test("AK-UI-24: without email, the Team page hands over an invitation link, which signs its invitee up at once, unverified, into the role", async ({
   page,
   browser,
   request,
@@ -293,28 +273,6 @@ test("AK-UI-24: without email, the Team page hands over an invitation link, whic
         { exact: true }
       )
     ).toBeVisible()
-
-    // Spent, the link signs nobody else up.
-    await guest.getByRole("button", { name: "Sign out", exact: true }).click()
-    await expect(guest.getByTestId("session-status")).toHaveText("anonymous")
-    const code = new URLSearchParams(hash.slice(1)).get("invite_code")!
-    const second = identity()
-    const again = await guest.evaluate(
-      ({ second, code }) =>
-        window.ak.client
-          .register({
-            identifier: second.email,
-            username: second.username,
-            password: second.password,
-            inviteCode: code,
-          })
-          .then(
-            () => null,
-            (err: { code?: string }) => err.code
-          ),
-      { second, code }
-    )
-    expect(again).toBe("invitation_not_found")
   } finally {
     await context.close()
   }

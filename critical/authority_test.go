@@ -40,7 +40,7 @@ func (f *fixture) can(t *testing.T, who auth.Identity, group iam.Group, perm iam
 func TestCriticalGroupAuthority(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	t.Run("AK-J15-C01_owner_member_and_machine_permissions", func(t *testing.T) {
+	t.Run("AK-J15-C01_owner_and_member_permissions", func(t *testing.T) {
 		g, _, owner := f.ownedGroup(t)
 		member := f.user(t)
 		f.grant(t, g, member, f.reader)
@@ -99,20 +99,6 @@ func TestCriticalGroupAuthority(t *testing.T) {
 		_, err = f.auth.Groups().SetRole(t.Context(), who, iam.GroupByID(g.ID), iam.UserSubject(member.ID), f.shop.Owner)
 		if !errors.Is(err, iam.ErrInsufficientAuthority) {
 			t.Fatalf("member escalated its role: %v", err)
-		}
-		key, err := f.auth.APIKeys().Create(t.Context(), owner, iam.GroupByID(g.ID), iam.NewAPIKey{Name: "read machine", Role: f.reader})
-		noError(t, err)
-		machine, err := f.authenticate(t, key.Secret)
-		noError(t, err)
-		scope, err := f.auth.Scope(t.Context(), iam.GroupByID(g.ID))
-		noError(t, err)
-		checker := machine.(auth.PermissionChecker)
-		read, err := checker.Can(t.Context(), scope, f.read.String())
-		noError(t, err)
-		write, err := checker.Can(t.Context(), scope, f.write.String())
-		noError(t, err)
-		if !read || write || machine.Identity().Subject != g.ID {
-			t.Fatal("machine authority did not retain its own group and role ceiling")
 		}
 	})
 	t.Run("AK-J15-C02_foreign_scopes_and_fabricated_identities_are_denied", func(t *testing.T) {

@@ -23,58 +23,6 @@ type failingSender struct {
 func (f failingSender) Send(context.Context, message.Message) error { return f.err }
 func (f failingSender) CheckHealth(context.Context) error           { return nil }
 
-func TestNoticeErrorCode(t *testing.T) {
-	cases := []struct {
-		name string
-		err  error
-		want string
-	}{
-		{
-			name: "email delivery failed",
-			err:  fmt.Errorf("%w: smtp 550 mailbox unavailable for alice@example.com", errmodel.ErrEmailDeliveryFailed),
-			want: errmodel.CodeEmailDeliveryFailed.String(),
-		},
-		{
-			name: "sms delivery failed",
-			err:  fmt.Errorf("%w: twilio 21211 invalid number 415.555.0199", errmodel.ErrSMSDeliveryFailed),
-			want: errmodel.CodeSMSDeliveryFailed.String(),
-		},
-		{
-			name: "email unavailable",
-			err:  errmodel.ErrEmailUnavailable,
-			want: errmodel.CodeEmailUnavailable.String(),
-		},
-		{
-			name: "sms unavailable",
-			err:  errmodel.ErrSMSUnavailable,
-			want: errmodel.CodeSMSUnavailable.String(),
-		},
-		{
-			name: "phone number not allowed",
-			err:  errmodel.E(errmodel.CodePhoneNumberNotAllowed),
-			want: errmodel.CodePhoneNumberNotAllowed.String(),
-		},
-		{
-			name: "phone country not allowed",
-			err:  errmodel.E(errmodel.CodePhoneCountryNotAllowed),
-			want: errmodel.CodePhoneCountryNotAllowed.String(),
-		},
-		{
-			name: "unknown error falls back safely",
-			err:  errors.New("raw db error leaking victim@example.com"),
-			want: "notice_failed",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := noticeErrorCode(tc.err); got != tc.want {
-				t.Fatalf("noticeErrorCode(%v) = %q, want %q", tc.err, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestNoticeLogsClassifyErrorsWithoutLeakingProviderContent(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))

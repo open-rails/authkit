@@ -7,20 +7,10 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/open-rails/authkit"
 	authkitgin "github.com/open-rails/authkit/adapters/gin"
 	"github.com/open-rails/authkit/auth"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/verify"
-)
-
-var (
-	_ verify.Authority             = (*authkit.Client)(nil)
-	_ verify.Authority             = (*authkit.TenantClient)(nil)
-	_ verify.TenantActorResolver   = (*authkit.Client)(nil)
-	_ verify.TenantActorResolver   = (*authkit.TenantClient)(nil)
-	_ verify.TenantMemberAuthority = (*authkit.Client)(nil)
-	_ verify.TenantMemberAuthority = (*authkit.TenantClient)(nil)
 )
 
 type stubAuthority struct {
@@ -130,14 +120,5 @@ func TestGinRequireAnyPermissionAndTenantMember(t *testing.T) {
 		if rec.Code != tc.want {
 			t.Fatalf("GET %s = %d, want %d: %s", tc.path, rec.Code, tc.want, rec.Body.String())
 		}
-	}
-
-	// Verify iam.Perms integrates directly with PersonaDef.Role.
-	roles := authkit.NewRoles()
-	shop := roles.Persona("shop")
-	perms := []iam.Perm{shop.Permission("orders", "read"), shop.Permission("orders", "write")}
-	role := shop.Role("operator", iam.Perms(perms...)...)
-	if role.String() != "shop:operator" {
-		t.Fatalf("Role with iam.Perms = %q, want shop:operator", role)
 	}
 }

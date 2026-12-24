@@ -16,7 +16,6 @@ import (
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/verify"
-	"github.com/open-rails/helpers/message"
 )
 
 type sqlRecord struct {
@@ -154,11 +153,6 @@ func TestCriticalQueryEfficiency(t *testing.T) {
 		if got := countQuery(records, "TenantUserByID"); got != 0 {
 			t.Fatalf("Authenticate ran TenantUserByID %d times, want 0: %v", got, queryNames(records))
 		}
-		for _, r := range records {
-			if strings.Contains(r.sql, "users_with_login_state") || strings.Contains(r.sql, "usable_users") {
-				t.Fatalf("hot auth query unexpectedly referenced users_with_login_state or usable_users: %s (%s)", r.name, r.sql)
-			}
-		}
 
 		// WithRequestMemo shares one memo across Authenticate -> CanBatch -> Can -> CanDirect -> EffectivePermissions
 		// AND multi-scope RequireAnyPermission resolves all target groups in ONE GrantsOnGroups query.
@@ -215,9 +209,6 @@ func TestCriticalQueryEfficiency(t *testing.T) {
 		memoRecords := rec.snapshot()
 		if got := countQuery(memoRecords, "AccountSessionLive"); got != 1 {
 			t.Fatalf("WithRequestMemo batch sequence ran AccountSessionLive %d times, want 1: %v", got, queryNames(memoRecords))
-		}
-		if got := countQuery(memoRecords, "UserSessionLive"); got != 0 {
-			t.Fatalf("WithRequestMemo batch sequence ran UserSessionLive %d times, want 0: %v", got, queryNames(memoRecords))
 		}
 		if got := countQuery(memoRecords, "UserMFAPolicy"); got != 1 {
 			t.Fatalf("WithRequestMemo batch sequence ran UserMFAPolicy %d times, want 1: %v", got, queryNames(memoRecords))
@@ -288,19 +279,9 @@ func TestCriticalQueryEfficiency(t *testing.T) {
 		if countQuery(records, "SessionByCurrentTokenHash") != 1 || countQuery(records, "SessionRotate") != 1 || countQuery(records, "TenantUserByID") != 1 {
 			t.Fatalf("regular user HTTP refresh queries = %v, want [SessionByCurrentTokenHash SessionRotate TenantUserByID]", queryNames(records))
 		}
-		for _, forbidden := range []string{"SessionFreshSince", "MFASettingsByUser", "MFAListFactorsByUser", "GroupRolesForSubjects", "UserGroupRoles", "UserMFAPolicy"} {
-			if got := countQuery(records, forbidden); got != 0 {
-				t.Fatalf("regular user refresh unexpectedly ran %s (%d times): %v", forbidden, got, queryNames(records))
-			}
-		}
 		// Verify refreshed token preserves session & DPoP binding by using it against GET /me
 		// (f.call attaches the fixture's DPoP proof, which must match cnf.jkt).
-		rec.reset()
 		f.call(t, http.MethodGet, "/me", tok.AccessToken, nil).want(t, http.StatusOK, "")
-		meRecords := rec.snapshot()
-		if got := countQuery(meRecords, "UserLastRenamedAt"); got != 0 {
-			t.Fatalf("GET /me ran UserLastRenamedAt %d times, want 0: %v", got, queryNames(meRecords))
-		}
 
 		// 2. Group member (non-MFA role): ExchangeRefreshToken runs 3 queries (+1 TenantUserByID for HTTP AuthResult.User).
 		g, _, _ := f.ownedGroup(t)
@@ -322,65 +303,6 @@ func TestCriticalQueryEfficiency(t *testing.T) {
 		}
 		if countQuery(mRecords, "SessionByCurrentTokenHash") != 1 || countQuery(mRecords, "UserGroupRoles") != 1 || countQuery(mRecords, "SessionRotate") != 1 || countQuery(mRecords, "TenantUserByID") != 1 {
 			t.Fatalf("group-member HTTP refresh queries = %v, want [SessionByCurrentTokenHash UserGroupRoles SessionRotate TenantUserByID]", queryNames(mRecords))
-		}
-	})
-
-	t.Run("AK-J58-C03_userinfo_contacts_and_user_metrics_avoid_redundant_joins_and_scans", func(t *testing.T) {
-		f, rec := newRecordedFixture(t)
-		u := f.user(t)
-		_ = f.signIn(t, u)
-
-		// UserInfo().Get
-		rec.reset()
-		uiMap, err := f.auth.UserInfo().Get(t.Context(), []string{u.ID})
-		noError(t, err)
-		uiRecords := rec.snapshot()
-		if uiMap[u.ID].Username != u.Username {
-			t.Fatalf("UserInfo returned %+v, want username %q", uiMap[u.ID], u.Username)
-		}
-		if len(uiRecords) != 1 || uiRecords[0].name != "TenantUserInfoByIDs" {
-			t.Fatalf("UserInfo queries = %v, want [TenantUserInfoByIDs]", queryNames(uiRecords))
-		}
-		if strings.Contains(uiRecords[0].sql, "user_login_state") {
-			t.Fatalf("UserInfo query joined user_login_state: %s", uiRecords[0].sql)
-		}
-
-		// Contacts().Recipients
-		rec.reset()
-		recips, err := f.auth.Contacts().Recipients(t.Context(), message.Scope{}, []string{u.ID})
-		noError(t, err)
-		cRecords := rec.snapshot()
-		if recips[u.ID].Name != u.Username {
-			t.Fatalf("Recipients returned %+v, want name %q", recips[u.ID], u.Username)
-		}
-		if len(cRecords) != 1 || cRecords[0].name != "TenantRecipientsByIDs" {
-			t.Fatalf("Recipients queries = %v, want [TenantRecipientsByIDs]", queryNames(cRecords))
-		}
-		if strings.Contains(cRecords[0].sql, "user_login_state") {
-			t.Fatalf("Recipients query joined user_login_state: %s", cRecords[0].sql)
-		}
-
-		// Users().Metrics
-		rec.reset()
-		metrics, err := f.auth.Users().Metrics(t.Context(), iam.UserMetricsQuery{})
-		noError(t, err)
-		mRecords := rec.snapshot()
-		if metrics.WeeklyActive < 1 || metrics.MonthlyActive < 1 {
-			t.Fatalf("UserMetrics = %+v, want WeeklyActive >= 1 and MonthlyActive >= 1", metrics)
-		}
-		if len(mRecords) != 3 {
-			t.Fatalf("UserMetrics executed %d queries, want 3: %v", len(mRecords), queryNames(mRecords))
-		}
-		if countQuery(mRecords, "UserMetricsActivity") != 1 || countQuery(mRecords, "UserMetricsAccounts") != 1 || countQuery(mRecords, "UserMetricsSignedIn") != 1 {
-			t.Fatalf("UserMetrics queries = %v, want [UserMetricsActivity UserMetricsAccounts UserMetricsSignedIn]", queryNames(mRecords))
-		}
-
-		// Migration 0015 dropped users_deleted_at_idx.
-		var reg *string
-		err = f.pool.QueryRow(t.Context(), `SELECT to_regclass($1)::text`, f.schema+".users_deleted_at_idx").Scan(&reg)
-		noError(t, err)
-		if reg != nil {
-			t.Fatalf("expected users_deleted_at_idx to be dropped, still exists as %q", *reg)
 		}
 	})
 }

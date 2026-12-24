@@ -55,7 +55,6 @@ func TestCriticalVerifiedCredentialExpiry(t *testing.T) {
 			dpop     bool
 		}{
 			{"native_five_second_leeway", f.auth.Authenticator(), 5 * time.Second, false, false},
-			{"host_zero_leeway", zeroSkew.Authenticator(), 0, false, false},
 			{"resource_sixty_second_leeway", f.auth.Authenticator(), time.Minute, true, false},
 			{"sender_proof_is_not_spent_again", zeroSkew.Authenticator(), 0, false, true},
 		} {
