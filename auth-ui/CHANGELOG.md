@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A browser whose session is bound to another key, or to none, settles signed out. `/token` refuses it `sender_proof_required`, which `AuthClient` took for an outage: it stayed `loading`, so `ready()` and every `authFetch` waited forever. A refused proof is now sent once more, fresh; refused again, the session ends and its hint is forgotten.
+- A browser whose session is bound to another key, or to none, settles signed out. `/token` refuses it `sender_proof_required`, which `AuthClient` took for an outage: it stayed `loading`, so `ready()` and every `authFetch` waited forever. A refused proof is now sent once more, fresh and with the key another tab's sign-in may have stored since; refused again, the session ends and its hint is forgotten.
 - **Breaking:** `AuthClient.listEvents` takes `types` (sent as a repeated `type`), not `kind`; `AuthKitEvent` has no `kind`. The error code `subject_mfa_required` and its messages are gone; `event_kind_removed` is new.
 - **Breaking:** the account inbox moves to User Intelligence's `@openrails/user-intelligence-ui`, which takes the host's authenticating `fetch`. Removed: `NotificationBell`, `NotificationInbox` and their props types; `useNotifications`, `useNotificationInbox`, `useNotificationUnread` and `NotificationInboxOptions`; `AuthClient.notifications` and `NotificationListOptions`; the wire types `NotificationItem`, `NotificationPage`, `NotificationMutation`, `NotificationMutations`, `NotificationOrigin` and `NotificationRecipient`; `Capabilities.notifications`; the error code `notification_conflict`; and the `notifications` messages of every locale.
 

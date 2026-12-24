@@ -9,6 +9,7 @@ import {
   readAuthKitError,
 } from "./errors.ts"
 import {
+  adoptStoredDPoPKey,
   deleteDPoPKey,
   hasDPoPKey,
   loadDPoPKey,
@@ -590,10 +591,12 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     let res: Response
     try {
       res = await post(proveInitial)
-      // A refused proof may only have been spent already (a transport retry), so
-      // a fresh one is tried before the refusal ends the session.
+      // A refused proof may only have been spent already (a transport retry), or
+      // signed with a key another tab's sign-in replaced: a fresh proof with the
+      // stored key is tried before the refusal ends every tab's session.
       if (!coldProbe && (await refusesProof(res))) {
         bindSessions = true
+        await adoptStoredDPoPKey(sessionKeyName)
         res = await post(true)
       }
     } catch {
