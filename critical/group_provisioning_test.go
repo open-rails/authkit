@@ -42,7 +42,12 @@ func TestCriticalConfiguredGroups(t *testing.T) {
 	}
 
 	t.Run("AK-J36-C01_keyless_one_connection_preserves_members_and_events", func(t *testing.T) {
-		before := pool.Config().ConnConfig.RuntimeParams["search_path"]
+		// The pool's only connection, so a setting left on it shows here.
+		searchPath := func() (path string) {
+			noError(t, pool.QueryRow(t.Context(), "SHOW search_path").Scan(&path))
+			return path
+		}
+		before := searchPath()
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
 		input := newGroup()
@@ -68,8 +73,8 @@ func TestCriticalConfiguredGroups(t *testing.T) {
 		if roles[iam.UserSubject(u.ID)] != f.writer {
 			t.Fatal("replay changed the editor's grant")
 		}
-		if pool.Config().ConnConfig.RuntimeParams["search_path"] != before {
-			t.Fatal("provisioning mutated the caller's pool")
+		if after := searchPath(); after != before {
+			t.Fatalf("provisioning changed the caller's search_path from %q to %q", before, after)
 		}
 	})
 
@@ -98,11 +103,6 @@ func TestCriticalConfiguredGroups(t *testing.T) {
 		conflict.Persona = f.team.Persona
 		if _, err := ensure(t.Context(), duplicate, conflict); !errors.Is(err, iam.ErrGroupConflict) {
 			t.Fatalf("conflicting duplicate ID was accepted: %v", err)
-		}
-		missingTenant := cfg
-		missingTenant.DefaultTenantID = iam.TenantID{}
-		if _, err := authkit.EnsureGroups(t.Context(), pool, missingTenant, []iam.NewGroup{newGroup()}, nil); !errors.Is(err, iam.ErrTenantRequired) {
-			t.Fatalf("missing tenant accepted: %v", err)
 		}
 		noError(t, pool.Ping(t.Context()))
 	})

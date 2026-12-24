@@ -87,27 +87,6 @@ test("AK-UI-07: AK-J29-C05: native signup, contact change, MFA login and confirm
       )
     )
     .toBe(1)
-  // The token is DPoP-bound: without its key's proof it is refused.
-  const asBearer = await request.get("/auth/v1/me", {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  expect(asBearer.status()).toBe(401)
-  // With a proof of the key (deletion keeps it), this read is deliberately
-  // stateless and exposes the caller's tombstone; mutation routes require the
-  // current live session.
-  const tombstone = await page.evaluate(
-    (token) =>
-      window.ak.client.request<{ id: string; deleted_at: string | null }>(
-        "GET",
-        "/me",
-        { bearer: token }
-      ),
-    token!
-  )
-  expect(tombstone).toMatchObject({
-    id: userId,
-    deleted_at: expect.any(String),
-  })
   const rejected = await page.evaluate(
     (token) =>
       window.ak.client

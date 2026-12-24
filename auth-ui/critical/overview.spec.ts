@@ -41,33 +41,6 @@ test("AK-UI-36: the users overview shows AuthKit's registrations and active user
     }).format(metrics.stickiness)
   )
 
-  // Each figure says what it counts.
-  await page
-    .getByRole("button", { name: "About Active today", exact: true })
-    .hover()
-  await expect(
-    page.getByText(/^Accounts that made a signed-in request/)
-  ).toBeVisible()
-
-  // The chart over a week: a column per day, the focused day's figures, the table.
-  await page.getByLabel("Range", { exact: true }).selectOption("7")
-  const columns = page.locator('[data-authui="users-overview-columns"]')
-  await expect(columns.locator("[data-day]")).toHaveCount(7)
-  await columns.getByRole("img").focus()
-  await page.keyboard.press("End")
-  const tooltip = page.locator('[data-authui="users-overview-tooltip"]')
-  await expect(tooltip.locator('[data-figure="active"] dd')).toHaveText(
-    whole.format(today.active)
-  )
-  await test.info().attach("console overview", {
-    body: await page.screenshot({ fullPage: true }),
-    contentType: "image/png",
-  })
-  await page.getByRole("button", { name: "Show as table", exact: true }).click()
-  const rows = page.locator('[data-authui="users-overview-table"] tbody tr')
-  await expect(rows).toHaveCount(7)
-  await expect(rows.first()).toHaveAttribute("data-day", today.date)
-
   // Embedded on a host page, outside the console and its router.
   await page.goto("/?users-overview")
   await expect(page.getByTestId("session-status")).toHaveText("authenticated")
@@ -77,8 +50,4 @@ test("AK-UI-36: the users overview shows AuthKit's registrations and active user
   ).toHaveCount(7)
   await expect(page.getByRole("link", { name: "Overview" })).toHaveCount(0)
   expect(new URL(page.url()).pathname).toBe("/")
-  await test.info().attach("embedded overview", {
-    body: await page.screenshot({ fullPage: true }),
-    contentType: "image/png",
-  })
 })

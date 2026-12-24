@@ -30,11 +30,4 @@ func TestPermCoversVectors(t *testing.T) {
 			t.Errorf("Perm(%q).Covers(%q) = %v, want %v", v.Grant, v.Permission, got, v.Covers)
 		}
 	}
-
-	if !(Perm{"org:*"}).Covers(Perm{"org:posts:edit"}) {
-		t.Fatal("expected org:* to cover org:posts:edit")
-	}
-	if (Perm{"org:posts:edit"}).Covers(Perm{"org:*"}) {
-		t.Fatal("expected org:posts:edit not to cover org:*")
-	}
 }

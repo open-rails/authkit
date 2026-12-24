@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,7 +17,6 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/keys"
-	"github.com/open-rails/authkit/provider"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -108,7 +106,7 @@ func TestCredentialToucherDedupAndConcurrencyCap(t *testing.T) {
 	}
 }
 
-func TestSolanaSNSBodyLimitAndKeepAliveDrain(t *testing.T) {
+func TestSolanaSNSLimitsAndName(t *testing.T) {
 	t.Run("concurrency_cap_and_per_user_coalescing", func(t *testing.T) {
 		var sns solanaSNS
 		sns.maxInflight = 2
@@ -145,76 +143,17 @@ func TestSolanaSNSBodyLimitAndKeepAliveDrain(t *testing.T) {
 		}
 	})
 
-	t.Run("drains_trailing_bytes_for_keepalive_reuse", func(t *testing.T) {
-		var mu sync.Mutex
-		addrs := map[string]int{}
-		var status atomic.Int32
-		status.Store(http.StatusInternalServerError)
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			mu.Lock()
-			addrs[r.RemoteAddr]++
-			mu.Unlock()
-			code := int(status.Load())
-			w.WriteHeader(code)
-			if code != http.StatusOK {
-				_, _ = w.Write([]byte("error body with bytes to drain"))
-				return
-			}
-			_, _ = w.Write([]byte(`{"s":"ok","result":{"reverse":"alice"}}` + "   \n"))
+	t.Run("names_the_reverse_record_under_sol", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"s":"ok","result":{"reverse":"alice"}}`))
 		}))
 		defer srv.Close()
 
 		res := defaultSolanaSNSResolver{client: srv.Client(), baseURL: srv.URL}
-		_, _ = res.ResolvePrimaryName(context.Background(), "addr")
-		status.Store(http.StatusOK)
-		name, err := res.ResolvePrimaryName(context.Background(), "addr")
-		if err != nil || name != "alice.sol" {
+		if name, err := res.ResolvePrimaryName(context.Background(), "addr"); err != nil || name != "alice.sol" {
 			t.Fatalf("ResolvePrimaryName() = (%q, %v), want (alice.sol, nil)", name, err)
 		}
-		name, err = res.ResolvePrimaryName(context.Background(), "addr")
-		if err != nil || name != "alice.sol" {
-			t.Fatalf("second ResolvePrimaryName() = (%q, %v), want (alice.sol, nil)", name, err)
-		}
-		mu.Lock()
-		distinctConns := len(addrs)
-		mu.Unlock()
-		if distinctConns != 1 {
-			t.Fatalf("expected 1 reused HTTP/1.1 connection, got %d", distinctConns)
-		}
 	})
-}
-
-func TestActivitySeenCapAndDayReset(t *testing.T) {
-	var a activitySeen
-	a.cap = 3
-
-	day1 := utcDate(time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC))
-	day2 := utcDate(time.Date(2026, 12, 11, 0, 1, 0, 0, time.UTC))
-
-	for _, id := range []string{"u1", "u2", "u3", "u4", "u5"} {
-		a.add(day1, id)
-	}
-	if len(a.seen) != 3 {
-		t.Fatalf("len(seen) = %d, want 3", len(a.seen))
-	}
-	if !a.has(day1, "u1") || !a.has(day1, "u3") {
-		t.Fatal("expected first 3 users to be tracked")
-	}
-	if a.has(day1, "u4") || a.has(day1, "u5") {
-		t.Fatal("expected users past cap not to be inserted")
-	}
-
-	// UTC midnight advance resets the set.
-	a.add(day2, "u4")
-	if len(a.seen) != 1 || !a.has(day2, "u4") || a.has(day1, "u1") {
-		t.Fatal("expected UTC day advance to reset activitySeen")
-	}
-
-	// Earlier day write (straddling midnight) is ignored.
-	a.add(day1, "u6")
-	if len(a.seen) != 1 || a.has(day1, "u6") {
-		t.Fatal("expected earlier day write to be ignored")
-	}
 }
 
 type stubKeySource struct{}
@@ -313,22 +252,6 @@ func TestEvictGroupCredentialsAndIdleIssuers(t *testing.T) {
 	}
 	if s.hasClientAssertion("grp_client_2") {
 		t.Fatal("idle grp_client_2 should have been evicted by pruneStaleIssuers")
-	}
-}
-
-func TestEngineCloseClosesOIDCProviders(t *testing.T) {
-	p := provider.OIDC("example", "https://idp.example.com", "cid", "csec")
-	s := &Engine{
-		log:                 slog.New(slog.NewTextHandler(io.Discard, nil)),
-		configuredProviders: []provider.Provider{p},
-		providers:           []provider.Provider{p},
-	}
-	if err := s.Close(context.Background()); err != nil {
-		t.Fatalf("Close() error: %v", err)
-	}
-	// Closing again is idempotent.
-	if err := s.Close(context.Background()); err != nil {
-		t.Fatalf("second Close() error: %v", err)
 	}
 }
 

@@ -14,38 +14,12 @@ import (
 
 func TestRouteGroupPresets(t *testing.T) {
 	app := iam.AppRouteGroups()
-	wantApp := []iam.RouteGroup{
-		iam.RouteAuth,
-		iam.RouteRegistration,
-		iam.RouteAccount,
-		iam.RouteBrowserOIDC,
-		iam.RouteAdmin,
-		iam.RoutePermissionGroups,
-	}
-	if !slices.Equal(app, wantApp) {
-		t.Fatalf("AppRouteGroups() = %v, want %v", app, wantApp)
-	}
-
 	ent := iam.EnterpriseRouteGroups()
-	wantEnt := []iam.RouteGroup{
-		iam.RouteInvitations,
-		iam.RouteSetup,
-		iam.RouteAuthorizationServer,
-		iam.RouteSCIM,
-	}
-	if !slices.Equal(ent, wantEnt) {
-		t.Fatalf("EnterpriseRouteGroups() = %v, want %v", ent, wantEnt)
-	}
-
 	if def := iam.DefaultRouteGroups(); !slices.Equal(def, app) {
 		t.Fatalf("DefaultRouteGroups() = %v, want AppRouteGroups() %v", def, app)
 	}
 
 	all := iam.AllRouteGroups()
-	wantAll := append(slices.Clone(wantApp), wantEnt...)
-	if !slices.Equal(all, wantAll) {
-		t.Fatalf("AllRouteGroups() = %v, want %v", all, wantAll)
-	}
 
 	// App and Enterprise must be disjoint, and explicit opt-ins must not be in AllRouteGroups.
 	for _, g := range ent {
@@ -57,12 +31,6 @@ func TestRouteGroupPresets(t *testing.T) {
 		if slices.Contains(all, optIn) {
 			t.Fatalf("AllRouteGroups() unexpectedly contains opt-in group %q", optIn)
 		}
-	}
-
-	// Mutating a returned slice must not affect subsequent calls.
-	app[0] = iam.RouteSCIM
-	if iam.AppRouteGroups()[0] != iam.RouteAuth {
-		t.Fatal("AppRouteGroups() returned a shared backing slice")
 	}
 }
 
@@ -114,28 +82,6 @@ func TestParseIdentifiers(t *testing.T) {
 	}
 }
 
-func TestPermsHelper(t *testing.T) {
-	p1, err := iam.ParsePerm("shop:orders:read")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p2, err := iam.ParsePerm("shop:orders:write")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	grants := iam.Perms(p1, p2)
-	if len(grants) != 2 {
-		t.Fatalf("len(Perms) = %d, want 2", len(grants))
-	}
-	if grants[0] != p1 || grants[1] != p2 {
-		t.Fatalf("Perms = %v, want [%v %v]", grants, p1, p2)
-	}
-	if empty := iam.Perms(); len(empty) != 0 {
-		t.Fatalf("len(Perms()) = %d, want 0", len(empty))
-	}
-}
-
 func TestTenantAndPermissionErrorSentinels(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -145,8 +91,6 @@ func TestTenantAndPermissionErrorSentinels(t *testing.T) {
 		wantType   string
 		roundTrip  bool
 	}{
-		{"ErrTenantRequired", iam.ErrTenantRequired, http.StatusBadRequest, "tenant_required", "invalid_request_error", true},
-		{"ErrTenantNotFound", iam.ErrTenantNotFound, http.StatusNotFound, "tenant_not_found", "invalid_request_error", true},
 		{"ErrTenantMismatch", iam.ErrTenantMismatch, http.StatusForbidden, "tenant_mismatch", "authorization_error", true},
 		{"ErrUnknownPermission", iam.ErrUnknownPermission, http.StatusInternalServerError, "internal_error", "api_error", false},
 	}

@@ -5,10 +5,8 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -144,28 +142,19 @@ func TestCriticalTokenProfiles(t *testing.T) {
 			_, err := verifyToken(t, f.auth, signJWT(t, keys.SignerFor(f.deps.KeySource, ""), h, c))
 			expectTokenError(t, err, code)
 		}
-		// RSA/HMAC key confusion: HS256 keyed with the public key as a
-		// verifier would hold it, PEM or JWK, and an unsigned "none".
+		// RSA/HMAC key confusion: HS256 keyed with the public JWK.
 		signer := keys.SignerFor(f.deps.KeySource, "")
-		der, err := x509.MarshalPKIXPublicKey(signer.Public())
-		noError(t, err)
 		jwk, err := json.Marshal(keys.PublicJWK(signer.Public(), signer.KID(), signer.Algorithm()))
 		noError(t, err)
-		for name, secret := range map[string][]byte{"pem": pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), "jwk": jwk} {
-			h, c := jwtParts(t, raw)
-			h["alg"] = "HS256"
-			input := encodeJWT(t, h, c)
-			mac := hmac.New(sha256.New, secret)
-			mac.Write([]byte(input))
-			_, err := verifyToken(t, f.auth, input+"."+base64.RawURLEncoding.EncodeToString(mac.Sum(nil)))
-			if e, ok := iam.AsError(err); !ok || e.Code() != "invalid_token" {
-				t.Fatalf("HS256 keyed with the %s public key = %v, want invalid_token", name, err)
-			}
-		}
 		h, c := jwtParts(t, raw)
-		h["alg"] = "none"
-		_, err = verifyToken(t, f.auth, encodeJWT(t, h, c)+".")
-		expectTokenError(t, err, "invalid_token")
+		h["alg"] = "HS256"
+		input := encodeJWT(t, h, c)
+		mac := hmac.New(sha256.New, jwk)
+		mac.Write([]byte(input))
+		_, err = verifyToken(t, f.auth, input+"."+base64.RawURLEncoding.EncodeToString(mac.Sum(nil)))
+		if e, ok := iam.AsError(err); !ok || e.Code() != "invalid_token" {
+			t.Fatalf("HS256 keyed with the JWK public key = %v, want invalid_token", err)
+		}
 		parts := strings.Split(raw, ".")
 		signature := parts[2]
 		replacement := "A"

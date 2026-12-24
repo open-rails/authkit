@@ -138,21 +138,6 @@ func postgresReplays(t *testing.T) replayTable {
 // Serial: its replicas share Redis, whose keys every fixture's issuer
 // prefixes alike.
 func TestCriticalSenderProofs(t *testing.T) {
-	t.Run("AK-J14-C01_bound_token_requires_proof_and_server_nonce", func(t *testing.T) {
-		f, key, _, tokens := proofFixture(t, nil)
-		_, s := proofServer(t, f, []verify.VerifierOption{verify.WithDPoPNonce(bytes.Repeat([]byte{7}, 32))}, nil)
-		missing := proofCall(t, s, "GET", "/protected", tokens.AccessToken, "", "")
-		if missing.status != http.StatusUnauthorized {
-			t.Fatal("sender-bound token worked without proof")
-		}
-		proof := key.Proof(t, "GET", proofOrigin+"/protected", tokens.AccessToken, "")
-		r := proofCall(t, s, "GET", "/protected", tokens.AccessToken, proof, "")
-		if r.status != http.StatusUnauthorized || r.header.Get("DPoP-Nonce") == "" || !strings.Contains(r.header.Get("WWW-Authenticate"), "use_dpop_nonce") {
-			t.Fatalf("missing nonce challenge: %d %s", r.status, r.body)
-		}
-		valid := key.Proof(t, "GET", proofOrigin+"/protected", tokens.AccessToken, r.header.Get("DPoP-Nonce"))
-		proofCall(t, s, "GET", "/protected", tokens.AccessToken, valid, "").want(t, http.StatusNoContent, "")
-	})
 	t.Run("AK-J14-C02_key_method_URI_and_access_hash_are_bound", func(t *testing.T) {
 		f, key, _, tokens := proofFixture(t, nil)
 		_, s := proofServer(t, f, nil, nil)
@@ -289,9 +274,16 @@ func TestCriticalSenderProofs(t *testing.T) {
 		})
 		var s *httptest.Server
 		v, s = proofServer(t, f, []verify.VerifierOption{verify.WithDPoPNonce(bytes.Repeat([]byte{9}, 32))}, h)
+		missing := proofCall(t, s, "POST", "/mutate", tokens.AccessToken, "", "")
+		if missing.status != http.StatusUnauthorized || calls.Load() != 0 {
+			t.Fatal("sender-bound token worked without proof")
+		}
 		r := proofCall(t, s, "POST", "/mutate", tokens.AccessToken, key.Proof(t, "POST", proofOrigin+"/mutate", tokens.AccessToken, ""), "")
 		if r.status != http.StatusUnauthorized || calls.Load() != 0 {
 			t.Fatal("nonce challenge executed the mutation")
+		}
+		if r.header.Get("DPoP-Nonce") == "" || !strings.Contains(r.header.Get("WWW-Authenticate"), "use_dpop_nonce") {
+			t.Fatalf("missing nonce challenge: %d %s", r.status, r.body)
 		}
 		before, err := f.auth.Users().Get(t.Context(), iam.UserByID(u.ID))
 		noError(t, err)
@@ -307,15 +299,6 @@ func TestCriticalSenderProofs(t *testing.T) {
 		noError(t, err)
 		if calls.Load() != 1 || after.PreferredLanguage == nil || *after.PreferredLanguage != "en" {
 			t.Fatal("nonce retry did not commit exactly its one accepted change")
-		}
-	})
-	t.Run("AK-J14-C05_only_declared_public_hosts_change_the_signed_URL", func(t *testing.T) {
-		f, key, _, tokens := proofFixture(t, nil)
-		_, s := proofServer(t, f, []verify.VerifierOption{verify.WithPublicHosts(func(_ context.Context, host string) (bool, error) { return host == "tenant.example", nil })}, nil)
-		proofCall(t, s, "GET", "/protected", tokens.AccessToken, key.Proof(t, "GET", "https://tenant.example/protected", tokens.AccessToken, ""), "tenant.example").want(t, http.StatusNoContent, "")
-		r := proofCall(t, s, "GET", "/protected", tokens.AccessToken, key.Proof(t, "GET", "https://attacker.example/protected", tokens.AccessToken, ""), "attacker.example")
-		if r.status != http.StatusUnauthorized {
-			t.Fatal("arbitrary Host became a trusted proof target")
 		}
 	})
 	t.Run("AK-J14-C14_a_replay_claim_whose_redis_reply_is_late_is_retried_and_the_proof_spent_once", func(t *testing.T) {

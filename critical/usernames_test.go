@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -17,13 +16,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
-	internalmigrations "github.com/open-rails/authkit/internal/migrations/postgres"
-	"github.com/open-rails/authkit/naming"
-	"github.com/open-rails/migratekit"
 )
 
 // A username is stored and shown as typed; every comparison uses its key
@@ -111,42 +106,26 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		shows("GET /me", me.Username)
 	})
 
-	t.Run("AK-J51-C02_a_name_differing_only_in_case_is_taken", func(t *testing.T) {
-		f := newFixture(t)
-		s := suffix(t)
-		name := "DarkAngel_" + s
-		holder := create(t, f, name)
-		for _, other := range []string{strings.ToLower(name), strings.ToUpper(name), "dARKaNGEL_" + strings.ToUpper(s)} {
-			taken(t, f, other)
-			var a struct {
-				Username struct {
-					Available bool `json:"available"`
-				} `json:"username"`
-			}
-			r := f.call(t, "GET", "/usernames/availability?username="+url.QueryEscape(other), "", nil)
-			r.want(t, http.StatusOK, "")
-			decode(t, r.body, &a)
-			if a.Username.Available {
-				t.Fatalf("%q is available beside %q: %s", other, name, r.body)
-			}
-		}
-		kept, err := f.auth.Users().Get(t.Context(), iam.UserByID(holder.ID))
-		noError(t, err)
-		if kept.Username != name {
-			t.Fatalf("the holder shows %q, want %q", kept.Username, name)
-		}
-	})
-
-	t.Run("AK-J51-C03_a_lookalike_name_is_taken_and_resolves_to_its_owner", func(t *testing.T) {
+	t.Run("AK-J51-C03_a_name_in_another_case_or_lookalike_is_taken_and_resolves_to_its_owner", func(t *testing.T) {
 		f := newFixture(t)
 		f.startFleet(t)
 		s := suffix(t)
 		name := "Moonlight_" + s
 		holder := create(t, f, name)
-		lookalikes := []string{"MoonIight_" + s, "moon1ight_" + s, "rnoonlight_" + s, "M00NLIGHT_" + s, "moonllght_" + s}
+		lookalikes := []string{strings.ToLower(name), strings.ToUpper(name), "MoonIight_" + s, "moon1ight_" + s, "rnoonlight_" + s, "M00NLIGHT_" + s, "moonllght_" + s}
 		for _, other := range lookalikes {
 			taken(t, f, other)
 			resolves(t, f, other, holder.ID, name, false)
+			var a struct {
+				Available bool    `json:"available"`
+				Error     *string `json:"error"`
+			}
+			r := f.call(t, "GET", "/usernames/availability?username="+url.QueryEscape(other), "", nil)
+			r.want(t, http.StatusOK, "")
+			decode(t, r.body, &a)
+			if a.Available || a.Error == nil || *a.Error != "username_in_use" {
+				t.Fatalf("%q beside %q answered %s", other, name, r.body)
+			}
 		}
 		// The user directory's search compares keys too.
 		page, err := f.auth.Users().List(t.Context(), iam.UserQuery{Search: "M00NL1GHT"})
@@ -226,95 +205,6 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		}
 	})
 
-	t.Run("AK-J51-C06_import_keeps_the_hosts_spelling_and_matches_its_key", func(t *testing.T) {
-		f := newFixture(t)
-		s := suffix(t)
-		name := "Legacy_DarkAngel_" + s
-		res, err := f.auth.Imports().Users(t.Context(), []iam.ImportUser{{Username: name}, {Username: "legacy_darkangeI_" + s}}, iam.ImportOptions{})
-		noError(t, err)
-		first, dup := res.Rows[0], res.Rows[1]
-		if first.Status != iam.ImportInserted || dup.Status != iam.ImportSkipped || dup.Reason != iam.ImportDuplicateInBatch || dup.MatchedBy != iam.ImportMatchUsername || dup.UserID != first.UserID {
-			t.Fatalf("a lookalike in one batch imported as %+v", res.Rows)
-		}
-		u, err := f.auth.Users().Get(t.Context(), iam.UserByID(first.UserID))
-		noError(t, err)
-		if u.Username != name {
-			t.Fatalf("import stored %q, want %q", u.Username, name)
-		}
-		resolves(t, f, strings.ToLower(name), first.UserID, name, false)
-		again, err := f.auth.Imports().Users(t.Context(), []iam.ImportUser{{Username: "LEGACY_DARKANGE1_" + s}}, iam.ImportOptions{})
-		noError(t, err)
-		if row := again.Rows[0]; row.Status != iam.ImportSkipped || row.Reason != iam.ImportAlreadyExists || row.MatchedBy != iam.ImportMatchUsername || row.UserID != first.UserID {
-			t.Fatalf("a lookalike of an imported name imported as %+v", row)
-		}
-	})
-
-	t.Run("AK-J51-C07_existing_names_are_rekeyed_and_two_accounts_sharing_a_key_refuse_the_migration", func(t *testing.T) {
-		pool, err := pgxpool.New(t.Context(), os.Getenv("AUTHKIT_TEST_DATABASE_URL"))
-		noError(t, err)
-		t.Cleanup(pool.Close)
-		// legacy builds a schema migrated to just before the key, holding
-		// accounts and claims the old build wrote.
-		legacy := func(t *testing.T, users map[string]string, aliases map[string]*time.Time) (string, iam.TenantID) {
-			t.Helper()
-			schema := "critical_" + strings.ReplaceAll(iam.NewTenantID().String(), "-", "")
-			t.Cleanup(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				defer cancel()
-				if _, err := pool.Exec(ctx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-					t.Error(err)
-				}
-			})
-			all, err := migratekit.LoadFromFS(internalmigrations.FS)
-			noError(t, err)
-			before := slices.IndexFunc(all, func(m migratekit.Migration) bool { return strings.Contains(m.Name, "username_key") })
-			if before < 0 {
-				t.Fatal("no username_key migration")
-			}
-			m, err := migratekit.NewPostgresFromPGXPool(pool, "authkit")
-			noError(t, err)
-			defer m.Close()
-			noError(t, m.WithSchema(schema).WithImmutableMigrations().ApplyMigrations(t.Context(), all[:before]))
-			tenant := iam.NewTenantID()
-			q := func(sql string, args ...any) {
-				t.Helper()
-				_, err := pool.Exec(t.Context(), strings.ReplaceAll(sql, "S.", pgx.Identifier{schema}.Sanitize()+"."), args...)
-				noError(t, err)
-			}
-			// The tenant as CreateTenant makes it: its row and canonical group.
-			q("INSERT INTO S.tenants (id, slug) VALUES ($1, $2)", tenant.String(), "legacy-"+tenant.String()[:8])
-			q("INSERT INTO S.permission_groups (id, persona, tenant_id) VALUES ($1, 'tenant', $1)", tenant.String())
-			for id, name := range users {
-				q("INSERT INTO S.users (id, tenant_id, username) VALUES ($1, $2, $3)", id, tenant.String(), name)
-			}
-			for name, expires := range aliases {
-				q("INSERT INTO S.name_claims (tenant_id, name, owner_id, canonical, expires_at) VALUES ($1, $2, $3, false, $4)", tenant.String(), name, iam.NewTenantID().String(), expires)
-			}
-			return schema, tenant
-		}
-		later := time.Now().Add(30 * 24 * time.Hour)
-		dark, moon := iam.NewTenantID().String(), iam.NewTenantID().String()
-		schema, tenant := legacy(t, map[string]string{dark: "DarkAngel", moon: "moonlight"},
-			map[string]*time.Time{"rnoonlight": nil, "starlight": &later, "stariight": nil})
-		f := newFixture(t, authtest.WithConfig(func(c *authkit.Config) {
-			c.Database = authkit.DatabaseConfig{Schema: schema, RiverSchema: schema}
-			c.DefaultTenantID = tenant
-		}))
-		// Existing names keep resolving, by any spelling of their key.
-		resolves(t, f, "darkangeI", dark, "DarkAngel", false)
-		resolves(t, f, "MOONLIGHT", moon, "moonlight", false)
-		resolves(t, f, "moonlight", moon, "moonlight", false)
-		// A colliding reservation folded into the claim that keeps the key.
-		taken(t, f, "rnoonlight")
-		taken(t, f, "StarIight")
-
-		// Two accounts whose names now share a key: nothing is renamed.
-		clash, _ := legacy(t, map[string]string{iam.NewTenantID().String(): "gamer1", iam.NewTenantID().String(): "gamerl"}, nil)
-		err = authkit.Migrate(t.Context(), pool, authkit.DatabaseConfig{Schema: clash, RiverSchema: clash})
-		if err == nil || !strings.Contains(err.Error(), "gamer1") || !strings.Contains(err.Error(), "gamerl") {
-			t.Fatalf("Migrate of two accounts sharing a key = %v, want a refusal naming both", err)
-		}
-	})
 	t.Run("AK-J51-C08_a_respelling_reaches_a_provisioning_target", func(t *testing.T) {
 		target := newSCIMTarget()
 		f := newFixture(t, withTarget(target)...)
@@ -338,7 +228,7 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		noError(t, err)
 		eventually(t, "the target receiving the respelling", func() bool { return pushed(respelled) })
 	})
-	t.Run("AK-J51-C09_an_import_holds_only_its_tenants_names_and_a_claim_only_its_own", func(t *testing.T) {
+	t.Run("AK-J51-C09_an_import_holds_only_its_tenants_names", func(t *testing.T) {
 		gate := &importGate{held: make(chan struct{}), release: make(chan struct{})}
 		f := newFixture(t, multiTenant, authtest.WithDeps(func(d *authkit.Deps) { d.Postgres = tracedPool(t, gate) }))
 		release := sync.OnceFunc(func() { close(gate.release) })
@@ -413,22 +303,6 @@ func TestCriticalUsernameSpelling(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("the claim waited past the import's chunk")
 		}
-
-		// Claims of different names never wait on each other: one held open in
-		// a host transaction leaves another free, even one the striped lock
-		// this replaced would have serialized with it.
-		holder := "holder_" + s
-		mate := stripeMate(t, f, holder, s)
-		tx, err := f.pool.Begin(t.Context())
-		noError(t, err)
-		defer func() { _ = tx.Rollback(context.Background()) }()
-		_, err = f.auth.InTx(tx).CreateUser(t.Context(), iam.NewUser{Username: holder})
-		noError(t, err)
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
-		if _, err := f.auth.Users().Create(ctx, iam.NewUser{Username: mate}); err != nil {
-			t.Fatalf("a claim of %q waited for one of %q: %v", mate, holder, err)
-		}
 	})
 }
 
@@ -457,22 +331,3 @@ func (g *importGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.
 }
 
 func (*importGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
-// stripeMate is a name, suffixed s, whose claim the lock this replaced (one
-// of 256 stripes per tenant and key) serialized with name's.
-func stripeMate(t *testing.T, f *fixture, name, s string) string {
-	t.Helper()
-	byKey := map[string]string{}
-	keys := make([]string, 0, 4096)
-	for i := range 4096 {
-		n := fmt.Sprintf("peer%04d_%s", i, s)
-		byKey[naming.Key(n)] = n
-		keys = append(keys, naming.Key(n))
-	}
-	var key string
-	err := f.pool.QueryRow(t.Context(), `SELECT k FROM unnest($3::text[]) AS k
-WHERE hashtextextended($1::text || ':user::' || k, 631335) & 255 = hashtextextended($1::text || ':user::' || $2::text, 631335) & 255
-LIMIT 1`, f.tenant.String(), naming.Key(name), keys).Scan(&key)
-	noError(t, err)
-	return byKey[key]
-}

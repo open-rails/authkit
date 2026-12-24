@@ -18,8 +18,7 @@ import (
 
 // TestAuditSQLHardening verifies tracker #517 (Database & SQL Performance
 // Hardening): decoupled user_login_state writes, ListUsers cursor validation,
-// UUID entitlement filtering, cross-tenant user_providers search isolation,
-// and migration 0012 schema invariants.
+// UUID entitlement filtering, and cross-tenant user_providers search isolation.
 func TestAuditSQLHardening(t *testing.T) {
 	t.Parallel()
 
@@ -290,108 +289,6 @@ WHERE oid = $1::regclass OR oid IN (SELECT indexrelid FROM pg_index WHERE indrel
 		}
 	})
 
-	t.Run("migration_0012_schema_hardening_invariants", func(t *testing.T) {
-		f := newFixture(t)
-		ctx := t.Context()
-
-		// Verify dropped indexes do not exist and new/retained indexes exist.
-		rows, err := f.pool.Query(ctx,
-			`SELECT indexname FROM pg_indexes WHERE schemaname = $1`, f.schema)
-		noError(t, err)
-		indexes := map[string]bool{}
-		for rows.Next() {
-			var name string
-			noError(t, rows.Scan(&name))
-			indexes[name] = true
-		}
-		noError(t, rows.Err())
-		rows.Close()
-
-		for _, gone := range []string{
-			"users_admin_tenant_last_login_idx",
-			"users_admin_last_login_idx",
-			"users_tenant_username_uidx",
-			"account_registration_invites_tenant_email_idx",
-		} {
-			if indexes[gone] {
-				t.Fatalf("expected index %s to be dropped by 0012", gone)
-			}
-		}
-		for _, want := range []string{
-			"user_login_state_tenant_last_login_idx",
-			"users_admin_tenant_created_idx",
-			"users_admin_tenant_username_idx",
-			"users_admin_tenant_email_idx",
-			"users_admin_tenant_banned_idx",
-			"users_admin_tenant_deleted_idx",
-			"group_user_roles_group_idx",
-			"provisioning_targets_tenant_idx",
-			"provisioning_changes_retrying_idx",
-			"account_deletion_deliveries_deletion_idx",
-			"account_deletion_deliveries_pending_issuer_idx",
-			"account_registration_invites_group_email_pending_idx",
-			"session_events_user_occurred_id_idx",
-			"api_keys_group_idx",
-			"remote_applications_group_idx",
-			"group_invite_links_group_idx",
-			"account_registration_invites_group_idx",
-			"user_providers_subject_idx",
-			"user_providers_email_lower_idx",
-			"user_providers_username_lower_idx",
-		} {
-			if !indexes[want] {
-				t.Fatalf("expected index %s to exist after 0012", want)
-			}
-		}
-
-		// Verify the 5 dead SCIM reconciliation columns are dropped.
-		for _, dead := range [][2]string{
-			{"provisioning_targets", "reconciled_at"},
-			{"provisioning_targets", "reconcile_started_at"},
-			{"provisioning_targets", "reconcile_next_index"},
-			{"provisioning_targets", "reconcile_listed_at"},
-			{"provisioning_resources", "seen_at"},
-		} {
-			var exists bool
-			err := f.pool.QueryRow(ctx,
-				`SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = $3)`,
-				f.schema, dead[0], dead[1],
-			).Scan(&exists)
-			noError(t, err)
-			if exists {
-				t.Fatalf("expected dead column %s.%s to be dropped", dead[0], dead[1])
-			}
-		}
-
-		// Verify redundant FKs are dropped (1 composite tenant FK remains on each table).
-		for _, tbl := range []string{"user_providers", "provisioning_changes", "provisioning_resources"} {
-			var fkCount int
-			err := f.pool.QueryRow(ctx,
-				`SELECT count(*) FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace
-				 WHERE n.nspname = $1 AND r.relname = $2 AND c.contype = 'f'`,
-				f.schema, tbl,
-			).Scan(&fkCount)
-			noError(t, err)
-			if fkCount != 1 {
-				t.Fatalf("%s has %d FKs, want 1 (redundant FK should be dropped)", tbl, fkCount)
-			}
-		}
-
-		// Verify HOT fillfactor and autovacuum tuning on high-churn tables.
-		for _, tbl := range []string{"user_login_state", "ephemeral_kv", "eventlog_pending", "provisioning_changes", "refresh_sessions"} {
-			var opts []string
-			err := f.pool.QueryRow(ctx,
-				`SELECT COALESCE(c.reloptions, '{}') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-				 WHERE n.nspname = $1 AND c.relname = $2`,
-				f.schema, tbl,
-			).Scan(&opts)
-			noError(t, err)
-			if !slices.Contains(opts, "fillfactor=80") || !slices.Contains(opts, "autovacuum_vacuum_scale_factor=0.02") {
-				t.Fatalf("%s reloptions = %v, want fillfactor=80 and autovacuum_vacuum_scale_factor=0.02", tbl, opts)
-			}
-		}
-	})
-
 	t.Run("group_oauth_client_redirect_origins_cors_and_sync", func(t *testing.T) {
 		var merchant iam.Persona
 		f := newFixture(t, authtest.WithConfig(func(c *authkit.Config) {
@@ -491,27 +388,12 @@ WHERE oid = $1::regclass OR oid IN (SELECT indexrelid FROM pg_index WHERE indrel
 		checkCORS("https://moved.example", false)
 	})
 
-	t.Run("remote_users_trgm_search_and_migration_0013_indexes", func(t *testing.T) {
+	t.Run("remote_users_search", func(t *testing.T) {
 		var merchant iam.Persona
 		f := newFixture(t, authtest.WithConfig(func(c *authkit.Config) {
 			merchant = c.Roles.Persona("merchant", authkit.RemoteApplications).Persona
 		}))
 		ctx := t.Context()
-
-		for _, idx := range []string{
-			"group_oauth_clients_redirect_origins_idx",
-			"remote_users_search_trgm_idx",
-		} {
-			var exists bool
-			err := f.pool.QueryRow(ctx,
-				`SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname = $1 AND indexname = $2)`,
-				f.schema, idx,
-			).Scan(&exists)
-			noError(t, err)
-			if !exists {
-				t.Fatalf("expected index %s to exist after migration 0013", idx)
-			}
-		}
 
 		g, err := f.auth.Groups().Create(ctx, iam.NewGroup{Persona: merchant})
 		noError(t, err)

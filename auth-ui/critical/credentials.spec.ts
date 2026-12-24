@@ -1,7 +1,6 @@
 import { test } from "./browser"
 import { expect } from "@playwright/test"
 import {
-  code,
   deliveries,
   identity,
   login,
@@ -220,7 +219,7 @@ test("AK-UI-12: TS contract: reset, password change, contact proof, passwordless
   await page.evaluate(() => window.ak.client.signOut())
 })
 
-test("AK-UI-13: TS contract: phone-only login completes its actual new-device proof", async ({
+test("AK-UI-13: TS contract: phone-only login completes with the new-device code a resend delivers", async ({
   page,
   request,
 }) => {
@@ -231,6 +230,7 @@ test("AK-UI-13: TS contract: phone-only login completes its actual new-device pr
   if (result.status !== "device_verification_required")
     throw new Error("expected a new-device ceremony")
   const step = result.device_verification
+  const beforeResend = (await deliveries(request, "+12025550196")).length
   const resent = await page.evaluate(
     (step) =>
       window.ak.client.sendDeviceVerification({
@@ -240,7 +240,7 @@ test("AK-UI-13: TS contract: phone-only login completes its actual new-device pr
       }),
     step
   )
-  const delivered = await code(request, "+12025550196", "new_device_code")
+  const delivered = await nextCode(request, "+12025550196", beforeResend)
   const complete = await settle(
     page,
     ({ step, delivered }) =>

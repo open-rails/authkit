@@ -138,10 +138,20 @@ func TestVerifyMLDSA65AndES256Proofs(t *testing.T) {
 		t.Fatalf("ES256 thumbprint = %q, want %q", esGot.Thumbprint, esKey.thumbprint)
 	}
 
-	// Proof exceeding 16 KiB is refused.
-	oversized := httptest.NewRequest(http.MethodPost, target, nil)
-	oversized.Header.Set("DPoP", strings.Repeat("a", 16<<10+1))
-	if _, err := Verify(oversized, Check{URL: target, Replay: replays.Claim}); !errors.Is(err, ErrInvalidProof) {
-		t.Fatalf("oversized proof err = %v, want ErrInvalidProof", err)
+	// A valid, correctly signed proof is refused only once it exceeds 16 KiB.
+	// This Check has no nonce source, so the padding nonce is not judged.
+	for _, tc := range []struct {
+		padding int
+		want    error
+	}{{4 << 10, nil}, {16 << 10, ErrInvalidProof}} {
+		padded := pqKey.proof(t, http.MethodPost, target, "", strings.Repeat("a", tc.padding))
+		if over := len(padded) > 16<<10; over != (tc.want != nil) {
+			t.Fatalf("padded proof is %d bytes", len(padded))
+		}
+		paddedReq := httptest.NewRequest(http.MethodPost, target, nil)
+		paddedReq.Header.Set("DPoP", padded)
+		if _, err := Verify(paddedReq, Check{URL: target, Replay: replays.Claim}); !errors.Is(err, tc.want) {
+			t.Fatalf("%d-byte proof err = %v, want %v", len(padded), err, tc.want)
+		}
 	}
 }

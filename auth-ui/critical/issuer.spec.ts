@@ -194,7 +194,7 @@ test("AK-UI-30: a failed issuer refresh retries only from a started client, neve
   page,
   request,
 }) => {
-  test.setTimeout(60_000)
+  await page.clock.install()
   const alice = await seed(request)
   let failing = false
   let exchanges = 0
@@ -245,9 +245,30 @@ test("AK-UI-30: a failed issuer refresh retries only from a started client, neve
   for (let i = 0; i < 2; i++)
     expect(await page.evaluate(() => window.ak.issuer.refresh())).toBe(false)
   expect(exchanges).toBe(2)
-  await page.waitForTimeout(12_000)
+  await page.clock.fastForward(12_000)
+  await page.waitForTimeout(500)
   expect(exchanges).toBe(2)
-  expect(await page.evaluate(() => window.ak.issuer.getSnapshot().status)).toBe(
-    "authenticated"
-  )
+  const expiry = () =>
+    page.evaluate(() => {
+      const session = window.ak.issuer.getSnapshot()
+      return session.status === "authenticated" ? session.expiresAt : null
+    })
+  const expiresAt = (await expiry())!
+  expect(expiresAt).toBeGreaterThan(0)
+
+  // Started, it refreshes a minute before the 15-minute token ends, and
+  // retries a failure until one succeeds.
+  exchanges = 0
+  await page.evaluate(() => {
+    window.ak.issuer.start()
+  })
+  await page.clock.fastForward("14:05")
+  await expect.poll(() => exchanges).toBe(1)
+  failing = false
+  await expect
+    .poll(async () => {
+      await page.clock.fastForward(5_000)
+      return expiry()
+    })
+    .toBeGreaterThan(expiresAt)
 })

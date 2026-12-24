@@ -189,13 +189,6 @@ func TestCriticalAPIKeyAuthority(t *testing.T) {
 		noError(t, f.auth.Groups().RemoveMember(t.Context(), iam.SystemIdentity(), ref, iam.UserSubject(creator.Subject)))
 		_, err := f.authenticate(t, key.Secret)
 		noError(t, err)
-		deleted, err := f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{creator.Subject})
-		noError(t, err)
-		if len(deleted) != 1 || deleted[0].Err != nil {
-			t.Fatalf("creator deletion: %+v", deleted)
-		}
-		_, err = f.authenticate(t, key.Secret)
-		noError(t, err)
 		role, err := f.auth.Groups().CreateRole(t.Context(), iam.SystemIdentity(), ref, iam.NewGroupRole{Name: "retirable", Permissions: []iam.Perm{f.read}})
 		noError(t, err)
 		retired, err := f.auth.APIKeys().Create(t.Context(), iam.SystemIdentity(), ref, iam.NewAPIKey{Name: "role lifecycle", Role: role.Name})

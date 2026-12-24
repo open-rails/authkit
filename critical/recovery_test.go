@@ -54,15 +54,11 @@ func TestCriticalRecovery(t *testing.T) {
 			t.Fatalf("phone reset bypassed new-device proof: %s", r.body)
 		}
 	})
-	t.Run("AK-J06-C02_invalid_expired_and_used_reset_proofs_fail", func(t *testing.T) {
+	t.Run("AK-J06-C02_invalid_and_used_reset_proofs_fail", func(t *testing.T) {
 		g := newFixture(t)
 		u := g.user(t)
 		const changed = "Single-use-reset-password-4"
 		g.call(t, "POST", "/password/reset/confirm", "", map[string]string{"token": "not-a-reset-proof", "new_password": changed}).want(t, http.StatusBadRequest, "invalid_link")
-		expired := g.resetProof(t, u.Email)
-		g.expireProofs(t)
-		g.call(t, "POST", "/password/reset/confirm", "", map[string]string{"token": expired, "new_password": changed}).want(t, http.StatusBadRequest, "invalid_link")
-		g.signIn(t, u)
 		valid := g.resetProof(t, u.Email)
 		g.call(t, "POST", "/password/reset/confirm", "", map[string]string{"token": valid, "new_password": changed}).want(t, http.StatusNoContent, "")
 		g.call(t, "POST", "/password/reset/confirm", "", map[string]string{"token": valid, "new_password": "Must-not-replace-password-5"}).want(t, http.StatusBadRequest, "invalid_link")

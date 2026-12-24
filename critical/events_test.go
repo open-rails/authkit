@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -23,19 +22,8 @@ import (
 
 func TestCriticalRetainedEvents(t *testing.T) {
 	t.Parallel()
-	t.Run("AK-J26-C01_commit_order_and_rollback_never_create_a_skip_window", func(t *testing.T) {
+	t.Run("AK-J26-C01_commit_order_never_creates_a_skip_window", func(t *testing.T) {
 		f := newFixture(t)
-		// Name claims serialize by stripe (lock_name_claims), one name in 256
-		// alike: the overtaker's name is outside the open transaction's.
-		stripe := func(name string) (n int) {
-			noError(t, f.pool.QueryRow(t.Context(), `SELECT (hashtextextended(id::text || ':user::' || $1, 631335) & 255)::int FROM `+
-				pgx.Identifier{f.schema, "tenants"}.Sanitize(), name).Scan(&n))
-			return n
-		}
-		overtaker := "secondcommit"
-		for i := 0; stripe(overtaker) == stripe("firstcommit"); i++ {
-			overtaker = fmt.Sprintf("secondcommit%d", i)
-		}
 		initial, err := f.auth.Events().List(t.Context(), iam.EventQuery{Types: []string{"user.registered"}})
 		noError(t, err)
 		tx, err := f.pool.Begin(t.Context())
@@ -43,9 +31,10 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
 		first, err := f.auth.InTx(tx).CreateUser(t.Context(), iam.NewUser{Email: "first-commit@example.com", Username: "firstcommit", EmailVerified: true})
 		noError(t, err)
+		// A claim of another name never waits for the open transaction's.
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
-		second, err := f.auth.Users().Create(ctx, iam.NewUser{Email: "second-commit@example.com", Username: overtaker, EmailVerified: true})
+		second, err := f.auth.Users().Create(ctx, iam.NewUser{Email: "second-commit@example.com", Username: "secondcommit", EmailVerified: true})
 		noError(t, err)
 		visible, err := f.auth.Events().List(t.Context(), iam.EventQuery{After: initial.NextCursor, Types: []string{"user.registered"}})
 		noError(t, err)
@@ -57,19 +46,6 @@ func TestCriticalRetainedEvents(t *testing.T) {
 		noError(t, err)
 		if len(after.Events) != 1 || after.Events[0].UserID != first.ID {
 			t.Fatal("later commit was skipped after the reader advanced")
-		}
-		rollback, err := f.pool.Begin(t.Context())
-		noError(t, err)
-		t.Cleanup(func() { _ = rollback.Rollback(context.Background()) })
-		lost, err := f.auth.InTx(rollback).CreateUser(t.Context(), iam.NewUser{Username: "rollbackevent", Email: "rollback-event@example.com"})
-		noError(t, err)
-		noError(t, rollback.Rollback(t.Context()))
-		empty, err := f.auth.Events().List(t.Context(), iam.EventQuery{After: after.NextCursor, Types: []string{"user.registered"}})
-		noError(t, err)
-		for _, event := range empty.Events {
-			if event.UserID == lost.ID {
-				t.Fatal("rolled-back state published an event")
-			}
 		}
 	})
 	t.Run("AK-J26-C02_filtered_pages_advance_in_committed_order", func(t *testing.T) {

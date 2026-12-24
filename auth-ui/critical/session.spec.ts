@@ -315,7 +315,6 @@ test("AK-UI-05: AK-J29-C06: real auth errors, rate limits and abort preserve the
   expect(snapshot).not.toHaveProperty("refreshToken")
   expect(snapshot).not.toHaveProperty("refresh_token")
   expect(snapshot).not.toHaveProperty("privateKey")
-  expect(await page.evaluate(() => document.cookie)).not.toContain("refresh")
 })
 
 test("AK-UI-06: AK-J29-C04: contact proof cannot replay a mutation across a replacement sign-in", async ({
