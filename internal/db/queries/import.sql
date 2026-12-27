@@ -77,11 +77,18 @@ SELECT created_at FROM updated;
 UPDATE users SET deleted_at = sqlc.arg(deleted_at), updated_at = statement_timestamp()
 WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id = sqlc.arg(id)::uuid AND deleted_at IS NULL;
 
--- name: ImportMergePassword :exec
-INSERT INTO user_passwords (user_id, password_hash, hash_algo)
-SELECT id,sqlc.arg(password_hash),sqlc.arg(hash_algo) FROM users
+-- name: ImportMergePassword :execrows
+-- Inserts an imported password row if missing, or propagates reset_required = true
+-- onto an already-imported password that has never been reset/changed in AuthKit
+-- (reset_completed_at IS NULL, unaffected by opportunistic bcrypt->argon2id rehash).
+INSERT INTO user_passwords (user_id, password_hash, hash_algo, reset_required)
+SELECT id, sqlc.arg(password_hash), sqlc.arg(hash_algo), sqlc.arg(reset_required) FROM users
 WHERE tenant_id=sqlc.arg(tenant_id)::uuid AND id=sqlc.arg(user_id)::uuid
-ON CONFLICT (user_id) DO NOTHING;
+ON CONFLICT (user_id) DO UPDATE
+SET reset_required = true
+WHERE EXCLUDED.reset_required
+  AND user_passwords.reset_completed_at IS NULL
+  AND NOT user_passwords.reset_required;
 
 -- name: ImportInsertUsers :many
 -- users is a JSON array of users rows (column-named keys; a missing key is
@@ -112,10 +119,10 @@ SELECT sqlc.arg(tenant_id)::uuid, k.key, k.name, k.owner_id, true
 FROM unnest(sqlc.arg(keys)::text[], sqlc.arg(names)::text[], sqlc.arg(owner_ids)::uuid[]) AS k(key, name, owner_id);
 
 -- name: ImportInsertPasswords :exec
-INSERT INTO user_passwords (user_id, password_hash, hash_algo)
-SELECT k.user_id, k.password_hash, k.hash_algo
-FROM unnest(sqlc.arg(user_ids)::uuid[], sqlc.arg(password_hashes)::text[], sqlc.arg(hash_algos)::text[])
-  AS k(user_id, password_hash, hash_algo)
+INSERT INTO user_passwords (user_id, password_hash, hash_algo, reset_required)
+SELECT k.user_id, k.password_hash, k.hash_algo, k.reset_required
+FROM unnest(sqlc.arg(user_ids)::uuid[], sqlc.arg(password_hashes)::text[], sqlc.arg(hash_algos)::text[], sqlc.arg(reset_requireds)::boolean[])
+  AS k(user_id, password_hash, hash_algo, reset_required)
 JOIN users u ON u.id=k.user_id AND u.tenant_id=sqlc.arg(tenant_id)::uuid
 ON CONFLICT (user_id) DO NOTHING;
 

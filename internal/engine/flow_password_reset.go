@@ -97,7 +97,10 @@ func (s *Engine) ConfirmPasswordReset(ctx context.Context, token, newPassword st
 	if err != nil {
 		return "", err
 	}
-	if err := s.ValidatePassword(newPassword, identifiers...); err != nil {
+	if err := s.ValidatePasswordContext(ctx, newPassword, identifiers...); err != nil {
+		return "", err
+	}
+	if err := s.rejectReusedPassword(ctx, rt.UserID, newPassword); err != nil {
 		return "", err
 	}
 	phc, err := password.HashArgon2id(ctx, newPassword)

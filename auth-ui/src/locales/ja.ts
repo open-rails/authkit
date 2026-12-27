@@ -643,10 +643,20 @@ export const ja: AuthUiMessageBundle = {
       "このアカウントはパスキーでサインインします。続行するにはパスキーを使用してください。",
     passkey_user_verification_required:
       "パスキーでユーザー認証を行う必要があります。",
+    captcha_required:
+      "ロボットでないことを確認してから、もう一度お試しください。",
+    password_compromised:
+      "このパスワードは既知のデータ漏洩に含まれています。別のパスワードを選択してください。",
     password_contains_identifier:
       "パスワードにユーザー名やメールアドレスを含めることはできません。",
+    password_reset_email_sent:
+      "セキュリティのため、新しいパスワードを設定してください。メールを送信しました。",
     password_reset_required:
-      "お使いのアカウントは新しいログインシステム以前に作成されたものです。続行するにはパスワードをリセットしてください。",
+      "サインインする前にパスワードのリセットが必要です。",
+    password_reset_support_required:
+      "セキュリティのためサインイン前にパスワードをリセットする必要がありますが、このアカウントにはメールアドレスが登録されていません。サポートにお問い合わせください。",
+    password_reused:
+      "現在のパスワードとは異なる新しいパスワードを選択してください。",
     password_too_common:
       "このパスワードは一般的すぎます。推測されにくいものを選んでください。",
     password_too_long: "パスワードが長すぎます。",

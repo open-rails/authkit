@@ -18,6 +18,11 @@ func (s *Engine) getPasswordHash(ctx context.Context, userID string) (hash, algo
 	return row.PasswordHash, row.HashAlgo, err
 }
 
+func (s *Engine) getPasswordRecord(ctx context.Context, userID string) (hash, algo string, resetRequired bool, err error) {
+	row, err := s.q.UserPasswordRow(ctx, userID)
+	return row.PasswordHash, row.HashAlgo, row.ResetRequired, err
+}
+
 func validatePasswordHashForStorage(hash, algo string) error {
 	if algo == string(iam.HashLegacyResetRequired) {
 		return nil

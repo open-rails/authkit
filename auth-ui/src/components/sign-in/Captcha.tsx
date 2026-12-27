@@ -59,16 +59,27 @@ function loadWidgets(provider: string): Promise<Widgets> {
   return promise
 }
 
-// The bot challenge GET /capabilities names (AuthKit's Deps.Captcha), for
-// forms that send a code: while it is mounted, the client's
-// startPasswordless and register carry a fresh token. It stays invisible
-// unless the provider needs the person to act. The host's CSP must allow the
+// The bot challenge GET /capabilities names:
+// - source="default" (AuthKit's Deps.Captcha) for forms that send a code
+//   (/passwordless/start, /register).
+// - source="login" (AuthKit's Deps.LoginCaptcha, falling back to Deps.Captcha)
+//   for adaptive /password/login challenges after repeated IP failures.
+// While mounted, the client carries a fresh token. It stays invisible unless
+// the provider needs the person to act. The host's CSP must allow the
 // provider's script and frame.
-export function Captcha() {
+export function Captcha({
+  source = "default",
+}: {
+  source?: "default" | "login"
+} = {}) {
   const client = useAuthClient()
   const { capabilities } = useCapabilities()
-  const provider = capabilities?.captcha?.provider
-  const siteKey = capabilities?.captcha?.site_key
+  const widget =
+    source === "login"
+      ? (capabilities?.login_captcha ?? capabilities?.captcha)
+      : capabilities?.captcha
+  const provider = widget?.provider
+  const siteKey = widget?.site_key
   const box = useRef<HTMLDivElement>(null)
 
   useEffect(() => {

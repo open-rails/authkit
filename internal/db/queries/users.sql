@@ -95,13 +95,43 @@ WHERE id = sqlc.arg(id);
 UPDATE users SET deleted_at = statement_timestamp(), updated_at = statement_timestamp() WHERE id = $1;
 
 -- name: UserPasswordRow :one
-SELECT password_hash, hash_algo
+SELECT password_hash, hash_algo, reset_required
 FROM user_passwords WHERE user_id = $1;
 
 -- name: UserPasswordUpsert :exec
-INSERT INTO user_passwords (user_id, password_hash, hash_algo)
-VALUES ($1, $2, $3)
-ON CONFLICT (user_id) DO UPDATE SET password_hash = EXCLUDED.password_hash, hash_algo = EXCLUDED.hash_algo, password_updated_at = NOW();
+INSERT INTO user_passwords (user_id, password_hash, hash_algo, reset_required, reset_completed_at)
+VALUES ($1, $2, $3, false, NOW())
+ON CONFLICT (user_id) DO UPDATE
+SET password_hash = EXCLUDED.password_hash,
+    hash_algo = EXCLUDED.hash_algo,
+    reset_required = false,
+    reset_completed_at = NOW(),
+    password_updated_at = NOW();
+
+-- name: UserPasswordSetResetRequired :execrows
+UPDATE user_passwords
+SET reset_required = sqlc.arg(reset_required),
+    reset_completed_at = CASE WHEN sqlc.arg(reset_required)::boolean THEN NULL ELSE NOW() END
+WHERE user_id = sqlc.arg(user_id);
+
+-- name: UserPasswordResetRequired :one
+SELECT COALESCE((
+  SELECT (reset_required OR hash_algo = 'legacy-reset-required')
+  FROM user_passwords
+  WHERE user_id = $1
+), false)::boolean AS reset_required;
+
+-- name: UserPasswordRequireResetAll :execrows
+-- Flags every passworded account in the tenant, including soft-deleted accounts
+-- still in their 30-day recovery window, so restored accounts cannot sign in
+-- with a compromised password.
+UPDATE user_passwords up
+SET reset_required = true,
+    reset_completed_at = NULL
+FROM users u
+WHERE up.user_id = u.id
+  AND u.tenant_id = NULLIF(sqlc.arg(tenant_id)::text, '')::uuid
+  AND up.reset_required = false;
 
 -- name: UserDeleteHard :exec
 DELETE FROM users WHERE id = $1;

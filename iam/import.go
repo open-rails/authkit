@@ -35,6 +35,11 @@ type ImportUser struct {
 	// sign-in answers password_reset_required to any password, which shows
 	// that the account exists.
 	PasswordHash *PasswordHash
+	// PasswordResetRequired preserves a forced one-time password reset flag
+	// alongside PasswordHash (so login only dispatches a reset link on the
+	// matching password and password reset rejects reusing it). Ignored when
+	// PasswordHash is nil.
+	PasswordResetRequired bool
 	// Ban imports a ban as it stood: At, when it began, is neither in the
 	// future nor before the account's creation (a merge's, once merged), and
 	// nil when the source recorded none (unknown, never the import's time);

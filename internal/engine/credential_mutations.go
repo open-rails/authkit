@@ -66,7 +66,10 @@ func (s *Engine) changePassword(ctx context.Context, userID, new string, keepSes
 	if err != nil {
 		return err
 	}
-	if err := s.ValidatePassword(new, identifiers...); err != nil {
+	if err := s.ValidatePasswordContext(ctx, new, identifiers...); err != nil {
+		return err
+	}
+	if err := s.rejectReusedPassword(ctx, userID, new); err != nil {
 		return err
 	}
 	phc, err := password.HashArgon2id(ctx, new)

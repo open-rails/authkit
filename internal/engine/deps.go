@@ -61,6 +61,7 @@ func (s *Engine) applyDeps(d config.Deps) error {
 	s.onPurge = d.OnPurge
 	s.oauthGrants = d.OAuthGrants
 	s.nameAdmission = d.NameAdmission
+	s.passwordBreachChecker = d.PasswordBreachChecker
 	s.deletionCheck = d.DeletionCheck
 	s.consentRevocationCheck = d.ConsentRevocationCheck
 	s.groupNameHook = d.GroupName

@@ -588,9 +588,15 @@ export const zh: AuthUiMessageBundle = {
     passkey_not_found: "未找到通行密钥。",
     passkey_required: "此账户使用通行密钥登录。请使用您的通行密钥继续。",
     passkey_user_verification_required: "通行密钥必须验证用户身份。",
+    captcha_required: "请完成人机验证后重试。",
+    password_compromised: "此密码已出现在已知的数据泄露中，请选择其他密码。",
     password_contains_identifier: "密码不能包含您的用户名或邮箱。",
-    password_reset_required:
-      "您的帐户创建于我们启用新登录系统之前，请重置密码后继续。",
+    password_reset_email_sent:
+      "为了您的账户安全，请设置新密码。我们已向您发送了一封电子邮件。",
+    password_reset_required: "登录前需要重置密码。",
+    password_reset_support_required:
+      "为了您的账户安全，您需要在登录前重置密码，但您的账户未绑定电子邮件地址。请联系客服获取帮助。",
+    password_reused: "请选择与当前密码不同的新密码。",
     password_too_common: "该密码过于常见，请选择更难猜测的密码。",
     password_too_long: "密码太长。",
     password_too_short: "密码至少需要8个字符。",

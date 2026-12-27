@@ -86,6 +86,13 @@ func (s *Engine) RequestEmailChange(ctx context.Context, userID, newEmail string
 		return "", errmodel.ErrEmailAlreadyVerified
 	}
 	if !same {
+		resetReq, err := s.q.UserPasswordResetRequired(ctx, userID)
+		if err != nil {
+			return "", err
+		}
+		if resetReq {
+			return "", errmodel.ErrPasswordResetRequired
+		}
 		if err := refuseProofBesideUnproven(u, passwordlessChannelEmail); err != nil {
 			return "", err
 		}

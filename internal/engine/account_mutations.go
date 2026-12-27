@@ -200,7 +200,7 @@ func (s *Engine) prepareUser(ctx context.Context, n iam.NewUser) (preparedUser, 
 	}
 	var hash string
 	if n.Password != "" {
-		if err := s.ValidatePassword(n.Password, username, deref(email)); err != nil {
+		if err := s.ValidatePasswordContext(ctx, n.Password, username, deref(email)); err != nil {
 			return preparedUser{}, err
 		}
 		var err error
@@ -241,7 +241,7 @@ func (s *Engine) insertUser(ctx context.Context, tx pgx.Tx, u preparedUser) (iam
 
 // selfEditable are the UserUpdate fields an account may change on itself.
 func selfEditable(u iam.UserUpdate) bool {
-	return u.Email == nil && u.Phone == nil && u.Password == nil && u.EmailVerified == nil && u.PhoneVerified == nil && u.PasswordHash == nil && !u.RemovePassword && u.MFARequired == nil
+	return u.Email == nil && u.Phone == nil && u.Password == nil && u.EmailVerified == nil && u.PhoneVerified == nil && u.PasswordHash == nil && !u.RemovePassword && u.MFARequired == nil && u.PasswordResetRequired == nil
 }
 
 // UpdateUser changes an account under ACCT(root:users:manage). An account may
@@ -411,7 +411,50 @@ func (s *Engine) applyUserUpdate(ctx context.Context, at accountTx, userID strin
 			return revoked, err
 		}
 	}
+	if u.PasswordResetRequired != nil && !u.RemovePassword {
+		n, err := at.q.UserPasswordSetResetRequired(ctx, db.UserPasswordSetResetRequiredParams{UserID: userID, ResetRequired: *u.PasswordResetRequired})
+		if err != nil {
+			return revoked, err
+		}
+		if *u.PasswordResetRequired && n > 0 {
+			rows, err := at.q.SessionsRevokePasswordByUser(ctx, db.SessionsRevokePasswordByUserParams{UserID: userID, Issuers: s.accountIssuers()})
+			if err != nil {
+				return revoked, err
+			}
+			for _, r := range rows {
+				revoked = append(revoked, revokedSession{ID: r.ID, Issuer: r.Issuer})
+			}
+		}
+	}
 	return revoked, nil
+}
+
+// RequirePasswordResetForAll sets user_passwords.reset_required = true on
+// every live passworded account in the active tenant and revokes their active
+// password-established refresh sessions (leaving OAuth, passkey, and Solana
+// sessions intact). System-only: requires iam.SystemIdentity().
+func (s *Engine) RequirePasswordResetForAll(ctx context.Context, a auth.Identity) (int64, error) {
+	if !stateOf(a).IsSystem() {
+		return 0, iam.ErrInsufficientAuthority
+	}
+	tenantKey := s.tenantKey(ctx)
+	tx, err := s.pg.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	q := s.qtx(tx)
+	flagged, err := q.UserPasswordRequireResetAll(ctx, tenantKey)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := q.SessionsRevokeAllFlaggedPassword(ctx, tenantKey); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return flagged, nil
 }
 
 // verifiedFlagSet is the outcome of setting a verified flag: no row changed
@@ -457,7 +500,7 @@ func (s *Engine) passwordForUpdate(ctx context.Context, q *db.Queries, userID st
 	if err != nil {
 		return "", "", err
 	}
-	if err := s.ValidatePassword(*u.Password, deref(user.Username), deref(user.Email)); err != nil {
+	if err := s.ValidatePasswordContext(ctx, *u.Password, deref(user.Username), deref(user.Email)); err != nil {
 		return "", "", err
 	}
 	hash, err = password.HashArgon2id(ctx, *u.Password)

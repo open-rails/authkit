@@ -6,11 +6,19 @@ import (
 	"strings"
 
 	"github.com/open-rails/authkit/iam"
+	"github.com/open-rails/authkit/internal/config"
 	"github.com/open-rails/authkit/internal/errmodel"
 )
 
 // maxCaptchaToken bounds a widget's token (Turnstile's are at most 2048).
 const maxCaptchaToken = 4096
+
+func firstNonNilCaptcha(primary, fallback config.CaptchaVerifier) config.CaptchaVerifier {
+	if primary != nil {
+		return primary
+	}
+	return fallback
+}
 
 // humanProven checks Deps.Captcha's challenge before a start that texts or
 // emails a code to an address the caller names, so bots cannot pump texts
@@ -18,7 +26,11 @@ const maxCaptchaToken = 4096
 // missing or refused token, captcha_unavailable when the provider could not
 // tell (it fails closed).
 func (s *Service) humanProven(w http.ResponseWriter, r *http.Request, token string) bool {
-	if s.captcha == nil {
+	return s.verifyCaptcha(w, r, s.captcha, token)
+}
+
+func (s *Service) verifyCaptcha(w http.ResponseWriter, r *http.Request, verifier config.CaptchaVerifier, token string) bool {
+	if verifier == nil {
 		return true
 	}
 	token = strings.TrimSpace(token)
@@ -26,7 +38,7 @@ func (s *Service) humanProven(w http.ResponseWriter, r *http.Request, token stri
 		s.fail(w, errmodel.CodeCaptchaFailed)
 		return false
 	}
-	err := s.captcha.Verify(r.Context(), token, s.requestIP(r))
+	err := verifier.Verify(r.Context(), token, s.requestIP(r))
 	switch {
 	case err == nil:
 		return true

@@ -39,9 +39,15 @@ func (s *Service) Capabilities() Capabilities {
 		w := s.captcha.Widget()
 		captcha = &w
 	}
+	var loginCaptcha *iam.CaptchaWidget
+	if s.loginCaptcha != nil {
+		w := s.loginCaptcha.Widget()
+		loginCaptcha = &w
+	}
 	return Capabilities{
-		Captcha: captcha,
-		DPoP:    "required",
+		Captcha:      captcha,
+		LoginCaptcha: loginCaptcha,
+		DPoP:         "required",
 		Registration: RegistrationCapabilities{
 			Mode:                string(cfg.Registration),
 			InviteTokenRequired: cfg.Registration == iam.RegistrationModeInviteOnly,

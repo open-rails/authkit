@@ -39,7 +39,8 @@ type Service struct {
 	providers           map[string]provider.Provider // validated, keyed by Name()
 	emailSender         bool                         // Deps.Email set: accounts are told of new browsers
 	smsSender           bool                         // Deps.SMS set: phone-only accounts' devices are recognized
-	captcha             config.CaptchaVerifier       // Deps.Captcha: code starts prove a human
+	captcha             config.CaptchaVerifier       // Deps.Captcha: code starts & registration prove a human
+	loginCaptcha        config.CaptchaVerifier       // Deps.LoginCaptcha (else Deps.Captcha): adaptive login captcha after repeated IP failures
 	requestClient       func(*http.Request) string   // Deps.RequestClient: sms_client's key
 
 	welcomeMu       sync.Mutex

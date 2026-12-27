@@ -633,10 +633,19 @@ export const ko: AuthUiMessageBundle = {
       "이 계정은 패스키로 로그인합니다. 계속하려면 패스키를 사용하세요.",
     passkey_user_verification_required:
       "패스키에서 사용자 인증을 거쳐야 합니다.",
+    captcha_required: "로봇이 아님을 확인한 뒤 다시 시도하세요.",
+    password_compromised:
+      "이 비밀번호는 알려진 데이터 유출에서 발견되었습니다. 다른 비밀번호를 선택해 주세요.",
     password_contains_identifier:
       "비밀번호에 사용자 이름이나 이메일을 포함할 수 없습니다.",
+    password_reset_email_sent:
+      "보안을 위해 새 비밀번호를 선택해 주세요. 이메일을 보내드렸습니다.",
     password_reset_required:
-      "계정이 새 로그인 시스템 도입 이전에 만들어졌습니다. 계속하려면 비밀번호를 재설정해 주세요.",
+      "로그인하기 전에 비밀번호를 재설정해야 합니다.",
+    password_reset_support_required:
+      "보안을 위해 로그인 전에 비밀번호를 재설정해야 하지만, 계정에 등록된 이메일 주소가 없습니다. 고객 지원팀에 문의해 주세요.",
+    password_reused:
+      "현재 비밀번호와 다른 새 비밀번호를 선택해 주세요.",
     password_too_common:
       "너무 흔한 비밀번호입니다. 추측하기 어려운 비밀번호를 선택하세요.",
     password_too_long: "비밀번호가 너무 깁니다.",

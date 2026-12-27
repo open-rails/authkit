@@ -516,6 +516,8 @@ export const de: AuthUiMessageBundle = {
       "An diese Nummer können keine SMS gesendet werden. Verwende eine Mobilnummer oder deine E-Mail-Adresse.",
     captcha_failed:
       "Bestätige, dass du kein Roboter bist, und versuche es erneut.",
+    captcha_required:
+      "Bestätige, dass du kein Roboter bist, und versuche es erneut.",
     captcha_unavailable:
       "Die Prüfung, dass du kein Roboter bist, ist gerade nicht verfügbar. Versuche es gleich noch einmal.",
     authorization_request_not_found:
@@ -674,10 +676,18 @@ export const de: AuthUiMessageBundle = {
       "Dieses Konto meldet sich mit einem Passkey an. Verwenden Sie Ihren Passkey, um fortzufahren.",
     passkey_user_verification_required:
       "Der Passkey muss den Benutzer verifizieren.",
+    password_compromised:
+      "Dieses Passwort wurde in einem Datenleck gefunden. Bitte wähle ein anderes Passwort.",
     password_contains_identifier:
       "Das Passwort darf Ihren Benutzernamen oder Ihre E-Mail-Adresse nicht enthalten.",
+    password_reset_email_sent:
+      "Zu Ihrer Sicherheit wählen Sie bitte ein neues Passwort. Wir haben Ihnen eine E-Mail gesendet.",
     password_reset_required:
-      "Ihr Konto stammt aus der Zeit vor unserem neuen Anmeldesystem. Bitte setzen Sie Ihr Passwort zurück, um fortzufahren.",
+      "Für die Anmeldung ist eine Zurücksetzung Ihres Passworts erforderlich.",
+    password_reset_support_required:
+      "Zu Ihrer Sicherheit müssen Sie Ihr Passwort vor der Anmeldung zurücksetzen, aber für Ihr Konto ist keine E-Mail-Adresse hinterlegt. Bitte kontaktieren Sie den Support.",
+    password_reused:
+      "Bitte wählen Sie ein neues Passwort, das sich von Ihrem aktuellen Passwort unterscheidet.",
     password_too_common:
       "Dieses Passwort ist zu verbreitet. Bitte wählen Sie ein weniger vorhersehbares.",
     password_too_long: "Das Passwort ist zu lang.",

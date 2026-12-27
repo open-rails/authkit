@@ -24,6 +24,26 @@ func (s *Engine) ValidatePassword(value string, identifiers ...string) error {
 	return validatePassword(value, identifiers...)
 }
 
+// ValidatePasswordContext applies the configured password policy plus any
+// configured Deps.PasswordBreachChecker (e.g. HIBP k-anonymity). Breach
+// checker errors fail open so upstream outages do not block password resets.
+func (s *Engine) ValidatePasswordContext(ctx context.Context, value string, identifiers ...string) error {
+	if err := validatePassword(value, identifiers...); err != nil {
+		return err
+	}
+	if s.passwordBreachChecker != nil {
+		compromised, err := s.passwordBreachChecker(ctx, value)
+		if err != nil {
+			s.log.WarnContext(ctx, "authkit: password breach check failed; failing open", "error", err)
+			return nil
+		}
+		if compromised {
+			return errmodel.ErrPasswordCompromised
+		}
+	}
+	return nil
+}
+
 func validatePassword(value string, identifiers ...string) error {
 	ids := make([]string, 0, len(identifiers))
 	for _, id := range identifiers {
