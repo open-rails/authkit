@@ -7,6 +7,7 @@ import { useCapabilities } from "#authui/react/context"
 import { useLogin } from "#authui/react/useLogin"
 import { AuthUiRoot } from "#authui/scope"
 import { Button } from "#authui/ui/button"
+import { Captcha } from "./Captcha.tsx"
 import { ForgotPasswordForm } from "./ForgotPasswordForm.tsx"
 import { useSignedIn, type SignInHostProps } from "./host.ts"
 import { normalizeIdentifier } from "./identifier.ts"
@@ -85,13 +86,24 @@ function Credentials({
   const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
   const [touched, setTouched] = useState(false)
+  const [captchaShown, setCaptchaShown] = useState(false)
   const { busy, error, state } = login
 
   const identifierError =
     touched && !identifier.trim() ? t("validation.emailOrPhoneRequired") : null
   const passwordError =
     touched && !password ? t("validation.passwordRequired") : null
-  const resetRequired = error?.code === "password_reset_required"
+  const resetRequired =
+    error?.code === "password_reset_required" ||
+    error?.code === "password_reset_email_sent"
+  const needsCaptcha =
+    captchaShown ||
+    error?.code === "captcha_required" ||
+    error?.code === "captcha_failed"
+  const forgotSeed = (() => {
+    const trimmed = identifier.trim()
+    return trimmed.includes("@") || trimmed.startsWith("+") ? trimmed : ""
+  })()
 
   return (
     <div className="flex flex-col gap-5">
@@ -102,9 +114,11 @@ function Credentials({
           e.preventDefault()
           setTouched(true)
           if (!identifier.trim() || !password) return
+          if (needsCaptcha && !captchaShown) setCaptchaShown(true)
           void login.signIn({
             identifier: normalizeIdentifier(identifier, defaultPhoneCountry),
             password,
+            captcha: needsCaptcha,
           })
         }}
       >
@@ -121,7 +135,7 @@ function Credentials({
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() => onForgotPassword(identifier)}
+                  onClick={() => onForgotPassword(forgotSeed)}
                 >
                   {t("signIn.resetRequiredAction")}
                 </Button>
@@ -157,11 +171,12 @@ function Credentials({
           />
           <TextButton
             className="self-end text-xs"
-            onClick={() => onForgotPassword(identifier.trim())}
+            onClick={() => onForgotPassword(forgotSeed)}
           >
             {t("signIn.forgotPassword")}
           </TextButton>
         </div>
+        {needsCaptcha && <Captcha source="login" />}
         <SubmitButton busy={busy}>{t("signIn.submit")}</SubmitButton>
       </form>
       {!hideProviders && (

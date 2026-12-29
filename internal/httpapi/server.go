@@ -52,9 +52,10 @@ func New(client *engine.Engine, cfg config.Config, deps config.Deps) (*Service, 
 		wrap:        deps.Wrap,
 		replays:     dpop.NewReplays(deps.Redis, deps.Replays, deps.Logger),
 		nonces:      dpop.NewStoredNonces(deps.Redis, deps.Logger),
-		emailSender: deps.Email != nil,
-		smsSender:   deps.SMS != nil,
-		captcha:     deps.Captcha,
+		emailSender:  deps.Email != nil,
+		smsSender:    deps.SMS != nil,
+		captcha:      deps.Captcha,
+		loginCaptcha: firstNonNilCaptcha(deps.LoginCaptcha, deps.Captcha),
 
 		requestClient: deps.RequestClient,
 	}

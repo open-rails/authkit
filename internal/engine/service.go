@@ -120,7 +120,10 @@ type Engine struct {
 	// none. resourceHosts is Deps.ResourceHosts.
 	resource      *resourceServer
 	resourceHosts func(ctx context.Context, host string) (bool, error)
+	// nameAdmission is Deps.NameAdmission.
 	nameAdmission func(context.Context, iam.NameAdmissionRequest) error
+	// passwordBreachChecker is Deps.PasswordBreachChecker.
+	passwordBreachChecker func(context.Context, string) (bool, error)
 	// cfg is the host configuration, normalized once (config.Normalize).
 	cfg config.Config
 	// passkeys is the WebAuthn relying party, from cfg.FrontendURL.

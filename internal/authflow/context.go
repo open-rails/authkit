@@ -240,6 +240,7 @@ var validationCodes = map[errmodel.Code]bool{
 	errmodel.CodeUsernameInUse: true, errmodel.CodeUsernameNotAllowed: true, errmodel.CodeRenameRateLimited: true,
 	errmodel.CodeInvalidEmail: true, errmodel.CodeInvalidPhoneNumber: true, errmodel.CodePasswordTooShort: true, errmodel.CodePasswordTooLong: true,
 	errmodel.CodePasswordTooCommon: true, errmodel.CodePasswordContainsIdentifier: true,
+	errmodel.CodePasswordCompromised: true, errmodel.CodePasswordReused: true,
 	errmodel.CodeInvalidPreferredLanguage: true,
 }
 

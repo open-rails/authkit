@@ -132,8 +132,12 @@ type UserUpdate struct {
 	Email, Phone, Username, PreferredLanguage, Password *string
 	EmailVerified, PhoneVerified                        *bool
 	// MFARequired may be changed by account administrators, never self-service.
-	MFARequired  *bool
-	PasswordHash *PasswordHash
+	MFARequired *bool
+	// PasswordResetRequired forces a one-time password reset before the account
+	// can sign in with its password again and ends active password sessions.
+	// May be changed by account administrators or the system, never self-service.
+	PasswordResetRequired *bool
+	PasswordHash          *PasswordHash
 	// RemovePassword deletes the account's password, as when the system an
 	// account is imported from removed it. Not with Password or PasswordHash.
 	RemovePassword bool

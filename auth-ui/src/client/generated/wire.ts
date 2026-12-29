@@ -59,6 +59,7 @@ export type AdminUserUpdateRequest = {
   username?: string | null
   preferred_language?: string | null
   mfa_required?: boolean | null
+  password_reset_required?: boolean | null
 }
 
 export type Agreement = {
@@ -179,6 +180,7 @@ export type Capabilities = {
   agreements: Agreement[]
   sms: SMSCapabilities
   captcha: CaptchaWidget | null
+  login_captcha?: CaptchaWidget | null
   dpop: string
   paths: MountPaths
   route_groups: ("account" | "admin" | "auth" | "authorization_server" | "browser_oidc" | "device_keys" | "groups" | "invitations" | "passwordless" | "personal_access_tokens" | "registration" | "scim" | "setup")[]
@@ -674,6 +676,7 @@ export type PasswordChangeRequest = {
 export type PasswordLoginRequest = {
   identifier?: string
   password?: string
+  captcha_token?: string
 }
 
 export type PasswordRequest = {

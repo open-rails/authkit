@@ -199,7 +199,7 @@ func (s *Service) completeOIDCStepUp(w http.ResponseWriter, r *http.Request, sd 
 		s.failBrowserFlow(w, r, &sd, provider, s.svc.StepUpRequired(r.Context(), sd.StepUpUserID))
 		return true
 	}
-	if err := s.svc.MarkSessionAuthenticated(r.Context(), sd.StepUpUserID, sd.StepUpSessionID); err != nil {
+	if err := s.svc.MarkSessionAuthenticatedWithMethods(r.Context(), sd.StepUpUserID, sd.StepUpSessionID, []string{"oauth"}); err != nil {
 		s.failBrowserFlow(w, r, &sd, provider, errmodel.Internal("step_up_failed", err))
 		return true
 	}

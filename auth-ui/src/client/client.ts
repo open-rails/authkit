@@ -1391,10 +1391,25 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     getCapabilities: (signal?: AbortSignal) =>
       request<Capabilities>("GET", "/capabilities", { signal, bearer: null }),
 
-    signInWithPassword: (input: { identifier: string; password: string }) =>
-      completeSignIn(() =>
-        request("POST", "/password/login", { body: input, bearer: null })
-      ),
+    signInWithPassword: (input: {
+      identifier: string
+      password: string
+      captcha?: boolean
+      captchaToken?: string
+    }) =>
+      completeSignIn(async () => {
+        const captcha_token =
+          input.captchaToken ??
+          (input.captcha ? await captchaToken() : undefined)
+        return request("POST", "/password/login", {
+          body: {
+            identifier: input.identifier,
+            password: input.password,
+            ...(captcha_token ? { captcha_token } : {}),
+          },
+          bearer: null,
+        })
+      }),
 
     // Signs in with a passkey the browser offers: from a click, or with
     // conditional set while the page waits for the contact field's

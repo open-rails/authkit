@@ -180,7 +180,12 @@ export function useLogin(options: LoginOptions = {}) {
   )
 
   const signIn = useCallback(
-    (input: { identifier: string; password: string }) =>
+    (input: {
+      identifier: string
+      password: string
+      captcha?: boolean
+      captchaToken?: string
+    }) =>
       run(async () => {
         pendingCodes.current = []
         apply(await client.signInWithPassword(input))

@@ -30,6 +30,7 @@ const (
 	RLInviteRedeem          = "invite_redeem"
 	RLAPIKeyCreate          = "api_key_create"
 	RLPasswordLogin         = "password_login"
+	RLPasswordLoginFailed   = "password_login_failed"
 	RLStepUpPassword        = "step_up_password"
 	RLPasswordlessStart     = "passwordless_start"
 	RLPasswordlessConfirm   = "passwordless_confirm"
@@ -135,6 +136,7 @@ const (
 var buckets = map[string]Limit{
 	// They check a secret.
 	RLPasswordLogin:         {Limit: 20, Window: time.Hour},
+	RLPasswordLoginFailed:   {Limit: 1000, Window: 15 * time.Minute},
 	RLStepUpPassword:        {Limit: 20, Window: time.Hour},
 	RLPasswordResetConfirm:  {Limit: 10, Window: 10 * time.Minute},
 	RLPasswordlessConfirm:   {Limit: 10, Window: 10 * time.Minute},

@@ -61,7 +61,7 @@ func (s *Engine) Register(ctx context.Context, in authflow.RegisterInput) (authf
 	if err := s.requireRegistrationAgreements(agreements); err != nil {
 		return authflow.RegisterOutcome{}, err
 	}
-	if err := s.ValidatePassword(in.Password, username, identifier); err != nil {
+	if err := s.ValidatePasswordContext(ctx, in.Password, username, identifier); err != nil {
 		return authflow.RegisterOutcome{}, err
 	}
 	if _, err := s.ValidateUsernameForRegistration(ctx, username); err != nil {

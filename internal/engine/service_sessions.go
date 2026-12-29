@@ -114,8 +114,9 @@ func (s *Engine) ExchangeRefreshToken(ctx context.Context, refreshToken string, 
 		mfaRequired:        cur.MfaRequired,
 		hasMfaSettings:     cur.HasMfaSettings,
 		factorMethods:      cur.FactorMethods,
-		hasPasskey:         cur.HasPasskey,
-		hasGroupRoles:      cur.HasGroupRoles,
+		hasPasskey:            cur.HasPasskey,
+		hasGroupRoles:         cur.HasGroupRoles,
+		passwordResetRequired: cur.PasswordResetRequired,
 	})
 	if err != nil {
 		return "", authflow.IssuedSession{}, err
@@ -218,8 +219,9 @@ func (s *Engine) exchangeDemotedRefreshToken(ctx context.Context, refreshToken s
 		mfaRequired:        prev.MfaRequired,
 		hasMfaSettings:     prev.HasMfaSettings,
 		factorMethods:      prev.FactorMethods,
-		hasPasskey:         prev.HasPasskey,
-		hasGroupRoles:      prev.HasGroupRoles,
+		hasPasskey:            prev.HasPasskey,
+		hasGroupRoles:         prev.HasGroupRoles,
+		passwordResetRequired: prev.PasswordResetRequired,
 	})
 	if err != nil {
 		return "", authflow.IssuedSession{}, err
@@ -267,8 +269,9 @@ type refreshSessionSnapshot struct {
 	mfaRequired        bool
 	hasMfaSettings     bool
 	factorMethods      []string
-	hasPasskey         bool
-	hasGroupRoles      bool
+	hasPasskey            bool
+	hasGroupRoles         bool
+	passwordResetRequired bool
 }
 
 // issueSessionAccessToken runs the identity gates for an EXISTING session and mints
@@ -281,6 +284,9 @@ type refreshSessionSnapshot struct {
 // (no group roles) mint with 0 additional DB queries and group members need at
 // most 1 UserGroupRoles read for both MFA policy and display root_role.
 func (s *Engine) issueSessionAccessToken(ctx context.Context, snap refreshSessionSnapshot) (string, time.Time, error) {
+	if snap.passwordResetRequired && hasAuthMethod(snap.authMethods, "pwd") {
+		return "", time.Time{}, errmodel.E(errmodel.CodeSessionRevoked)
+	}
 	u := &db.User{
 		ID:          snap.userID,
 		TenantID:    snap.tenantID,
