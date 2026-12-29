@@ -42,7 +42,7 @@ func (s *Service) handlePasswordLoginPOST(w http.ResponseWriter, r *http.Request
 			s.rl.Refund(r.Context(), ratelimit.RLPasswordLoginFailed, failKey, probe)
 			priorFailures = probe.Limit - probe.Remaining - 1
 		}
-		if priorFailures >= passwordLoginCaptchaThreshold {
+		if !probe.Allowed || priorFailures >= passwordLoginCaptchaThreshold {
 			if strings.TrimSpace(req.CaptchaToken) == "" {
 				s.fail(w, errmodel.CodeCaptchaRequired)
 				return
