@@ -60,9 +60,10 @@ func (s *Service) handlePasswordLoginPOST(w http.ResponseWriter, r *http.Request
 		s.writeError(w, err)
 		return
 	}
-	if out.Kind == authflow.LoginRejected && errors.Is(out.Reason, errmodel.ErrInvalidCredentials) && s.rl != nil {
+	if out.Kind == authflow.LoginRejected && (errors.Is(out.Reason, errmodel.ErrInvalidCredentials) || out.CountIPFailure) && s.rl != nil {
 		// Record every failed login in the sliding 15m window (including
-		// post-threshold failures) and never reset on success, so neither
+		// post-threshold failures and wrong-password attempts against
+		// forced-reset accounts) and never reset on success, so neither
 		// waiting out older timestamps nor alternating with a burner account
 		// bypasses adaptive CAPTCHA.
 		_ = s.rl.Allow(r.Context(), ratelimit.RLPasswordLoginFailed, failKey)

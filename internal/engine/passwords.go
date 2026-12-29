@@ -19,11 +19,23 @@ import (
 // emailless accounts to support).
 var errForcedPasswordReset = errors.New("forced_password_reset_required")
 
+// errForcedPasswordResetWrongPassword signals that a live flagged account
+// attempted password login without proving its current password (either a
+// wrong password or an unverifiable legacy-reset-required hash). Per owner
+// decision (2026-12-28), PasswordLogin still returns the forced-reset response
+// and dispatches the cooldown-limited reset email, while counting the attempt
+// toward per-IP failure rate limiting / adaptive CAPTCHA.
+var errForcedPasswordResetWrongPassword = errors.New("forced_password_reset_wrong_password")
+
 // authenticatePassword is the credential half of a password login once the
 // user row is resolved: the stored hash (with the bcrypt import rehash to
 // Argon2id), with its credential version captured before checking the hash,
-// then the account gate, so only the account's own password shows its state.
-// It mints nothing — PasswordLogin issues the session from its outcome.
+// then the account gate. For live accounts flagged as requiring a password
+// reset, any password attempt routes into the forced-reset flow (tracking
+// wrong passwords separately for per-IP failure counting), while banned or
+// soft-deleted accounts never leak state or send reset mail on a wrong
+// password. It mints nothing — PasswordLogin issues the session from its
+// outcome.
 func (s *Engine) authenticatePassword(ctx context.Context, u *db.User, pass string) (int64, error) {
 	if u == nil {
 		return 0, authflow.ErrProofUnverifiable
@@ -33,14 +45,33 @@ func (s *Engine) authenticatePassword(ctx context.Context, u *db.User, pass stri
 		return 0, err
 	}
 	hash, algo, resetRequired, err := s.verifyStoredPassword(ctx, u.ID, pass)
+	if errors.Is(err, password.ErrBusy) {
+		return 0, err
+	}
+	if resetRequired || errors.Is(err, errmodel.ErrPasswordResetRequired) {
+		if err == nil {
+			if accessErr := s.ensureLoginProofAccess(ctx, u); accessErr != nil {
+				return 0, accessErr
+			}
+			return 0, errForcedPasswordReset
+		}
+		if errors.Is(err, authflow.ErrProofMismatch) || errors.Is(err, errmodel.ErrPasswordResetRequired) {
+			// Only live active accounts (not banned and not soft-deleted)
+			// trigger the forced-reset flow without proving the password;
+			// banned or deleted accounts return a generic mismatch so their
+			// state is never leaked and no reset email is dispatched.
+			if s.ensureUserAccess(ctx, u) != nil {
+				return 0, authflow.ErrProofMismatch
+			}
+			return 0, errForcedPasswordResetWrongPassword
+		}
+		return 0, err
+	}
 	if err != nil {
 		return 0, err
 	}
 	if err := s.ensureLoginProofAccess(ctx, u); err != nil {
 		return 0, err
-	}
-	if resetRequired {
-		return 0, errForcedPasswordReset
 	}
 	s.rehashPassword(ctx, u.ID, hash, algo, pass)
 	return version.CredentialVersion, nil

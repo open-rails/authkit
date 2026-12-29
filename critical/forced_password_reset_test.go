@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit"
 	"github.com/open-rails/authkit/adapters/captcha"
 	"github.com/open-rails/authkit/authtest"
@@ -55,7 +56,18 @@ func TestForcedPasswordResetFlow(t *testing.T) {
 	_, err = f.auth.Users().Delete(t.Context(), iam.SystemIdentity(), []string{softDeleted.ID})
 	noError(t, err)
 
-	// 4. Passwordless account (email-only / wallet-only) — must never be flagged.
+	// 4. Banned passworded account — must NOT leak ban/reset state or send email
+	// when someone submits a wrong password.
+	bannedFlagged, err := f.auth.Users().Create(t.Context(), iam.NewUser{
+		Email:         "banned-flagged@example.com",
+		Username:      "bannedflagged",
+		Password:      authtest.Password,
+		EmailVerified: true,
+	})
+	noError(t, err)
+	noError(t, f.auth.Users().Ban(t.Context(), iam.SystemIdentity(), bannedFlagged.ID, iam.Ban{}))
+
+	// 5. Passwordless account (email-only / wallet-only) — must never be flagged.
 	passwordless, err := f.auth.Users().Create(t.Context(), iam.NewUser{
 		Email:         "passwordless-only@example.com",
 		Username:      "passwordlessonly",
@@ -68,12 +80,16 @@ func TestForcedPasswordResetFlow(t *testing.T) {
 		t.Fatal("non-system caller should not be allowed to run RequirePasswordResetForAll")
 	}
 
-	// Bulk flag every passworded account (including soft-deleted) and end active password sessions.
+	// Bulk flag every passworded account (including soft-deleted & banned) and end active password sessions.
 	flagged, err := f.auth.Users().RequirePasswordResetForAll(t.Context(), iam.SystemIdentity())
 	noError(t, err)
-	if flagged < 3 {
-		t.Fatalf("expected at least 3 flagged passworded accounts (including soft-deleted), got %d", flagged)
+	if flagged < 4 {
+		t.Fatalf("expected at least 4 flagged passworded accounts (including soft-deleted and banned), got %d", flagged)
 	}
+
+	// 6. Unflagged active account created after bulk reset — wrong password must
+	// still return generic invalid_credentials and zero emails.
+	unflagged := f.user(t)
 
 	// Existing password session's refresh token must immediately fail.
 	f.call(t, "POST", "/token", "", map[string]string{
@@ -88,19 +104,54 @@ func TestForcedPasswordResetFlow(t *testing.T) {
 		t.Fatalf("expected 0 live password sessions after RequirePasswordResetForAll, got %d", len(live))
 	}
 
-	// Wrong password on flagged account -> invalid_credentials and NO reset email dispatched.
+	// Unflagged account + wrong password -> generic invalid_credentials, 0 emails.
 	f.call(t, "POST", "/password/login", "", map[string]string{
-		"identifier": withEmail.Email,
+		"identifier": unflagged.Email,
 		"password":   "wrong-password-123",
 	}).want(t, http.StatusUnauthorized, "invalid_credentials")
-	if msgs := f.out.Messages(iam.MessagePasswordReset, withEmail.Email); len(msgs) != 0 {
-		t.Fatalf("wrong password should not dispatch reset email; got %d", len(msgs))
+	if msgs := f.out.Messages(iam.MessagePasswordReset, unflagged.Email); len(msgs) != 0 {
+		t.Fatalf("unflagged wrong password should not dispatch reset email; got %d", len(msgs))
 	}
 
-	// Correct password on flagged account WITH email -> NOT signed in, dispatches normal reset email once.
+	// Banned + flagged + wrong password -> generic invalid_credentials, 0 emails.
+	f.call(t, "POST", "/password/login", "", map[string]string{
+		"identifier": *bannedFlagged.Email,
+		"password":   "wrong-password-123",
+	}).want(t, http.StatusUnauthorized, "invalid_credentials")
+	if msgs := f.out.Messages(iam.MessagePasswordReset, *bannedFlagged.Email); len(msgs) != 0 {
+		t.Fatalf("banned flagged wrong password should not dispatch reset email; got %d", len(msgs))
+	}
+	// Banned + flagged + right password -> user_banned, 0 emails.
+	f.call(t, "POST", "/password/login", "", map[string]string{
+		"identifier": *bannedFlagged.Email,
+		"password":   authtest.Password,
+	}).want(t, http.StatusUnauthorized, "user_banned")
+	if msgs := f.out.Messages(iam.MessagePasswordReset, *bannedFlagged.Email); len(msgs) != 0 {
+		t.Fatalf("banned flagged right password should not dispatch reset email; got %d", len(msgs))
+	}
+
+	// Soft-deleted + flagged + wrong password -> generic invalid_credentials, 0 emails.
+	f.call(t, "POST", "/password/login", "", map[string]string{
+		"identifier": *softDeleted.Email,
+		"password":   "wrong-password-123",
+	}).want(t, http.StatusUnauthorized, "invalid_credentials")
+	if msgs := f.out.Messages(iam.MessagePasswordReset, *softDeleted.Email); len(msgs) != 0 {
+		t.Fatalf("soft-deleted flagged wrong password should not dispatch reset email; got %d", len(msgs))
+	}
+	// Soft-deleted + flagged + right password -> password_reset_required, 0 emails.
+	f.call(t, "POST", "/password/login", "", map[string]string{
+		"identifier": *softDeleted.Email,
+		"password":   authtest.Password,
+	}).want(t, http.StatusUnauthorized, "password_reset_required")
+	if msgs := f.out.Messages(iam.MessagePasswordReset, *softDeleted.Email); len(msgs) != 0 {
+		t.Fatalf("soft-deleted flagged right password should not dispatch reset email; got %d", len(msgs))
+	}
+
+	// Owner decision (2026-12-28): Wrong password on live flagged account WITH email
+	// -> NOT signed in, returns password_reset_email_sent, dispatches reset email once.
 	res := f.call(t, "POST", "/password/login", "", map[string]string{
 		"identifier": withEmail.Email,
-		"password":   withEmail.Password,
+		"password":   "wrong-password-123",
 	})
 	res.want(t, http.StatusUnauthorized, "password_reset_email_sent")
 	if !strings.Contains(string(res.body), "For your security, please choose a new password. We've sent you an email.") {
@@ -114,16 +165,53 @@ func TestForcedPasswordResetFlow(t *testing.T) {
 		t.Fatalf("expected exactly 1 password reset email, got %d", len(resetMsgs))
 	}
 
-	// Immediate retry respects per-user email cooldown (no inbox bombing) while returning the same UX message.
+	// Verify 15-minute per-account email cooldown TTL was recorded in ephemeral_kv.
+	var cooldownSeconds float64
+	err = f.pool.QueryRow(t.Context(),
+		"SELECT EXTRACT(EPOCH FROM (expires_at - NOW())) FROM "+pgx.Identifier{f.schema, "ephemeral_kv"}.Sanitize()+" WHERE key = $1",
+		"forced_reset:email:"+withEmail.ID,
+	).Scan(&cooldownSeconds)
+	noError(t, err)
+	if cooldownSeconds < 14*60 || cooldownSeconds > 16*60 {
+		t.Fatalf("expected ~15m (900s) forced-reset email cooldown TTL, got %.1fs", cooldownSeconds)
+	}
+
+	// 2nd wrong-password attempt within 15 min returns password_reset_email_sent without sending a 2nd email.
+	f.call(t, "POST", "/password/login", "", map[string]string{
+		"identifier": withEmail.Email,
+		"password":   "another-wrong-password",
+	}).want(t, http.StatusUnauthorized, "password_reset_email_sent")
+	if got := len(f.out.Messages(iam.MessagePasswordReset, withEmail.Email)); got != 1 {
+		t.Fatalf("15m cooldown should suppress duplicate reset emails on wrong password; got %d", got)
+	}
+
+	// Correct password within 15 min also returns password_reset_email_sent without signing in or sending a 2nd email.
 	f.call(t, "POST", "/password/login", "", map[string]string{
 		"identifier": withEmail.Email,
 		"password":   withEmail.Password,
 	}).want(t, http.StatusUnauthorized, "password_reset_email_sent")
 	if got := len(f.out.Messages(iam.MessagePasswordReset, withEmail.Email)); got != 1 {
-		t.Fatalf("cooldown should suppress duplicate reset emails; got %d", got)
+		t.Fatalf("15m cooldown should suppress duplicate reset emails on correct password; got %d", got)
+	}
+	if live, err := f.auth.Sessions().List(t.Context(), withEmail.ID); err != nil || len(live) != 0 {
+		t.Fatalf("flagged login with right password must not create a session; live=%d err=%v", len(live), err)
 	}
 
-	// Correct password on flagged account WITHOUT email -> contact support message, zero emails sent.
+	// Flagged account WITHOUT email + wrong password -> contact support message, zero new emails sent.
+	beforeNoEmailMsgs := len(f.out.Messages(iam.MessagePasswordReset, ""))
+	noEmailWrongRes := f.call(t, "POST", "/password/login", "", map[string]string{
+		"identifier": noEmailUser.Username,
+		"password":   "wrong-password-123",
+	})
+	noEmailWrongRes.want(t, http.StatusUnauthorized, "password_reset_support_required")
+	if !strings.Contains(strings.ToLower(string(noEmailWrongRes.body)), "contact support") {
+		t.Fatalf("expected contact support message for emailless user on wrong password: %s", noEmailWrongRes.body)
+	}
+	if got := len(f.out.Messages(iam.MessagePasswordReset, "")); got != beforeNoEmailMsgs {
+		t.Fatalf("expected 0 new reset emails for emailless user, got %d (before=%d)", got, beforeNoEmailMsgs)
+	}
+
+	// Flagged account WITHOUT email + correct password -> contact support message, zero new emails sent.
 	noEmailRes := f.call(t, "POST", "/password/login", "", map[string]string{
 		"identifier": noEmailUser.Username,
 		"password":   authtest.Password,
@@ -131,6 +219,9 @@ func TestForcedPasswordResetFlow(t *testing.T) {
 	noEmailRes.want(t, http.StatusUnauthorized, "password_reset_support_required")
 	if !strings.Contains(strings.ToLower(string(noEmailRes.body)), "contact support") {
 		t.Fatalf("expected contact support message for emailless user: %s", noEmailRes.body)
+	}
+	if got := len(f.out.Messages(iam.MessagePasswordReset, "")); got != beforeNoEmailMsgs {
+		t.Fatalf("expected 0 new reset emails for emailless user on right password, got %d (before=%d)", got, beforeNoEmailMsgs)
 	}
 
 	// Extract reset token from the dispatched reset link fragment (#...&token=<token>).
@@ -231,17 +322,24 @@ func TestImportCarriesPasswordResetRequired(t *testing.T) {
 		t.Fatalf("expected 1 inserted user, got %+v", res)
 	}
 
-	// Wrong password gets generic invalid_credentials (no reset email).
+	// Owner decision (2026-12-28): Wrong password on live imported flagged
+	// account still triggers password_reset_email_sent and dispatches reset link.
 	f.call(t, "POST", "/password/login", "", map[string]string{
 		"identifier": email,
 		"password":   "wrong-pass-99",
-	}).want(t, http.StatusUnauthorized, "invalid_credentials")
+	}).want(t, http.StatusUnauthorized, "password_reset_email_sent")
+	if got := len(f.out.Messages(iam.MessagePasswordReset, email)); got != 1 {
+		t.Fatalf("expected 1 reset email on wrong password for imported flagged account, got %d", got)
+	}
 
-	// Right password triggers password_reset_email_sent and dispatches reset link.
+	// Right password within 15m cooldown returns password_reset_email_sent without sending a duplicate email.
 	f.call(t, "POST", "/password/login", "", map[string]string{
 		"identifier": email,
 		"password":   authtest.Password,
 	}).want(t, http.StatusUnauthorized, "password_reset_email_sent")
+	if got := len(f.out.Messages(iam.MessagePasswordReset, email)); got != 1 {
+		t.Fatalf("expected 15m cooldown to suppress duplicate reset email, got %d", got)
+	}
 
 	msg := f.out.Last(t, iam.MessagePasswordReset, email)
 	parsed, err := url.Parse(msg.Link)
@@ -430,4 +528,117 @@ func TestPasswordLoginAdaptiveCaptchaAfterIPFailures(t *testing.T) {
 		"identifier": u.Email,
 		"password":   u.Password,
 	}), u.ID)
+}
+
+func TestForcedPasswordResetWrongPasswordTriggersAdaptiveCaptcha(t *testing.T) {
+	t.Parallel()
+	siteverify := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch r.PostForm.Get("response") {
+		case "valid-token":
+			fmt.Fprint(w, `{"success":true,"hostname":"shop.example.com"}`)
+		default:
+			fmt.Fprint(w, `{"success":false}`)
+		}
+	}))
+	t.Cleanup(siteverify.Close)
+
+	verifier, err := captcha.New(captcha.Config{
+		Provider:  captcha.Turnstile,
+		SiteKey:   "site-key",
+		Secret:    "site-secret",
+		VerifyURL: siteverify.URL,
+		Hostnames: []string{"shop.example.com"},
+	})
+	noError(t, err)
+
+	f := newFixture(t,
+		behindProxy(map[string]config.RateLimit{
+			"password_login":        {Limit: 30, Window: time.Hour},
+			"password_login_failed": {Limit: 1000, Window: 15 * time.Minute},
+		}),
+		authtest.WithConfig(func(c *authkit.Config) {
+			config.Tune(c, func(tn *config.Tuning) { tn.NoRateLimits = false })
+		}),
+		authtest.WithDeps(func(d *authkit.Deps) { d.LoginCaptcha = verifier }),
+	)
+
+	flagged := f.user(t)
+	flagTrue := true
+	_, err = f.auth.Users().Update(t.Context(), iam.SystemIdentity(), flagged.ID, iam.UserUpdate{
+		PasswordResetRequired: &flagTrue,
+	})
+	noError(t, err)
+
+	// Also import an account with HashLegacyResetRequired to verify unverifiable
+	// legacy-reset-required hashes also trigger forced reset + count IP failures.
+	const legacyResetEmail = "legacy-crypt-reset@example.com"
+	res, err := f.auth.Imports().Users(t.Context(), []iam.ImportUser{{
+		ID:           "01960000-0000-7000-8000-000000000499",
+		Email:        legacyResetEmail,
+		Username:     "legacycryptreset",
+		PasswordHash: &iam.PasswordHash{Hash: "reset-required", Algo: iam.HashLegacyResetRequired},
+	}}, iam.ImportOptions{})
+	noError(t, err)
+	if res.Inserted != 1 {
+		t.Fatalf("expected 1 inserted legacy-reset-required user, got %+v", res)
+	}
+
+	// 5 wrong-password attempts against a flagged account from one IP return
+	// password_reset_email_sent (sending only 1 email due to 15m cooldown),
+	// AND each counts toward the per-IP failure counter.
+	attackerIP := "203.0.113.77"
+	for i := 1; i <= 5; i++ {
+		f.from(t, attackerIP, "/password/login", map[string]string{
+			"identifier": flagged.Email,
+			"password":   fmt.Sprintf("wrong-pass-%d", i),
+		}).want(t, http.StatusUnauthorized, "password_reset_email_sent")
+	}
+	if got := len(f.out.Messages(iam.MessagePasswordReset, flagged.Email)); got != 1 {
+		t.Fatalf("expected exactly 1 reset email across 5 attempts within 15m cooldown, got %d", got)
+	}
+
+	// 6th attempt from the same IP without captcha_token -> 400 captcha_required.
+	f.from(t, attackerIP, "/password/login", map[string]string{
+		"identifier": flagged.Email,
+		"password":   flagged.Password,
+	}).want(t, http.StatusBadRequest, "captcha_required")
+
+	// Valid captcha_token passes CAPTCHA and still returns password_reset_email_sent
+	// without dispatching an extra email during cooldown.
+	f.from(t, attackerIP, "/password/login", map[string]string{
+		"identifier":    flagged.Email,
+		"password":      "still-wrong",
+		"captcha_token": "valid-token",
+	}).want(t, http.StatusUnauthorized, "password_reset_email_sent")
+	if got := len(f.out.Messages(iam.MessagePasswordReset, flagged.Email)); got != 1 {
+		t.Fatalf("expected still 1 reset email during 15m cooldown, got %d", got)
+	}
+
+	// Correct-password attempts on a flagged account from a clean IP do NOT
+	// increment the wrong-password failure counter (no CAPTCHA after 5 retries).
+	legitIP := "203.0.113.88"
+	for range 6 {
+		f.from(t, legitIP, "/password/login", map[string]string{
+			"identifier": flagged.Email,
+			"password":   flagged.Password,
+		}).want(t, http.StatusUnauthorized, "password_reset_email_sent")
+	}
+
+	// HashLegacyResetRequired account on a clean IP also triggers forced reset
+	// email and counts toward IP failures (5 attempts -> 6th needs CAPTCHA).
+	legacyIP := "203.0.113.99"
+	for i := 1; i <= 5; i++ {
+		f.from(t, legacyIP, "/password/login", map[string]string{
+			"identifier": legacyResetEmail,
+			"password":   fmt.Sprintf("any-pass-%d", i),
+		}).want(t, http.StatusUnauthorized, "password_reset_email_sent")
+	}
+	if got := len(f.out.Messages(iam.MessagePasswordReset, legacyResetEmail)); got != 1 {
+		t.Fatalf("expected 1 reset email for legacy-reset-required user, got %d", got)
+	}
+	f.from(t, legacyIP, "/password/login", map[string]string{
+		"identifier": legacyResetEmail,
+		"password":   "attempt-6",
+	}).want(t, http.StatusBadRequest, "captcha_required")
 }
