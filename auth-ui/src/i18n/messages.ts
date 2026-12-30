@@ -155,6 +155,21 @@ export function createTranslator(
     const own = lookup(messages, key)
     return own === undefined ? undefined : interpolate(own, vars)
   }
+  // The wait is written in the language of the sentence that holds it.
+  const rateLimited = (vars: MessageVars, seconds: unknown) => {
+    const key = "errors.rate_limited_in"
+    const say = (from: typeof host, lang?: string) => {
+      const time = waitTime(seconds, lang)
+      return time && from(key, { ...vars, time })
+    }
+    const english =
+      messages.errors.rate_limited_in === en.errors.rate_limited_in
+    return (
+      say(host, language) ??
+      host("errors.rate_limited", vars) ??
+      say(translate, english ? "en" : language)
+    )
+  }
   return {
     messages,
     language,
@@ -167,16 +182,11 @@ export function createTranslator(
           error && typeof error === "object" && "metadata" in error
             ? (error as { metadata?: MessageVars }).metadata
             : undefined
-        const time =
-          code === "rate_limited"
-            ? waitTime(metadata?.retry_after_seconds, language)
-            : undefined
-        const all = { ...metadata, ...vars, ...(time && { time }) }
-        const message = time
-          ? (host("errors.rate_limited_in", all) ??
-            host("errors.rate_limited", all) ??
-            translate("errors.rate_limited_in", all))
-          : translate(`errors.${code}`, all)
+        const all = { ...metadata, ...vars }
+        const message =
+          (code === "rate_limited" &&
+            rateLimited(all, metadata?.retry_after_seconds)) ||
+          translate(`errors.${code}`, all)
         if (message) return message
       }
       return (
