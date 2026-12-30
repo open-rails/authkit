@@ -93,12 +93,17 @@ func (s *Service) rateLimitedByCaller(w http.ResponseWriter, r *http.Request, bu
 // limited spends one request of key's budget in bucket; once it is spent it
 // writes the 429 with Retry-After and the budget.
 func (s *Service) limited(w http.ResponseWriter, r *http.Request, bucket, key string) bool {
+	_, limited := s.spend(w, r, bucket, key)
+	return limited
+}
+
+func (s *Service) spend(w http.ResponseWriter, r *http.Request, bucket, key string) (ratelimit.Result, bool) {
 	result := s.rl.Allow(r.Context(), bucket, key)
 	if result.Allowed {
-		return false
+		return result, false
 	}
 	s.tooMany(w, ratelimit.Availability(bucket, result, time.Now()))
-	return true
+	return result, true
 }
 
 // addressKey is the client address a budget is kept for. Requests without

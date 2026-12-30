@@ -36,6 +36,7 @@ export const en = {
   },
   fields: {
     emailOrPhone: "Email or phone number",
+    usernameEmailOrPhone: "Username, email or phone number",
     email: "Email",
     emailPlaceholder: "you@example.com",
     phone: "Phone number",
@@ -49,6 +50,7 @@ export const en = {
   },
   validation: {
     emailOrPhoneRequired: "Enter your email or phone number",
+    usernameEmailOrPhoneRequired: "Enter your username, email or phone number",
     emailInvalid: "Enter a valid email address",
     phoneInvalid: "Enter a valid phone number, e.g. +1234567890",
     usernameRequired: "Username is required",
@@ -157,7 +159,7 @@ export const en = {
   resetPassword: {
     requestTitle: "Reset password",
     requestDescription:
-      "Enter your email or phone number and we'll send you a reset link.",
+      "Enter your username, email or phone number and we'll send you a reset link.",
     sendLink: "Send reset link",
     emailSentTitle: "Check your email",
     emailSentDescription:
@@ -490,6 +492,7 @@ export const en = {
   },
   errors: {
     ...AUTH_ERROR_MESSAGES,
+    rate_limited_in: "Too many attempts. Try again in {time}.",
     generic: "Something went wrong. Please try again.",
     network_error:
       "Couldn't reach the server. Check your connection and try again.",

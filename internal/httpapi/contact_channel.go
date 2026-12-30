@@ -16,7 +16,8 @@ import (
 // validator, normalizer, sender, engine calls and wire codes. Verification and
 // password reset have ONE route each and dispatch through contactChannelFor:
 // an identifier with "@" is an email, anything else is a phone number — the
-// rule passwordless login already applies (#312). A contact change names its
+// rule passwordless login already applies (#312); a reset also takes a
+// username. A contact change names its
 // channel (PUT /me/email, PUT /me/phone).
 type contactChannel struct {
 	validate        func(string) error
@@ -164,23 +165,35 @@ func (s *Service) handleVerifyConfirmPOST(w http.ResponseWriter, r *http.Request
 	s.writeAuthResult(w, r, out, authExtras{})
 }
 
-// POST /password/reset/request — {identifier}; always 202 for a well-formed
-// identifier (anti-enumeration: existence is never revealed).
+// POST /password/reset/request — {identifier}: an email address, an E.164
+// phone number, or a username, told apart as password sign-in does. Always 202
+// for a well-formed identifier (anti-enumeration: existence is never revealed).
 func (s *Service) handlePasswordResetRequestPOST(w http.ResponseWriter, r *http.Request) {
 	var req IdentifierRequest
 	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.Identifier) == "" {
 		accepted(w)
 		return
 	}
-	ch, id, ok := s.requireContactChannel(w, req.Identifier)
-	if !ok {
+	ua, ip := r.UserAgent(), s.requestIP(r)
+	identifier := strings.TrimSpace(req.Identifier)
+	if !strings.Contains(identifier, "@") && !strings.HasPrefix(identifier, "+") {
+		if err := s.svc.RequestPasswordResetByUsername(r.Context(), identifier, 0, &ip, &ua); err != nil {
+			s.writeError(w, err)
+			return
+		}
+		accepted(w)
+		return
+	}
+	ch, id, err := s.contactChannelFor(identifier)
+	if err != nil {
+		refundRoute(r)
+		s.writeError(w, err)
 		return
 	}
 	if !ch.senderAvailable() {
 		s.writeError(w, errmodel.E(ch.errUnavailable))
 		return
 	}
-	ua, ip := r.UserAgent(), s.requestIP(r)
 	if err := ch.requestPasswordReset(r.Context(), id, &ip, &ua); err != nil {
 		s.writeError(w, err)
 		return

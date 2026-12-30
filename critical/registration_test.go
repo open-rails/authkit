@@ -259,6 +259,17 @@ func TestCriticalRegistration(t *testing.T) {
 			signUp(i, password).want(t, http.StatusBadRequest, "password_too_common")
 		}
 		signUp(9, "Tr4il-Mix-Quokka").want(t, http.StatusAccepted, "")
+		// A refused password does not spend the sign-up budget; a sign-up does.
+		g := f.limitedTo(t, "register_create")
+		for i, want := range []int{http.StatusBadRequest, http.StatusAccepted, http.StatusTooManyRequests} {
+			password := "Tr4il-Mix-Quokka"
+			if i == 0 {
+				password = "changeme"
+			}
+			if r := g.call(t, "POST", "/register", "", map[string]string{"identifier": fmt.Sprintf("budget-%d@example.com", i), "username": fmt.Sprintf("budget%d", i), "password": password}); r.status != want {
+				t.Fatalf("sign-up %d answered %d, want %d: %s", i, r.status, want, r.body)
+			}
+		}
 		u := f.user(t)
 		session := f.signIn(t, u)
 		f.call(t, "PUT", "/me/password", session.AccessToken, map[string]string{"new_password": "Change-Me"}).want(t, http.StatusBadRequest, "password_too_common")

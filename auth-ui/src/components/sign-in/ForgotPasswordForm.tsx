@@ -86,7 +86,7 @@ export function ForgotPasswordForm({
         />
         {reset.error && <FormAlert>{describe(reset.error)}</FormAlert>}
         <TextField
-          label={t("fields.emailOrPhone")}
+          label={t("fields.usernameEmailOrPhone")}
           icon={Mail01Icon}
           name="identifier"
           type="text"
@@ -97,7 +97,7 @@ export function ForgotPasswordForm({
           autoFocus
           placeholder={t("fields.emailPlaceholder")}
           value={identifier}
-          error={missing ? t("validation.emailOrPhoneRequired") : null}
+          error={missing ? t("validation.usernameEmailOrPhoneRequired") : null}
           onChange={(e) => setIdentifier(e.target.value)}
         />
         <SubmitButton busy={reset.busy}>

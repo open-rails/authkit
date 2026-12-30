@@ -90,7 +90,7 @@ function Credentials({
   const { busy, error, state } = login
 
   const identifierError =
-    touched && !identifier.trim() ? t("validation.emailOrPhoneRequired") : null
+    touched && !identifier.trim() ? t("validation.usernameEmailOrPhoneRequired") : null
   const passwordError =
     touched && !password ? t("validation.passwordRequired") : null
   const resetRequired =
@@ -146,7 +146,7 @@ function Credentials({
           </FormAlert>
         )}
         <TextField
-          label={t("fields.emailOrPhone")}
+          label={t("fields.usernameEmailOrPhone")}
           icon={Mail01Icon}
           name="identifier"
           type="text"

@@ -115,6 +115,21 @@ function serverMessage(error: unknown): string | undefined {
   return error.message || undefined
 }
 
+function waitTime(seconds: unknown, language = "en"): string | undefined {
+  if (typeof seconds !== "number" || seconds <= 0) return undefined
+  const [value, unit] =
+    seconds <= 90
+      ? [seconds, "second"]
+      : seconds <= 90 * 60
+        ? [seconds / 60, "minute"]
+        : [seconds / 3600, "hour"]
+  return new Intl.NumberFormat(language, {
+    style: "unit",
+    unit,
+    unitDisplay: "long",
+  }).format(Math.ceil(value))
+}
+
 export function createTranslator(
   messages: AuthUiMessages,
   hostT?: AuthUiTranslate,
@@ -138,7 +153,14 @@ export function createTranslator(
           error && typeof error === "object" && "metadata" in error
             ? (error as { metadata?: MessageVars }).metadata
             : undefined
-        const message = translate(`errors.${code}`, { ...metadata, ...vars })
+        const time =
+          code === "rate_limited"
+            ? waitTime(metadata?.retry_after_seconds, language)
+            : undefined
+        const message = translate(
+          time ? "errors.rate_limited_in" : `errors.${code}`,
+          { ...metadata, ...vars, ...(time && { time }) }
+        )
         if (message) return message
       }
       return (

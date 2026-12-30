@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -276,11 +277,25 @@ func (s *Service) rateLimitedRoute(bucket string, next http.Handler) http.Handle
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.rateLimited(w, r, bucket) {
+		key := bucket + ":ip:" + s.addressKey(r)
+		spent, limited := s.spend(w, r, bucket, key)
+		if limited {
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), spentKey{}, func() {
+			s.rl.Refund(r.Context(), bucket, key, spent)
+		})))
 	})
+}
+
+type spentKey struct{}
+
+// refundRoute gives back what the route's bucket spent on r: input refused
+// before anything was looked up or sent must not start the bucket's cooldown.
+func refundRoute(r *http.Request) {
+	if refund, ok := r.Context().Value(spentKey{}).(func()); ok {
+		refund()
+	}
 }
 
 // mfaEnrollmentExemptPaths returns the distinct Path values of the routes tagged

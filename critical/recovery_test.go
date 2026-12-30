@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 
@@ -34,6 +35,15 @@ func TestCriticalRecovery(t *testing.T) {
 		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}).want(t, http.StatusUnauthorized, "invalid_credentials")
 		u.Password = changed
 		f.signIn(t, u)
+		// A username reaches the account's own address, and an unknown one is
+		// answered alike.
+		sent := len(f.out.Messages(iam.MessagePasswordReset, u.Email))
+		for _, name := range []string{strings.ToUpper(u.Username), "nobody-has-this-name"} {
+			f.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": name}).want(t, http.StatusAccepted, "")
+		}
+		if got := len(f.out.Messages(iam.MessagePasswordReset, u.Email)); got != sent+1 {
+			t.Fatalf("a reset by username sent %d links, want 1", got-sent)
+		}
 		phone := "+12025550177"
 		p, err := f.auth.Users().Create(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "smsresetperson", Password: authtest.Password})
 		noError(t, err)

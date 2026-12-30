@@ -35,6 +35,7 @@ export const es: AuthUiMessageBundle = {
   },
   fields: {
     emailOrPhone: "Correo o teléfono",
+    usernameEmailOrPhone: "Usuario, correo o teléfono",
     email: "Correo electrónico",
     emailPlaceholder: "tu@ejemplo.com",
     phone: "Número de teléfono",
@@ -49,6 +50,8 @@ export const es: AuthUiMessageBundle = {
   validation: {
     emailOrPhoneRequired:
       "Introduce tu correo electrónico o número de teléfono",
+    usernameEmailOrPhoneRequired:
+      "Introduce tu usuario, correo o número de teléfono",
     emailInvalid: "Ingresa un correo válido",
     phoneInvalid: "Ingresa un número de teléfono válido, p. ej. +1234567890",
     usernameRequired: "Nombre de usuario requerido",
@@ -162,7 +165,7 @@ export const es: AuthUiMessageBundle = {
     requestNewLink: "Solicitar un nuevo enlace",
     requestTitle: "Restablecer contraseña",
     requestDescription:
-      "Ingresa tu correo o número de teléfono y te enviaremos un enlace para restablecerla.",
+      "Ingresa tu usuario, correo o número de teléfono y te enviaremos un enlace para restablecerla.",
     sendLink: "Enviar enlace",
     emailSentTitle: "Revisa tu correo",
     emailSentDescription:
@@ -694,6 +697,7 @@ export const es: AuthUiMessageBundle = {
     provider_unavailable:
       "El proveedor de inicio de sesión no está disponible temporalmente. Inténtalo de nuevo en breve.",
     rate_limited: "Demasiados intentos. Inténtalo de nuevo más tarde.",
+    rate_limited_in: "Demasiados intentos. Inténtalo de nuevo en {time}.",
     remote_application_issuer_conflict:
       "Ese emisor ya pertenece a otra aplicación remota.",
     remote_application_not_found: "No se encontró la aplicación remota.",

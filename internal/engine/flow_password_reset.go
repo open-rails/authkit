@@ -63,6 +63,26 @@ func (s *Engine) RequestPasswordReset(ctx context.Context, email string, ttl tim
 	return nil
 }
 
+// RequestPasswordResetByUsername sends the reset link to the account's own
+// email address, or its phone when it has no email. An unknown username, or an
+// account no link can reach, is answered alike.
+func (s *Engine) RequestPasswordResetByUsername(ctx context.Context, username string, ttl time.Duration, ip *string, ua *string) error {
+	if s.email == nil && s.sms == nil {
+		return errEmailNotConfigured
+	}
+	u, err := s.getUserByUsername(ctx, username)
+	if err != nil || u == nil {
+		return nil
+	}
+	switch email, phone := deref(u.Email), deref(u.PhoneNumber); {
+	case email != "" && s.email != nil:
+		return s.RequestPasswordReset(ctx, email, ttl, ip, ua)
+	case phone != "" && s.sms != nil:
+		return s.RequestPhonePasswordReset(ctx, phone, ttl, ip, ua)
+	}
+	return nil
+}
+
 // ConfirmPasswordReset verifies token and sets a new password.
 func (s *Engine) ConfirmPasswordReset(ctx context.Context, token, newPassword string) (string, error) {
 	tokenHash := secret.Hash(token)
