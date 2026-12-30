@@ -173,6 +173,9 @@ export const es: AuthUiMessageBundle = {
     smsSentTitle: "Revisa tus mensajes",
     smsSentDescription:
       "Te enviamos instrucciones para restablecer la contraseña a tu teléfono por SMS. Sigue el enlace para establecer una nueva contraseña.",
+    linkSentTitle: "Revisa tu correo o tu teléfono",
+    linkSentDescription:
+      "Si este usuario tiene una cuenta, enviamos un enlace para restablecer la contraseña a su correo o número de teléfono.",
     title: "Restablecer contraseña",
     instructions:
       "Ingresa el código de verificación enviado a tu correo o teléfono, luego elige una nueva contraseña.",

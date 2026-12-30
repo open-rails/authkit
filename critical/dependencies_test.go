@@ -165,6 +165,10 @@ func criticalDependencyBoundaries(t *testing.T) {
 			t.Fatal("public probes concealed external sender failures")
 		}
 		f.call(t, "POST", "/passwordless/start", "", map[string]string{"identifier": u.Email, "mode": "login"}).want(t, 503, "email_unavailable")
+		// The outage must not tell a username that exists from one that does not.
+		for _, name := range []string{u.Username, "nobody-has-this-name"} {
+			f.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": name}).want(t, 503, "email_unavailable")
+		}
 		if len(f.out.Messages(iam.MessageVerification, u.Email)) != 0 {
 			t.Fatal("unavailable sender claimed delivery")
 		}

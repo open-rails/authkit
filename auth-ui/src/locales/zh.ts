@@ -165,6 +165,9 @@ export const zh: AuthUiMessageBundle = {
     smsSentTitle: "请查看您的短信",
     smsSentDescription:
       "我们已通过短信向您的手机发送了密码重置说明。请点击链接设置新密码。",
+    linkSentTitle: "请查看邮箱或手机",
+    linkSentDescription:
+      "如果该用户名对应一个账户，我们已将重置链接发送到该账户的邮箱或手机号。",
     title: "重置密码",
     instructions: "输入发送到您邮箱或手机的验证码，然后设置新密码。",
     submit: "重置密码",

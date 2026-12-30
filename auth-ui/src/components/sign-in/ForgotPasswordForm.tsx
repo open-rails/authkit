@@ -42,22 +42,15 @@ export function ForgotPasswordForm({
   )
 
   if (reset.state.step === "sent") {
-    const phone = identifierKind(reset.state.identifier) === "phone"
+    const kind = identifierKind(reset.state.identifier)
+    const sent = kind === "phone" ? "sms" : kind === "email" ? "email" : "link"
     return (
       <AuthUiRoot className={className}>
         <div className="flex flex-col gap-5" role="status">
           <StepHeader
             icon={MailSend01Icon}
-            title={
-              phone
-                ? t("resetPassword.smsSentTitle")
-                : t("resetPassword.emailSentTitle")
-            }
-            description={
-              phone
-                ? t("resetPassword.smsSentDescription")
-                : t("resetPassword.emailSentDescription")
-            }
+            title={t(`resetPassword.${sent}SentTitle`)}
+            description={t(`resetPassword.${sent}SentDescription`)}
           />
           {back}
         </div>

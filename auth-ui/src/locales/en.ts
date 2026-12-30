@@ -167,6 +167,9 @@ export const en = {
     smsSentTitle: "Check your messages",
     smsSentDescription:
       "We sent password reset instructions to your phone via SMS. Follow the link to set a new password.",
+    linkSentTitle: "Check your email or phone",
+    linkSentDescription:
+      "If this username has an account, we sent a reset link to its email address or phone number.",
     title: "Reset password",
     instructions: "Choose a new password for your account.",
     submit: "Reset password",

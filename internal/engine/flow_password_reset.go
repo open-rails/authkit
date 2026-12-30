@@ -32,6 +32,10 @@ func (s *Engine) RequestPasswordReset(ctx context.Context, email string, ttl tim
 	if err != nil || u == nil {
 		return nil
 	}
+	return s.emailPasswordReset(ctx, u, email, ttl, ip, ua)
+}
+
+func (s *Engine) emailPasswordReset(ctx context.Context, u *db.User, email string, ttl time.Duration, ip *string, ua *string) error {
 	if err := s.ensureUserAccess(ctx, u); err != nil {
 		return resetGateError(err)
 	}
@@ -64,21 +68,29 @@ func (s *Engine) RequestPasswordReset(ctx context.Context, email string, ttl tim
 }
 
 // RequestPasswordResetByUsername sends the reset link to the account's own
-// email address, or its phone when it has no email. An unknown username, or an
-// account no link can reach, is answered alike.
+// address, a proven one first. Past the sender check every answer is alike.
 func (s *Engine) RequestPasswordResetByUsername(ctx context.Context, username string, ttl time.Duration, ip *string, ua *string) error {
-	if s.email == nil && s.sms == nil {
-		return errEmailNotConfigured
+	if !s.EmailAvailable() && !s.SMSAvailable() {
+		return errmodel.ErrEmailUnavailable
 	}
 	u, err := s.getUserByUsername(ctx, username)
 	if err != nil || u == nil {
 		return nil
 	}
-	switch email, phone := deref(u.Email), deref(u.PhoneNumber); {
-	case email != "" && s.email != nil:
-		return s.RequestPasswordReset(ctx, email, ttl, ip, ua)
-	case phone != "" && s.sms != nil:
-		return s.RequestPhonePasswordReset(ctx, phone, ttl, ip, ua)
+	// A quota of its own: a public name must not spend its owner's.
+	if !s.admitCode(ctx, ratelimit.RLPasswordResetRequestIdentifier, u.ID) {
+		return nil
+	}
+	email, phone := deref(u.Email), deref(u.PhoneNumber)
+	byEmail, bySMS := email != "" && s.EmailAvailable(), phone != "" && s.SMSAvailable()
+	switch {
+	case byEmail && (u.EmailVerified || !bySMS || !u.PhoneVerified):
+		err = s.emailPasswordReset(ctx, u, email, ttl, ip, ua)
+	case bySMS:
+		err = s.textPasswordReset(ctx, u, phone, ttl, ip, ua)
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "authkit: password reset by username not sent", "user_id", u.ID, "error", err)
 	}
 	return nil
 }
@@ -190,6 +202,10 @@ func (s *Engine) RequestPhonePasswordReset(ctx context.Context, phone string, tt
 	if err != nil || u == nil {
 		return nil // Don't reveal if phone exists
 	}
+	return s.textPasswordReset(ctx, u, phone, ttl, ip, ua)
+}
+
+func (s *Engine) textPasswordReset(ctx context.Context, u *db.User, phone string, ttl time.Duration, ip *string, ua *string) error {
 	if err := s.ensureUserAccess(ctx, u); err != nil {
 		return resetGateError(err)
 	}

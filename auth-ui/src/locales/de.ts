@@ -177,6 +177,9 @@ export const de: AuthUiMessageBundle = {
     smsSentTitle: "Überprüfen Sie Ihre Nachrichten",
     smsSentDescription:
       "Wir haben Ihnen per SMS Anweisungen zum Zurücksetzen des Passworts an Ihr Telefon gesendet. Folgen Sie dem Link, um ein neues Passwort festzulegen.",
+    linkSentTitle: "Überprüfen Sie Ihre E-Mail oder Ihr Telefon",
+    linkSentDescription:
+      "Wenn zu diesem Benutzernamen ein Konto besteht, haben wir einen Link zum Zurücksetzen an dessen E-Mail-Adresse oder Telefonnummer gesendet.",
     title: "Passwort zurücksetzen",
     instructions:
       "Geben Sie den an Ihre E-Mail oder Ihr Telefon gesendeten Bestätigungscode ein und wählen Sie dann ein neues Passwort.",

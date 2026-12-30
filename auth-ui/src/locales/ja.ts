@@ -171,6 +171,9 @@ export const ja: AuthUiMessageBundle = {
     smsSentTitle: "メッセージを確認してください",
     smsSentDescription:
       "パスワードリセットの手順をSMSでお送りしました。リンクから新しいパスワードを設定してください。",
+    linkSentTitle: "メールまたは電話を確認してください",
+    linkSentDescription:
+      "このユーザー名のアカウントが存在する場合、登録済みのメールアドレスまたは電話番号にリセット用のリンクをお送りしました。",
     title: "パスワードをリセット",
     instructions: "アカウントの新しいパスワードを設定してください。",
     submit: "パスワードをリセット",

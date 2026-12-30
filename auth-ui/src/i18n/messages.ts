@@ -68,7 +68,13 @@ export function resolveMessages(
 ): AuthUiMessages {
   const list = bundles ? (Array.isArray(bundles) ? bundles : [bundles]) : []
   let tree = en as unknown as Tree
-  for (const bundle of list) tree = mergeInto(tree, bundle as Tree)
+  for (const bundle of list) {
+    tree = mergeInto(tree, bundle as Tree)
+    const { rate_limited, rate_limited_in } = bundle.errors ?? {}
+    // A host's own words win over ours in another language.
+    if (rate_limited && !rate_limited_in)
+      tree = mergeInto(tree, { errors: { rate_limited_in: rate_limited } })
+  }
   return tree as unknown as AuthUiMessages
 }
 
@@ -115,19 +121,23 @@ function serverMessage(error: unknown): string | undefined {
   return error.message || undefined
 }
 
-function waitTime(seconds: unknown, language = "en"): string | undefined {
-  if (typeof seconds !== "number" || seconds <= 0) return undefined
+function waitTime(seconds: unknown, language?: string): string | undefined {
+  if (typeof seconds !== "number" || seconds <= 0 || !language) return undefined
   const [value, unit] =
     seconds <= 90
       ? [seconds, "second"]
       : seconds <= 90 * 60
         ? [seconds / 60, "minute"]
         : [seconds / 3600, "hour"]
-  return new Intl.NumberFormat(language, {
-    style: "unit",
-    unit,
-    unitDisplay: "long",
-  }).format(Math.ceil(value))
+  try {
+    return new Intl.NumberFormat(language.replace("_", "-"), {
+      style: "unit",
+      unit,
+      unitDisplay: "long",
+    }).format(Math.ceil(value))
+  } catch {
+    return undefined // not a language tag
+  }
 }
 
 export function createTranslator(
@@ -135,9 +145,13 @@ export function createTranslator(
   hostT?: AuthUiTranslate,
   language?: string
 ): Translator {
-  const translate = (key: string, vars?: MessageVars): string | undefined => {
+  const host = (key: string, vars?: MessageVars): string | undefined => {
     const hosted = hostT?.(key, vars)
-    if (hosted && hosted !== key) return hosted
+    return hosted && hosted !== key ? hosted : undefined
+  }
+  const translate = (key: string, vars?: MessageVars): string | undefined => {
+    const hosted = host(key, vars)
+    if (hosted) return hosted
     const own = lookup(messages, key)
     return own === undefined ? undefined : interpolate(own, vars)
   }
@@ -157,10 +171,12 @@ export function createTranslator(
           code === "rate_limited"
             ? waitTime(metadata?.retry_after_seconds, language)
             : undefined
-        const message = translate(
-          time ? "errors.rate_limited_in" : `errors.${code}`,
-          { ...metadata, ...vars, ...(time && { time }) }
-        )
+        const all = { ...metadata, ...vars, ...(time && { time }) }
+        const message = time
+          ? (host("errors.rate_limited_in", all) ??
+            host("errors.rate_limited", all) ??
+            translate("errors.rate_limited_in", all))
+          : translate(`errors.${code}`, all)
         if (message) return message
       }
       return (

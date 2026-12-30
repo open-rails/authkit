@@ -9,6 +9,7 @@ import (
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/contact"
 	"github.com/open-rails/authkit/internal/errmodel"
+	"github.com/open-rails/authkit/internal/naming"
 	"github.com/open-rails/authkit/verify"
 )
 
@@ -16,9 +17,8 @@ import (
 // validator, normalizer, sender, engine calls and wire codes. Verification and
 // password reset have ONE route each and dispatch through contactChannelFor:
 // an identifier with "@" is an email, anything else is a phone number — the
-// rule passwordless login already applies (#312); a reset also takes a
-// username. A contact change names its
-// channel (PUT /me/email, PUT /me/phone).
+// rule passwordless login already applies (#312). A reset takes a username
+// first. A contact change names its channel (PUT /me/email, PUT /me/phone).
 type contactChannel struct {
 	validate        func(string) error
 	normalize       func(string) string
@@ -165,9 +165,9 @@ func (s *Service) handleVerifyConfirmPOST(w http.ResponseWriter, r *http.Request
 	s.writeAuthResult(w, r, out, authExtras{})
 }
 
-// POST /password/reset/request — {identifier}: an email address, an E.164
-// phone number, or a username, told apart as password sign-in does. Always 202
-// for a well-formed identifier (anti-enumeration: existence is never revealed).
+// POST /password/reset/request — {identifier}: a username, an email address or
+// an E.164 phone number. Always 202 for a well-formed one: existence is never
+// revealed.
 func (s *Service) handlePasswordResetRequestPOST(w http.ResponseWriter, r *http.Request) {
 	var req IdentifierRequest
 	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.Identifier) == "" {
@@ -176,7 +176,7 @@ func (s *Service) handlePasswordResetRequestPOST(w http.ResponseWriter, r *http.
 	}
 	ua, ip := r.UserAgent(), s.requestIP(r)
 	identifier := strings.TrimSpace(req.Identifier)
-	if !strings.Contains(identifier, "@") && !strings.HasPrefix(identifier, "+") {
+	if naming.ValidateImport(identifier) == nil {
 		if err := s.svc.RequestPasswordResetByUsername(r.Context(), identifier, 0, &ip, &ua); err != nil {
 			s.writeError(w, err)
 			return
@@ -187,6 +187,9 @@ func (s *Service) handlePasswordResetRequestPOST(w http.ResponseWriter, r *http.
 	ch, id, err := s.contactChannelFor(identifier)
 	if err != nil {
 		refundRoute(r)
+		if !strings.ContainsAny(identifier[:1], "+0123456789") && !strings.Contains(identifier, "@") {
+			err = errmodel.ErrInvalidIdentifier // a mistyped name, not a phone number
+		}
 		s.writeError(w, err)
 		return
 	}

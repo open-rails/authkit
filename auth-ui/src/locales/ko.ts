@@ -169,6 +169,9 @@ export const ko: AuthUiMessageBundle = {
     smsSentTitle: "메시지를 확인하세요",
     smsSentDescription:
       "SMS로 휴대폰에 비밀번호 재설정 안내를 보냈습니다. 링크를 눌러 새 비밀번호를 설정하세요.",
+    linkSentTitle: "이메일 또는 휴대폰을 확인하세요",
+    linkSentDescription:
+      "이 사용자명의 계정이 있으면 계정의 이메일 또는 전화번호로 재설정 링크를 보냈습니다.",
     title: "비밀번호 재설정",
     instructions:
       "이메일 또는 휴대폰으로 전송된 인증 코드를 입력한 후 새 비밀번호를 설정하세요.",
@@ -642,10 +645,12 @@ export const ko: AuthUiMessageBundle = {
       "비밀번호에 사용자 이름이나 이메일을 포함할 수 없습니다.",
     password_reset_email_sent:
       "보안을 위해 새 비밀번호를 선택해 주세요. 이메일을 보내드렸습니다.",
-    password_reset_required: "로그인하기 전에 비밀번호를 재설정해야 합니다.",
+    password_reset_required:
+      "로그인하기 전에 비밀번호를 재설정해야 합니다.",
     password_reset_support_required:
       "보안을 위해 로그인 전에 비밀번호를 재설정해야 하지만, 계정에 등록된 이메일 주소가 없습니다. 고객 지원팀에 문의해 주세요.",
-    password_reused: "현재 비밀번호와 다른 새 비밀번호를 선택해 주세요.",
+    password_reused:
+      "현재 비밀번호와 다른 새 비밀번호를 선택해 주세요.",
     password_too_common:
       "너무 흔한 비밀번호입니다. 추측하기 어려운 비밀번호를 선택하세요.",
     password_too_long: "비밀번호가 너무 깁니다.",
