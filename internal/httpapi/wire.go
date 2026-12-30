@@ -46,6 +46,9 @@ type TokenRefreshRequest struct {
 type PasswordLoginRequest struct {
 	Identifier string `json:"identifier"` // email, phone number or username
 	Password   string `json:"password"`
+	// CaptchaToken is required after repeated failed password logins from the
+	// same IP address when capabilities name a captcha.
+	CaptchaToken string `json:"captcha_token,omitempty"`
 }
 
 type TokenRequest struct {
@@ -357,11 +360,12 @@ type TenantRenameRequest struct {
 // AdminUserUpdateRequest is PATCH /admin/users/{user_id}: an absent field is
 // unchanged.
 type AdminUserUpdateRequest struct {
-	Email             *string `json:"email"`
-	PhoneNumber       *string `json:"phone_number"`
-	Username          *string `json:"username"`
-	PreferredLanguage *string `json:"preferred_language"`
-	MFARequired       *bool   `json:"mfa_required"`
+	Email                 *string `json:"email"`
+	PhoneNumber           *string `json:"phone_number"`
+	Username              *string `json:"username"`
+	PreferredLanguage     *string `json:"preferred_language"`
+	MFARequired           *bool   `json:"mfa_required"`
+	PasswordResetRequired *bool   `json:"password_reset_required"`
 }
 
 // MemberListQuery filters a group's members; kind and role repeat, user_id
@@ -495,6 +499,10 @@ type Capabilities struct {
 	// Captcha is the bot challenge /passwordless/start and /register
 	// require (Deps.Captcha); null when none.
 	Captcha *iam.CaptchaWidget `json:"captcha"`
+	// LoginCaptcha is the adaptive bot challenge /password/login requires only
+	// after repeated failures from an IP (Deps.LoginCaptcha, or Deps.Captcha);
+	// null when none.
+	LoginCaptcha *iam.CaptchaWidget `json:"login_captcha,omitempty"`
 	// DPoP is "required": every sign-in proves a DPoP key (RFC 9449).
 	DPoP  string     `json:"dpop"`
 	Paths MountPaths `json:"paths"`

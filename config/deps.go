@@ -81,6 +81,12 @@ type Deps struct {
 	// texts or emails a code to an address it names (/passwordless/start,
 	// /register): adapters/captcha.New. Nil asks for none.
 	Captcha CaptchaVerifier
+	// LoginCaptcha checks the adaptive bot challenge asked on /password/login
+	// only after repeated failed logins from the same IP address (5 failures
+	// within 15 minutes). Leaving Captcha nil while setting LoginCaptcha keeps
+	// normal login, registration, and passwordless flows completely
+	// CAPTCHA-free. When nil, /password/login falls back to Captcha.
+	LoginCaptcha CaptchaVerifier
 
 	// Entitlements returns the names of users' active entitlements (billing
 	// tiers), keyed by user id; ids without any are absent. Admin views show
@@ -130,6 +136,11 @@ type Deps struct {
 	// NameAdmission is the host's side-effect-free username policy for
 	// account creation and renames; an error refuses the name.
 	NameAdmission func(context.Context, iam.NameAdmissionRequest) error
+
+	// PasswordBreachChecker reports whether a candidate password appears in a
+	// known breach corpus (e.g., authkit.NewHIBPBreachChecker). Returning an
+	// error fails open so upstream outages do not block password resets.
+	PasswordBreachChecker func(ctx context.Context, password string) (compromised bool, err error)
 
 	// Redis shares rate-limit counters and spent DPoP proofs across
 	// replicas; it holds no other AuthKit state. Without it, and while it

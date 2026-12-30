@@ -15,7 +15,8 @@ SELECT s.id::text AS id, s.user_id, s.auth_methods, s.dpop_jkt,
        EXISTS(SELECT 1 FROM mfa_settings ms WHERE ms.user_id = s.user_id)::boolean AS has_mfa_settings,
        COALESCE((SELECT array_agg(DISTINCT mf.method) FROM mfa_factors mf WHERE mf.user_id = s.user_id), '{}'::text[])::text[] AS factor_methods,
        EXISTS(SELECT 1 FROM user_passkeys pk WHERE pk.user_id = s.user_id)::boolean AS has_passkey,
-       EXISTS(SELECT 1 FROM group_user_roles a JOIN permission_groups g ON g.id = a.permission_group_id WHERE a.user_id = s.user_id AND g.deleted_at IS NULL)::boolean AS has_group_roles
+       EXISTS(SELECT 1 FROM group_user_roles a JOIN permission_groups g ON g.id = a.permission_group_id WHERE a.user_id = s.user_id AND g.deleted_at IS NULL)::boolean AS has_group_roles,
+       COALESCE((SELECT up.reset_required FROM user_passwords up WHERE up.user_id = s.user_id), false)::boolean AS password_reset_required
 FROM refresh_sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.current_token_hash = $1 AND s.issuer = $2 AND s.revoked_at IS NULL
@@ -34,7 +35,8 @@ SELECT s.id::text AS id, s.user_id, s.auth_methods, s.expires_at,
        EXISTS(SELECT 1 FROM mfa_settings ms WHERE ms.user_id = s.user_id)::boolean AS has_mfa_settings,
        COALESCE((SELECT array_agg(DISTINCT mf.method) FROM mfa_factors mf WHERE mf.user_id = s.user_id), '{}'::text[])::text[] AS factor_methods,
        EXISTS(SELECT 1 FROM user_passkeys pk WHERE pk.user_id = s.user_id)::boolean AS has_passkey,
-       EXISTS(SELECT 1 FROM group_user_roles a JOIN permission_groups g ON g.id = a.permission_group_id WHERE a.user_id = s.user_id AND g.deleted_at IS NULL)::boolean AS has_group_roles
+       EXISTS(SELECT 1 FROM group_user_roles a JOIN permission_groups g ON g.id = a.permission_group_id WHERE a.user_id = s.user_id AND g.deleted_at IS NULL)::boolean AS has_group_roles,
+       COALESCE((SELECT up.reset_required FROM user_passwords up WHERE up.user_id = s.user_id), false)::boolean AS password_reset_required
 FROM refresh_token_history h
 JOIN refresh_sessions s ON s.id = h.session_id
 JOIN users u ON u.id = s.user_id
@@ -122,6 +124,28 @@ WHERE user_id = sqlc.arg(user_id) AND issuer = ANY(sqlc.arg(issuers)::text[])
   AND revoked_at IS NULL
 RETURNING id::text, issuer;
 
+-- name: SessionsRevokePasswordByUser :many
+-- Ends every password-established session for one user while leaving OAuth,
+-- passkey, Solana, and passwordless sessions intact.
+UPDATE refresh_sessions SET revoked_at = now()
+WHERE user_id = sqlc.arg(user_id)
+  AND issuer = ANY(sqlc.arg(issuers)::text[])
+  AND 'pwd' = ANY(auth_methods)
+  AND revoked_at IS NULL
+RETURNING id::text, issuer;
+
+-- name: SessionsRevokeAllFlaggedPassword :execrows
+-- Ends every active password-established session in the tenant whose account
+-- requires a password reset, leaving OAuth, passkey, and wallet sessions intact.
+UPDATE refresh_sessions rs SET revoked_at = now()
+FROM user_passwords up, users u
+WHERE rs.user_id = up.user_id
+  AND u.id = up.user_id
+  AND u.tenant_id = NULLIF(sqlc.arg(tenant_id)::text, '')::uuid
+  AND up.reset_required = true
+  AND 'pwd' = ANY(rs.auth_methods)
+  AND rs.revoked_at IS NULL;
+
 -- name: SessionsCountActiveOutsideIssuers :one
 -- Live sessions an account-wide revocation could not reach: issuers missing
 -- from the configured account issuer set.
@@ -191,8 +215,9 @@ WHERE id = sqlc.arg(session_id)::uuid AND user_id = sqlc.arg(user_id)::uuid AND 
 -- refresh session or device key of the account.
 SELECT EXISTS(SELECT 1 FROM usable_users WHERE id = sqlc.arg(user_id)::uuid)::boolean AS usable,
   (sqlc.arg(session_id)::text = '' AND sqlc.arg(device_key_id)::text = ''
-   OR EXISTS(SELECT 1 FROM refresh_sessions WHERE id = NULLIF(sqlc.arg(session_id)::text, '')::uuid AND user_id = sqlc.arg(user_id)::uuid
-     AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()))
+   OR EXISTS(SELECT 1 FROM refresh_sessions rs WHERE rs.id = NULLIF(sqlc.arg(session_id)::text, '')::uuid AND rs.user_id = sqlc.arg(user_id)::uuid
+     AND rs.revoked_at IS NULL AND (rs.expires_at IS NULL OR rs.expires_at > now())
+     AND NOT ('pwd' = ANY(rs.auth_methods) AND COALESCE((SELECT up.reset_required FROM user_passwords up WHERE up.user_id = rs.user_id), false)))
    OR EXISTS(SELECT 1 FROM user_device_keys WHERE id = NULLIF(sqlc.arg(device_key_id)::text, '')::uuid AND user_id = sqlc.arg(user_id)::uuid
      AND revoked_at IS NULL))::boolean AS signed_in;
 
@@ -202,8 +227,9 @@ SELECT EXISTS(SELECT 1 FROM usable_users WHERE id = sqlc.arg(user_id)::uuid)::bo
 SELECT COALESCE(CASE WHEN u.deleted_at IS NULL THEN u.tenant_id::text END, '')::text AS tenant_id,
   COALESCE(u.deleted_at IS NULL AND NOT ban_in_force(u.banned, u.banned_until), false)::boolean AS usable,
   (sqlc.arg(session_id)::text = '' AND sqlc.arg(device_key_id)::text = ''
-   OR EXISTS(SELECT 1 FROM refresh_sessions WHERE id = NULLIF(sqlc.arg(session_id)::text, '')::uuid AND user_id = sqlc.arg(user_id)::uuid
-     AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()))
+   OR EXISTS(SELECT 1 FROM refresh_sessions rs WHERE rs.id = NULLIF(sqlc.arg(session_id)::text, '')::uuid AND rs.user_id = sqlc.arg(user_id)::uuid
+     AND rs.revoked_at IS NULL AND (rs.expires_at IS NULL OR rs.expires_at > now())
+     AND NOT ('pwd' = ANY(rs.auth_methods) AND COALESCE((SELECT up.reset_required FROM user_passwords up WHERE up.user_id = rs.user_id), false)))
    OR EXISTS(SELECT 1 FROM user_device_keys WHERE id = NULLIF(sqlc.arg(device_key_id)::text, '')::uuid AND user_id = sqlc.arg(user_id)::uuid
      AND revoked_at IS NULL))::boolean AS signed_in,
   CASE WHEN u.deleted_at IS NULL THEN u.email::text END AS email,

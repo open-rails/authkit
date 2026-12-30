@@ -7,6 +7,7 @@ import (
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/authflow"
 	"github.com/open-rails/authkit/internal/db"
+	"github.com/open-rails/authkit/internal/errmodel"
 )
 
 // finalizeChangeEmail applies a verified email change to an existing user,
@@ -22,6 +23,13 @@ func (s *Engine) finalizeChangeEmail(ctx context.Context, rec pendingChange, kee
 	if u.Email != nil && strings.EqualFold(*u.Email, rec.Target) {
 		receipt, err := s.verifyContactProof(ctx, rec.UserID, rec.Version, passwordlessChannelEmail, rec.Target, keepSessionID)
 		return receipt.ID, err
+	}
+
+	// Refuse email changes while a forced password reset is pending.
+	if resetReq, err := s.q.UserPasswordResetRequired(ctx, rec.UserID); err != nil {
+		return "", err
+	} else if resetReq {
+		return "", errmodel.ErrPasswordResetRequired
 	}
 
 	// Re-check uniqueness before committing (not reserved at request time).

@@ -93,6 +93,12 @@ func (s *Engine) PasswordLogin(ctx context.Context, in authflow.PasswordLoginInp
 	if errors.Is(err, password.ErrBusy) {
 		return authflow.LoginOutcome{}, err
 	}
+	if errors.Is(err, errForcedPasswordReset) {
+		return s.handleForcedPasswordResetLogin(ctx, in, u, false)
+	}
+	if errors.Is(err, errForcedPasswordResetWrongPassword) {
+		return s.handleForcedPasswordResetLogin(ctx, in, u, true)
+	}
 	if err != nil {
 		return s.passwordRejected(ctx, in, u.ID, err)
 	}
@@ -125,6 +131,10 @@ func loginRejection(err error) error {
 	switch {
 	case errors.Is(err, errmodel.ErrUserBanned):
 		return errmodel.ErrUserBanned
+	case errors.Is(err, errmodel.ErrPasswordResetEmailSent):
+		return errmodel.ErrPasswordResetEmailSent
+	case errors.Is(err, errmodel.ErrPasswordResetSupportRequired):
+		return errmodel.ErrPasswordResetSupportRequired
 	case errors.Is(err, errmodel.ErrPasswordResetRequired):
 		return errmodel.ErrPasswordResetRequired
 	default:
@@ -132,9 +142,58 @@ func loginRejection(err error) error {
 	}
 }
 
+const forcedResetEmailCooldown = 15 * time.Minute
+
+// handleForcedPasswordResetLogin answers a flagged account attempting password
+// login: it never signs the account in. When a live account has an email on
+// file and email sending is configured, it dispatches the normal reset link
+// (recording the 15-minute per-user cooldown only after dispatch succeeds) and
+// returns ErrPasswordResetEmailSent; accounts without email (or soft-deleted
+// accounts that cannot receive reset mail) receive the appropriate non-email
+// rejection instead of falsely claiming an email was sent. When wrongPassword
+// is true, the outcome marks CountIPFailure so per-IP rate limiting / adaptive
+// CAPTCHA still counts the attempt.
+func (s *Engine) handleForcedPasswordResetLogin(ctx context.Context, in authflow.PasswordLoginInput, u *db.User, wrongPassword bool) (authflow.LoginOutcome, error) {
+	reject := func(reason error) authflow.LoginOutcome {
+		out := s.rejectLogin(ctx, in, u.ID, reason)
+		out.CountIPFailure = wrongPassword
+		return out
+	}
+	if u.DeletedAt != nil {
+		return reject(errmodel.ErrPasswordResetRequired), nil
+	}
+	hasEmail := u.Email != nil && strings.TrimSpace(*u.Email) != ""
+	hasPhone := u.PhoneNumber != nil && strings.TrimSpace(*u.PhoneNumber) != ""
+
+	if hasEmail {
+		if s.email == nil {
+			return reject(errmodel.ErrPasswordResetRequired), nil
+		}
+		cooldownKey := "forced_reset:email:" + u.ID
+		_, cooledDown, _ := s.ephemGetString(ctx, cooldownKey)
+		if !cooledDown {
+			if err := s.RequestPasswordReset(ctx, *u.Email, time.Hour, nullable(in.IP), nullable(in.UserAgent)); err != nil {
+				s.log.WarnContext(ctx, "authkit: forced password reset email dispatch failed", "user_id", u.ID, "error", err)
+				return reject(errmodel.ErrPasswordResetRequired), nil
+			}
+			_ = s.ephemSetString(ctx, cooldownKey, "sent", forcedResetEmailCooldown)
+		}
+		return reject(errmodel.ErrPasswordResetEmailSent), nil
+	}
+	if hasPhone && s.sms != nil {
+		return reject(errmodel.ErrPasswordResetRequired), nil
+	}
+	return reject(errmodel.ErrPasswordResetSupportRequired), nil
+}
+
 func (s *Engine) rejectLogin(ctx context.Context, in authflow.PasswordLoginInput, userID string, reason error) authflow.LoginOutcome {
 	s.loginFailed(ctx, in, userID, reason.Error())
-	return authflow.LoginOutcome{Kind: authflow.LoginRejected, UserID: userID, Reason: reason}
+	return authflow.LoginOutcome{
+		Kind:           authflow.LoginRejected,
+		UserID:         userID,
+		Reason:         reason,
+		CountIPFailure: errors.Is(reason, errmodel.ErrInvalidCredentials),
+	}
 }
 
 func (s *Engine) loginFailed(ctx context.Context, in authflow.PasswordLoginInput, userID, reason string) {

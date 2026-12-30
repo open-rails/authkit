@@ -124,6 +124,11 @@ type LoginOutcome struct {
 	Kind           LoginOutcomeKind
 	UserID         string
 	Reason         error
+	// CountIPFailure is true when a rejected password login did not prove the
+	// account's password (e.g. invalid_credentials, or a wrong-password attempt
+	// against a forced-reset account) and must count toward per-IP failure
+	// rate limiting / adaptive CAPTCHA.
+	CountIPFailure bool
 	Session        *IssuedSession
 	Verification   *VerificationRequired
 	Challenge      *TwoFactorChallenge

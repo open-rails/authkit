@@ -14,8 +14,9 @@ const accountSessionLive = `-- name: AccountSessionLive :one
 SELECT COALESCE(CASE WHEN u.deleted_at IS NULL THEN u.tenant_id::text END, '')::text AS tenant_id,
   COALESCE(u.deleted_at IS NULL AND NOT ban_in_force(u.banned, u.banned_until), false)::boolean AS usable,
   ($1::text = '' AND $2::text = ''
-   OR EXISTS(SELECT 1 FROM refresh_sessions WHERE id = NULLIF($1::text, '')::uuid AND user_id = $3::uuid
-     AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()))
+   OR EXISTS(SELECT 1 FROM refresh_sessions rs WHERE rs.id = NULLIF($1::text, '')::uuid AND rs.user_id = $3::uuid
+     AND rs.revoked_at IS NULL AND (rs.expires_at IS NULL OR rs.expires_at > now())
+     AND NOT ('pwd' = ANY(rs.auth_methods) AND COALESCE((SELECT up.reset_required FROM user_passwords up WHERE up.user_id = rs.user_id), false)))
    OR EXISTS(SELECT 1 FROM user_device_keys WHERE id = NULLIF($2::text, '')::uuid AND user_id = $3::uuid
      AND revoked_at IS NULL))::boolean AS signed_in,
   CASE WHEN u.deleted_at IS NULL THEN u.email::text END AS email,
@@ -64,7 +65,8 @@ SELECT s.id::text AS id, s.user_id, s.auth_methods, s.dpop_jkt,
        EXISTS(SELECT 1 FROM mfa_settings ms WHERE ms.user_id = s.user_id)::boolean AS has_mfa_settings,
        COALESCE((SELECT array_agg(DISTINCT mf.method) FROM mfa_factors mf WHERE mf.user_id = s.user_id), '{}'::text[])::text[] AS factor_methods,
        EXISTS(SELECT 1 FROM user_passkeys pk WHERE pk.user_id = s.user_id)::boolean AS has_passkey,
-       EXISTS(SELECT 1 FROM group_user_roles a JOIN permission_groups g ON g.id = a.permission_group_id WHERE a.user_id = s.user_id AND g.deleted_at IS NULL)::boolean AS has_group_roles
+       EXISTS(SELECT 1 FROM group_user_roles a JOIN permission_groups g ON g.id = a.permission_group_id WHERE a.user_id = s.user_id AND g.deleted_at IS NULL)::boolean AS has_group_roles,
+       COALESCE((SELECT up.reset_required FROM user_passwords up WHERE up.user_id = s.user_id), false)::boolean AS password_reset_required
 FROM refresh_sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.current_token_hash = $1 AND s.issuer = $2 AND s.revoked_at IS NULL
@@ -79,21 +81,22 @@ type SessionByCurrentTokenHashParams struct {
 }
 
 type SessionByCurrentTokenHashRow struct {
-	ID                 string
-	UserID             string
-	AuthMethods        []string
-	DpopJkt            *string
-	FreshSince         time.Time
-	MfaAuthenticatedAt *time.Time
-	TenantID           string
-	DeletedAt          *time.Time
-	Banned             bool
-	BannedUntil        *time.Time
-	MfaRequired        bool
-	HasMfaSettings     bool
-	FactorMethods      []string
-	HasPasskey         bool
-	HasGroupRoles      bool
+	ID                    string
+	UserID                string
+	AuthMethods           []string
+	DpopJkt               *string
+	FreshSince            time.Time
+	MfaAuthenticatedAt    *time.Time
+	TenantID              string
+	DeletedAt             *time.Time
+	Banned                bool
+	BannedUntil           *time.Time
+	MfaRequired           bool
+	HasMfaSettings        bool
+	FactorMethods         []string
+	HasPasskey            bool
+	HasGroupRoles         bool
+	PasswordResetRequired bool
 }
 
 // Loads the live refresh session along with the user's access/MFA gates,
@@ -118,6 +121,7 @@ func (q *Queries) SessionByCurrentTokenHash(ctx context.Context, arg SessionByCu
 		&i.FactorMethods,
 		&i.HasPasskey,
 		&i.HasGroupRoles,
+		&i.PasswordResetRequired,
 	)
 	return i, err
 }
@@ -131,7 +135,8 @@ SELECT s.id::text AS id, s.user_id, s.auth_methods, s.expires_at,
        EXISTS(SELECT 1 FROM mfa_settings ms WHERE ms.user_id = s.user_id)::boolean AS has_mfa_settings,
        COALESCE((SELECT array_agg(DISTINCT mf.method) FROM mfa_factors mf WHERE mf.user_id = s.user_id), '{}'::text[])::text[] AS factor_methods,
        EXISTS(SELECT 1 FROM user_passkeys pk WHERE pk.user_id = s.user_id)::boolean AS has_passkey,
-       EXISTS(SELECT 1 FROM group_user_roles a JOIN permission_groups g ON g.id = a.permission_group_id WHERE a.user_id = s.user_id AND g.deleted_at IS NULL)::boolean AS has_group_roles
+       EXISTS(SELECT 1 FROM group_user_roles a JOIN permission_groups g ON g.id = a.permission_group_id WHERE a.user_id = s.user_id AND g.deleted_at IS NULL)::boolean AS has_group_roles,
+       COALESCE((SELECT up.reset_required FROM user_passwords up WHERE up.user_id = s.user_id), false)::boolean AS password_reset_required
 FROM refresh_token_history h
 JOIN refresh_sessions s ON s.id = h.session_id
 JOIN users u ON u.id = s.user_id
@@ -165,6 +170,7 @@ type SessionByHistoricalTokenHashRow struct {
 	FactorMethods           []string
 	HasPasskey              bool
 	HasGroupRoles           bool
+	PasswordResetRequired   bool
 }
 
 // A consumed token stays attributable for 90 days (SessionRotate). Only the
@@ -193,6 +199,7 @@ func (q *Queries) SessionByHistoricalTokenHash(ctx context.Context, arg SessionB
 		&i.FactorMethods,
 		&i.HasPasskey,
 		&i.HasGroupRoles,
+		&i.PasswordResetRequired,
 	)
 	return i, err
 }
@@ -632,11 +639,74 @@ func (q *Queries) SessionsRevokeAll(ctx context.Context, arg SessionsRevokeAllPa
 	return items, nil
 }
 
+const sessionsRevokeAllFlaggedPassword = `-- name: SessionsRevokeAllFlaggedPassword :execrows
+UPDATE refresh_sessions rs SET revoked_at = now()
+FROM user_passwords up, users u
+WHERE rs.user_id = up.user_id
+  AND u.id = up.user_id
+  AND u.tenant_id = NULLIF($1::text, '')::uuid
+  AND up.reset_required = true
+  AND 'pwd' = ANY(rs.auth_methods)
+  AND rs.revoked_at IS NULL
+`
+
+// Ends every active password-established session in the tenant whose account
+// requires a password reset, leaving OAuth, passkey, and wallet sessions intact.
+func (q *Queries) SessionsRevokeAllFlaggedPassword(ctx context.Context, tenantID string) (int64, error) {
+	result, err := q.db.Exec(ctx, sessionsRevokeAllFlaggedPassword, tenantID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const sessionsRevokePasswordByUser = `-- name: SessionsRevokePasswordByUser :many
+UPDATE refresh_sessions SET revoked_at = now()
+WHERE user_id = $1
+  AND issuer = ANY($2::text[])
+  AND 'pwd' = ANY(auth_methods)
+  AND revoked_at IS NULL
+RETURNING id::text, issuer
+`
+
+type SessionsRevokePasswordByUserParams struct {
+	UserID  string
+	Issuers []string
+}
+
+type SessionsRevokePasswordByUserRow struct {
+	ID     string
+	Issuer string
+}
+
+// Ends every password-established session for one user while leaving OAuth,
+// passkey, Solana, and passwordless sessions intact.
+func (q *Queries) SessionsRevokePasswordByUser(ctx context.Context, arg SessionsRevokePasswordByUserParams) ([]SessionsRevokePasswordByUserRow, error) {
+	rows, err := q.db.Query(ctx, sessionsRevokePasswordByUser, arg.UserID, arg.Issuers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SessionsRevokePasswordByUserRow
+	for rows.Next() {
+		var i SessionsRevokePasswordByUserRow
+		if err := rows.Scan(&i.ID, &i.Issuer); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const userSessionLive = `-- name: UserSessionLive :one
 SELECT EXISTS(SELECT 1 FROM usable_users WHERE id = $1::uuid)::boolean AS usable,
   ($2::text = '' AND $3::text = ''
-   OR EXISTS(SELECT 1 FROM refresh_sessions WHERE id = NULLIF($2::text, '')::uuid AND user_id = $1::uuid
-     AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()))
+   OR EXISTS(SELECT 1 FROM refresh_sessions rs WHERE rs.id = NULLIF($2::text, '')::uuid AND rs.user_id = $1::uuid
+     AND rs.revoked_at IS NULL AND (rs.expires_at IS NULL OR rs.expires_at > now())
+     AND NOT ('pwd' = ANY(rs.auth_methods) AND COALESCE((SELECT up.reset_required FROM user_passwords up WHERE up.user_id = rs.user_id), false)))
    OR EXISTS(SELECT 1 FROM user_device_keys WHERE id = NULLIF($3::text, '')::uuid AND user_id = $1::uuid
      AND revoked_at IS NULL))::boolean AS signed_in
 `

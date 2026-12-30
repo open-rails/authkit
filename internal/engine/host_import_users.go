@@ -36,9 +36,10 @@ type newAccount struct {
 	BannedUntil    *time.Time
 	BanReason      *string
 	BannedBy       *string
-	PublicMetadata map[string]any
-	PasswordHash   string
-	HashAlgo       string
+	PublicMetadata        map[string]any
+	PasswordHash          string
+	HashAlgo              string
+	PasswordResetRequired bool
 }
 
 // importUsersChunkSize bounds rows per transaction.
@@ -276,6 +277,7 @@ func (s *Engine) prepareImportRow(idx int, in iam.ImportUser) (*importRow, error
 	}
 	if h := in.PasswordHash; h != nil {
 		acct.PasswordHash, acct.HashAlgo = strings.TrimSpace(h.Hash), string(h.Algo)
+		acct.PasswordResetRequired = in.PasswordResetRequired
 		if acct.HashAlgo == "" || acct.PasswordHash == "" && h.Algo != iam.HashLegacyResetRequired ||
 			validatePasswordHashForStorage(acct.PasswordHash, acct.HashAlgo) != nil {
 			return nil, errImportInvalidPasswordHash
@@ -695,8 +697,14 @@ func (s *Engine) mergeImportRow(ctx context.Context, st *permissionGroupStore, c
 		}
 	}
 	if p.in.HashAlgo != "" {
-		if err := q.ImportMergePassword(ctx, db.ImportMergePasswordParams{TenantID: s.tenantKey(ctx), UserID: userID, PasswordHash: p.in.PasswordHash, HashAlgo: p.in.HashAlgo}); err != nil {
+		n, err := q.ImportMergePassword(ctx, db.ImportMergePasswordParams{TenantID: s.tenantKey(ctx), UserID: userID, PasswordHash: p.in.PasswordHash, HashAlgo: p.in.HashAlgo, ResetRequired: p.in.PasswordResetRequired})
+		if err != nil {
 			return err
+		}
+		if p.in.PasswordResetRequired && n > 0 {
+			if _, err := q.SessionsRevokePasswordByUser(ctx, db.SessionsRevokePasswordByUserParams{UserID: userID, Issuers: s.accountIssuers()}); err != nil {
+				return err
+			}
 		}
 	}
 	tx, ok := st.q.(pgx.Tx)
@@ -862,6 +870,7 @@ func (s *Engine) insertImportPasswords(ctx context.Context, q *db.Queries, rows 
 		arg.UserIds = append(arg.UserIds, r.id)
 		arg.PasswordHashes = append(arg.PasswordHashes, r.in.PasswordHash)
 		arg.HashAlgos = append(arg.HashAlgos, r.in.HashAlgo)
+		arg.ResetRequireds = append(arg.ResetRequireds, r.in.PasswordResetRequired)
 	}
 	return q.ImportInsertPasswords(ctx, arg)
 }

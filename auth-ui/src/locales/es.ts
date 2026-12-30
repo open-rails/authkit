@@ -660,10 +660,20 @@ export const es: AuthUiMessageBundle = {
       "Esta cuenta inicia sesión con una llave de acceso. Usa tu llave de acceso para continuar.",
     passkey_user_verification_required:
       "La llave de acceso debe verificar al usuario.",
+    captcha_required:
+      "Completa la verificación de que no eres un robot e inténtalo de nuevo.",
+    password_compromised:
+      "Esta contraseña ha aparecido en una filtración de datos conocida. Elige una contraseña diferente.",
     password_contains_identifier:
       "La contraseña no puede contener tu nombre de usuario ni tu correo.",
+    password_reset_email_sent:
+      "Por tu seguridad, elige una nueva contraseña. Te hemos enviado un correo electrónico.",
     password_reset_required:
-      "Tu cuenta es anterior a nuestro nuevo sistema de inicio de sesión. Restablece tu contraseña para continuar.",
+      "Es necesario restablecer tu contraseña antes de poder iniciar sesión.",
+    password_reset_support_required:
+      "Por tu seguridad, debes restablecer tu contraseña antes de iniciar sesión, pero tu cuenta no tiene una dirección de correo registrada. Ponte en contacto con soporte.",
+    password_reused:
+      "Elige una nueva contraseña que sea diferente a tu contraseña actual.",
     password_too_common:
       "Esta contraseña es demasiado común. Elige una menos predecible.",
     password_too_long: "La contraseña es demasiado larga.",

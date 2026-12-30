@@ -12,6 +12,7 @@ pkg authkit, const TenancySingle config.Tenancy = 0
 pkg authkit, func EnsureGroups(context.Context, *pgxpool.Pool, Config, []iam.NewGroup, *slog.Logger) ([]iam.Group, error)
 pkg authkit, func Migrate(context.Context, *pgxpool.Pool, DatabaseConfig, ...MigrationOptions) error
 pkg authkit, func New(context.Context, Config, Deps) (*Client, error)
+pkg authkit, func NewHIBPBreachChecker(*http.Client) func(context.Context, string) (bool, error)
 pkg authkit, func NewRemoteEventReader(RemoteEventConfig) (eventlog.Reader, error)
 pkg authkit, func NewRoles(...PersonaOption) *Roles
 pkg authkit, func ParseBootstrapManifestYAML([]byte, *slog.Logger) (iam.BootstrapManifest, error)
@@ -227,6 +228,7 @@ pkg authkit, method (*UsersClient) Public(context.Context, []string) (map[string
 pkg authkit, method (*UsersClient) Purge(context.Context, []string) ([]iam.OpResult, error)
 pkg authkit, method (*UsersClient) ReconcileProvider(context.Context, string, string, iam.ProviderLink) error
 pkg authkit, method (*UsersClient) ReleaseNames(context.Context, auth.Identity, iam.NameRelease) (iam.NameReleaseResult, error)
+pkg authkit, method (*UsersClient) RequirePasswordResetForAll(context.Context, auth.Identity) (int64, error)
 pkg authkit, method (*UsersClient) ResetMFA(context.Context, string) error
 pkg authkit, method (*UsersClient) ResolveUsername(context.Context, string) (iam.NameResolution, error)
 pkg authkit, method (*UsersClient) Restore(context.Context, auth.Identity, []string) ([]iam.OpResult, error)
@@ -1170,6 +1172,7 @@ pkg authkit/iam, type ImportUser struct, Email string
 pkg authkit/iam, type ImportUser struct, ID string
 pkg authkit/iam, type ImportUser struct, LastLogin *time.Time
 pkg authkit/iam, type ImportUser struct, PasswordHash *PasswordHash
+pkg authkit/iam, type ImportUser struct, PasswordResetRequired bool
 pkg authkit/iam, type ImportUser struct, Phone string
 pkg authkit/iam, type ImportUser struct, PreferredLanguage string
 pkg authkit/iam, type ImportUser struct, Providers []ProviderLink
@@ -1588,6 +1591,7 @@ pkg authkit/iam, type UserUpdate struct, EmailVerified *bool
 pkg authkit/iam, type UserUpdate struct, MFARequired *bool
 pkg authkit/iam, type UserUpdate struct, Password *string
 pkg authkit/iam, type UserUpdate struct, PasswordHash *PasswordHash
+pkg authkit/iam, type UserUpdate struct, PasswordResetRequired *bool
 pkg authkit/iam, type UserUpdate struct, Phone *string
 pkg authkit/iam, type UserUpdate struct, PhoneVerified *bool
 pkg authkit/iam, type UserUpdate struct, PreferredLanguage *string

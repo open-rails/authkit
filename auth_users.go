@@ -78,15 +78,27 @@ func (c *UsersClient) Create(ctx context.Context, u iam.NewUser) (iam.User, erro
 }
 
 // Update changes an account under ACCT(root:users:manage). An account may
-// change its own Username and PreferredLanguage. MFARequired is an
-// administrator's persistent requirement; role and deployment requirements
-// remain effective when it is false. Password, PasswordHash, RemovePassword and the verified
-// flags are system-only. A verified flag asserts a proof, so never set one on
-// another system's word: on an account with no proven contact it first retires
-// the pre-proof credentials and the addresses the flags don't cover. An email
-// change never moves the account's email factor.
+// change its own Username and PreferredLanguage. MFARequired and
+// PasswordResetRequired are administrators' persistent requirements; role and
+// deployment requirements remain effective when false. Setting
+// PasswordResetRequired revokes the account's active password sessions while
+// leaving OAuth, passkey, and Solana sessions intact. Password, PasswordHash,
+// RemovePassword and the verified flags are system-only. A verified flag
+// asserts a proof, so never set one on another system's word: on an account
+// with no proven contact it first retires the pre-proof credentials and the
+// addresses the flags don't cover. An email change never moves the account's
+// email factor.
 func (c *UsersClient) Update(ctx context.Context, who auth.Identity, userID string, u iam.UserUpdate) (iam.User, error) {
 	return c.scope.engine.UpdateUser(c.scope.operationContext(ctx), who, userID, u)
+}
+
+// RequirePasswordResetForAll marks every live passworded account in this tenant
+// with password_reset_required and revokes their active password-established
+// sessions (leaving OAuth, passkey, and Solana wallet sessions intact).
+// System-only: requires iam.SystemIdentity(). Returns the number of newly
+// flagged accounts.
+func (c *UsersClient) RequirePasswordResetForAll(ctx context.Context, who auth.Identity) (int64, error) {
+	return c.scope.engine.RequirePasswordResetForAll(c.scope.operationContext(ctx), who)
 }
 
 // PatchPublicMetadata applies patch to the account's public metadata

@@ -789,27 +789,89 @@ func (q *Queries) UserPasswordRehash(ctx context.Context, arg UserPasswordRehash
 	return err
 }
 
+const userPasswordRequireResetAll = `-- name: UserPasswordRequireResetAll :execrows
+UPDATE user_passwords up
+SET reset_required = true,
+    reset_completed_at = NULL
+FROM users u
+WHERE up.user_id = u.id
+  AND u.tenant_id = NULLIF($1::text, '')::uuid
+  AND up.reset_required = false
+`
+
+// Flags every passworded account in the tenant, including soft-deleted accounts
+// still in their 30-day recovery window, so restored accounts cannot sign in
+// with a compromised password.
+func (q *Queries) UserPasswordRequireResetAll(ctx context.Context, tenantID string) (int64, error) {
+	result, err := q.db.Exec(ctx, userPasswordRequireResetAll, tenantID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const userPasswordResetRequired = `-- name: UserPasswordResetRequired :one
+SELECT COALESCE((
+  SELECT (reset_required OR hash_algo = 'legacy-reset-required')
+  FROM user_passwords
+  WHERE user_id = $1
+), false)::boolean AS reset_required
+`
+
+func (q *Queries) UserPasswordResetRequired(ctx context.Context, userID string) (bool, error) {
+	row := q.db.QueryRow(ctx, userPasswordResetRequired, userID)
+	var reset_required bool
+	err := row.Scan(&reset_required)
+	return reset_required, err
+}
+
 const userPasswordRow = `-- name: UserPasswordRow :one
-SELECT password_hash, hash_algo
+SELECT password_hash, hash_algo, reset_required
 FROM user_passwords WHERE user_id = $1
 `
 
 type UserPasswordRowRow struct {
-	PasswordHash string
-	HashAlgo     string
+	PasswordHash  string
+	HashAlgo      string
+	ResetRequired bool
 }
 
 func (q *Queries) UserPasswordRow(ctx context.Context, userID string) (UserPasswordRowRow, error) {
 	row := q.db.QueryRow(ctx, userPasswordRow, userID)
 	var i UserPasswordRowRow
-	err := row.Scan(&i.PasswordHash, &i.HashAlgo)
+	err := row.Scan(&i.PasswordHash, &i.HashAlgo, &i.ResetRequired)
 	return i, err
 }
 
+const userPasswordSetResetRequired = `-- name: UserPasswordSetResetRequired :execrows
+UPDATE user_passwords
+SET reset_required = $1,
+    reset_completed_at = CASE WHEN $1::boolean THEN NULL ELSE NOW() END
+WHERE user_id = $2
+`
+
+type UserPasswordSetResetRequiredParams struct {
+	ResetRequired bool
+	UserID        string
+}
+
+func (q *Queries) UserPasswordSetResetRequired(ctx context.Context, arg UserPasswordSetResetRequiredParams) (int64, error) {
+	result, err := q.db.Exec(ctx, userPasswordSetResetRequired, arg.ResetRequired, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const userPasswordUpsert = `-- name: UserPasswordUpsert :exec
-INSERT INTO user_passwords (user_id, password_hash, hash_algo)
-VALUES ($1, $2, $3)
-ON CONFLICT (user_id) DO UPDATE SET password_hash = EXCLUDED.password_hash, hash_algo = EXCLUDED.hash_algo, password_updated_at = NOW()
+INSERT INTO user_passwords (user_id, password_hash, hash_algo, reset_required, reset_completed_at)
+VALUES ($1, $2, $3, false, NOW())
+ON CONFLICT (user_id) DO UPDATE
+SET password_hash = EXCLUDED.password_hash,
+    hash_algo = EXCLUDED.hash_algo,
+    reset_required = false,
+    reset_completed_at = NOW(),
+    password_updated_at = NOW()
 `
 
 type UserPasswordUpsertParams struct {

@@ -122,6 +122,10 @@ func loginRejectionCode(reason error) errmodel.Code {
 	switch {
 	case errors.Is(reason, errmodel.ErrUserBanned):
 		return errmodel.CodeUserBanned
+	case errors.Is(reason, errmodel.ErrPasswordResetEmailSent):
+		return errmodel.CodePasswordResetEmailSent
+	case errors.Is(reason, errmodel.ErrPasswordResetSupportRequired):
+		return errmodel.CodePasswordResetSupportRequired
 	case errors.Is(reason, errmodel.ErrPasswordResetRequired):
 		return errmodel.CodePasswordResetRequired
 	default:

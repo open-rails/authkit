@@ -268,11 +268,11 @@ func (q *Queries) ImportHitsByPhone(ctx context.Context, arg ImportHitsByPhonePa
 }
 
 const importInsertPasswords = `-- name: ImportInsertPasswords :exec
-INSERT INTO user_passwords (user_id, password_hash, hash_algo)
-SELECT k.user_id, k.password_hash, k.hash_algo
-FROM unnest($1::uuid[], $2::text[], $3::text[])
-  AS k(user_id, password_hash, hash_algo)
-JOIN users u ON u.id=k.user_id AND u.tenant_id=$4::uuid
+INSERT INTO user_passwords (user_id, password_hash, hash_algo, reset_required)
+SELECT k.user_id, k.password_hash, k.hash_algo, k.reset_required
+FROM unnest($1::uuid[], $2::text[], $3::text[], $4::boolean[])
+  AS k(user_id, password_hash, hash_algo, reset_required)
+JOIN users u ON u.id=k.user_id AND u.tenant_id=$5::uuid
 ON CONFLICT (user_id) DO NOTHING
 `
 
@@ -280,6 +280,7 @@ type ImportInsertPasswordsParams struct {
 	UserIds        []string
 	PasswordHashes []string
 	HashAlgos      []string
+	ResetRequireds []bool
 	TenantID       string
 }
 
@@ -288,6 +289,7 @@ func (q *Queries) ImportInsertPasswords(ctx context.Context, arg ImportInsertPas
 		arg.UserIds,
 		arg.PasswordHashes,
 		arg.HashAlgos,
+		arg.ResetRequireds,
 		arg.TenantID,
 	)
 	return err
@@ -393,28 +395,40 @@ func (q *Queries) ImportLockAccounts(ctx context.Context, arg ImportLockAccounts
 	return err
 }
 
-const importMergePassword = `-- name: ImportMergePassword :exec
-INSERT INTO user_passwords (user_id, password_hash, hash_algo)
-SELECT id,$1,$2 FROM users
-WHERE tenant_id=$3::uuid AND id=$4::uuid
-ON CONFLICT (user_id) DO NOTHING
+const importMergePassword = `-- name: ImportMergePassword :execrows
+INSERT INTO user_passwords (user_id, password_hash, hash_algo, reset_required)
+SELECT id, $1, $2, $3 FROM users
+WHERE tenant_id=$4::uuid AND id=$5::uuid
+ON CONFLICT (user_id) DO UPDATE
+SET reset_required = true
+WHERE EXCLUDED.reset_required
+  AND user_passwords.reset_completed_at IS NULL
+  AND NOT user_passwords.reset_required
 `
 
 type ImportMergePasswordParams struct {
-	PasswordHash string
-	HashAlgo     string
-	TenantID     string
-	UserID       string
+	PasswordHash  string
+	HashAlgo      string
+	ResetRequired bool
+	TenantID      string
+	UserID        string
 }
 
-func (q *Queries) ImportMergePassword(ctx context.Context, arg ImportMergePasswordParams) error {
-	_, err := q.db.Exec(ctx, importMergePassword,
+// Inserts an imported password row if missing, or propagates reset_required = true
+// onto an already-imported password that has never been reset/changed in AuthKit
+// (reset_completed_at IS NULL, unaffected by opportunistic bcrypt->argon2id rehash).
+func (q *Queries) ImportMergePassword(ctx context.Context, arg ImportMergePasswordParams) (int64, error) {
+	result, err := q.db.Exec(ctx, importMergePassword,
 		arg.PasswordHash,
 		arg.HashAlgo,
+		arg.ResetRequired,
 		arg.TenantID,
 		arg.UserID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const importMergeUser = `-- name: ImportMergeUser :one

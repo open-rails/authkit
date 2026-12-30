@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/open-rails/authkit"
+	"github.com/open-rails/authkit/adapters/captcha"
 	"github.com/open-rails/authkit/authtest"
 	"github.com/open-rails/authkit/iam"
 	"github.com/open-rails/authkit/internal/config"
@@ -222,6 +223,24 @@ func sendsOnce(t *testing.T, g *fixture, to string, start func() response) {
 // innerBuckets probe the buckets a handler or sender spends, beside its
 // route's: each request names what the bucket counts.
 var innerBuckets = map[string]func(t *testing.T, g *fixture){
+	"password_login_failed": func(t *testing.T, g *fixture) {
+		siteverify := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"success":false}`))
+		}))
+		t.Cleanup(siteverify.Close)
+		verifier, err := captcha.New(captcha.Config{
+			Provider:  captcha.Turnstile,
+			SiteKey:   "site-key",
+			Secret:    "site-secret",
+			VerifyURL: siteverify.URL,
+			Hostnames: []string{"shop.example.com"},
+		})
+		noError(t, err)
+		g = g.limitedTo(t, "password_login_failed", authtest.WithDeps(func(d *authkit.Deps) { d.LoginCaptcha = verifier }))
+		u := g.user(t)
+		g.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": "wrong-password"}).want(t, http.StatusUnauthorized, "invalid_credentials")
+		g.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": "wrong-password"}).want(t, http.StatusBadRequest, "captcha_required")
+	},
 	"passwordless_start_identifier": func(t *testing.T, g *fixture) {
 		u := g.user(t)
 		sendsOnce(t, g, u.Email, func() response {

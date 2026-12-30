@@ -30,6 +30,7 @@ export type AuthErrorCode =
   | "cannot_target_self"
   | "cannot_unlink_last_login_method"
   | "captcha_failed"
+  | "captcha_required"
   | "captcha_unavailable"
   | "challenge_expired"
   | "challenge_mismatch"
@@ -118,8 +119,12 @@ export type AuthErrorCode =
   | "passkey_not_found"
   | "passkey_required"
   | "passkey_user_verification_required"
+  | "password_compromised"
   | "password_contains_identifier"
+  | "password_reset_email_sent"
   | "password_reset_required"
+  | "password_reset_support_required"
+  | "password_reused"
   | "password_too_common"
   | "password_too_long"
   | "password_too_short"
@@ -217,6 +222,7 @@ export const AUTH_ERROR_STATUS: Readonly<Record<AuthErrorCode, number>> = {
   cannot_target_self: 403,
   cannot_unlink_last_login_method: 400,
   captcha_failed: 400,
+  captcha_required: 400,
   captcha_unavailable: 503,
   challenge_expired: 401,
   challenge_mismatch: 401,
@@ -305,8 +311,12 @@ export const AUTH_ERROR_STATUS: Readonly<Record<AuthErrorCode, number>> = {
   passkey_not_found: 404,
   passkey_required: 403,
   passkey_user_verification_required: 401,
+  password_compromised: 400,
   password_contains_identifier: 400,
+  password_reset_email_sent: 401,
   password_reset_required: 401,
+  password_reset_support_required: 401,
+  password_reused: 400,
   password_too_common: 400,
   password_too_long: 400,
   password_too_short: 400,
@@ -405,6 +415,7 @@ export const AUTH_ERROR_MESSAGES = {
   cannot_target_self: "You cannot perform this action on yourself.",
   cannot_unlink_last_login_method: "You can't unlink your last way to sign in.",
   captcha_failed: "Complete the check that you're not a robot, then try again.",
+  captcha_required: "Complete the check that you're not a robot, then try again.",
   captcha_unavailable: "The check that you're not a robot is unavailable right now. Please try again shortly.",
   challenge_expired: "Your verification session has expired. Start again.",
   challenge_mismatch: "Authentication failed.",
@@ -493,8 +504,12 @@ export const AUTH_ERROR_MESSAGES = {
   passkey_not_found: "The passkey was not found.",
   passkey_required: "This account signs in with a passkey. Use your passkey to continue.",
   passkey_user_verification_required: "The passkey must verify the user.",
+  password_compromised: "This password has appeared in a known data breach. Please choose a different password.",
   password_contains_identifier: "Password can't contain your username or email.",
+  password_reset_email_sent: "For your security, please choose a new password. We've sent you an email.",
   password_reset_required: "A password reset is required before you can sign in.",
+  password_reset_support_required: "For your security, you must reset your password before signing in, but your account does not have an email address on file. Please contact support.",
+  password_reused: "Please choose a new password that is different from your current password.",
   password_too_common: "This password is too common. Choose a less predictable one.",
   password_too_long: "Password is too long.",
   password_too_short: "Password is too short.",
