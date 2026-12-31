@@ -90,7 +90,9 @@ function Credentials({
   const { busy, error, state } = login
 
   const identifierError =
-    touched && !identifier.trim() ? t("validation.usernameEmailOrPhoneRequired") : null
+    touched && !identifier.trim()
+      ? t("validation.usernameEmailOrPhoneRequired")
+      : null
   const passwordError =
     touched && !password ? t("validation.passwordRequired") : null
   const resetRequired =

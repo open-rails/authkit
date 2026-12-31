@@ -169,7 +169,7 @@ export const es: AuthUiMessageBundle = {
     requestEmailDescription:
       "Introduce tu correo y te enviaremos un enlace para restablecer la contraseña.",
     emailOnly:
-      "Introduce tu correo electrónico. Aquí no sirve el nombre de usuario.",
+      "Introduce tu correo electrónico. Aquí no sirven el nombre de usuario ni el teléfono.",
     emailOrPhoneOnly:
       "Introduce tu correo o número de teléfono. Aquí no sirve el nombre de usuario.",
     sendLink: "Enviar enlace",

@@ -31,10 +31,7 @@ export function ForgotPasswordForm({
 }: ForgotPasswordFormProps) {
   const { t, error: describe } = useMessages()
   const reset = usePasswordReset()
-  // The sign-in form hands over what was typed there, often a username.
-  const [identifier, setIdentifier] = useState(
-    identifierKind(initialIdentifier) === "other" ? "" : initialIdentifier
-  )
+  const [identifier, setIdentifier] = useState(initialIdentifier)
   const [refused, setRefused] = useState(false)
   const sms = useCapabilities().capabilities?.channels.sms !== false
 
@@ -79,7 +76,10 @@ export function ForgotPasswordForm({
           const kind = identifierKind(identifier)
           const usable = kind === "email" || (sms && kind === "phone")
           setRefused(!usable)
-          if (!usable) return
+          if (!usable) {
+            reset.reset()
+            return
+          }
           void reset.request(
             normalizeIdentifier(identifier, defaultPhoneCountry)
           )

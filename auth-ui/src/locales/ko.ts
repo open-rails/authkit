@@ -163,8 +163,10 @@ export const ko: AuthUiMessageBundle = {
     requestDescription:
       "이메일 또는 전화번호를 입력하면 재설정 링크를 보내드립니다.",
     requestEmailDescription: "이메일을 입력하면 재설정 링크를 보내드립니다.",
-    emailOnly: "이메일 주소를 입력하세요. 여기서는 사용자명을 사용할 수 없습니다.",
-    emailOrPhoneOnly: "이메일 또는 전화번호를 입력하세요. 여기서는 사용자명을 사용할 수 없습니다.",
+    emailOnly:
+      "이메일 주소를 입력하세요. 여기서는 사용자명이나 전화번호를 사용할 수 없습니다.",
+    emailOrPhoneOnly:
+      "이메일 또는 전화번호를 입력하세요. 여기서는 사용자명을 사용할 수 없습니다.",
     sendLink: "재설정 링크 보내기",
     emailSentTitle: "이메일을 확인하세요",
     emailSentDescription:

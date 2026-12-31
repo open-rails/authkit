@@ -173,7 +173,7 @@ export const de: AuthUiMessageBundle = {
     requestEmailDescription:
       "Geben Sie Ihre E-Mail-Adresse ein, und wir senden Ihnen einen Link zum Zurücksetzen.",
     emailOnly:
-      "Geben Sie Ihre E-Mail-Adresse ein. Ein Benutzername funktioniert hier nicht.",
+      "Geben Sie Ihre E-Mail-Adresse ein. Benutzername und Telefonnummer funktionieren hier nicht.",
     emailOrPhoneOnly:
       "Geben Sie Ihre E-Mail-Adresse oder Telefonnummer ein. Ein Benutzername funktioniert hier nicht.",
     sendLink: "Link senden",

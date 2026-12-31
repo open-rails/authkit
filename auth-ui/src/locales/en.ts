@@ -162,7 +162,8 @@ export const en = {
       "Enter your email or phone number and we'll send you a reset link.",
     requestEmailDescription:
       "Enter your email and we'll send you a reset link.",
-    emailOnly: "Enter your email address. A username does not work here.",
+    emailOnly:
+      "Enter your email address. A username or phone number does not work here.",
     emailOrPhoneOnly:
       "Enter your email or phone number. A username does not work here.",
     sendLink: "Send reset link",
