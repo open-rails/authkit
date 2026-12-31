@@ -51,7 +51,8 @@ export const en = {
   validation: {
     emailOrPhoneRequired: "Enter your email or phone number",
     usernameEmailOrPhoneRequired: "Enter your username, email or phone number",
-    usernameEmailOrPhoneInvalid: "Enter a valid username, email or phone number",
+    usernameEmailOrPhoneInvalid:
+      "Enter a valid username, email or phone number",
     emailInvalid: "Enter a valid email address",
     phoneInvalid: "Enter a valid phone number, e.g. +1234567890",
     usernameRequired: "Username is required",

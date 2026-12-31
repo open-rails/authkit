@@ -51,7 +51,8 @@ export const ja: AuthUiMessageBundle = {
     emailOrPhoneRequired: "メールアドレスまたは電話番号を入力してください",
     usernameEmailOrPhoneRequired:
       "ユーザー名、メールアドレス、または電話番号を入力してください",
-    usernameEmailOrPhoneInvalid: "有効なユーザー名、メールアドレス、または電話番号を入力してください",
+    usernameEmailOrPhoneInvalid:
+      "有効なユーザー名、メールアドレス、または電話番号を入力してください",
     emailInvalid: "有効なメールアドレスを入力してください",
     phoneInvalid: "有効な電話番号を入力してください（例: +1234567890）",
     usernameRequired: "ユーザー名を入力してください",

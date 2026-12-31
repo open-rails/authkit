@@ -108,7 +108,10 @@ export function ForgotPasswordForm({
                 ? t("validation.usernameEmailOrPhoneInvalid")
                 : null
           }
-          onChange={(e) => setIdentifier(e.target.value)}
+          onChange={(e) => {
+            setIdentifier(e.target.value)
+            if (malformed) reset.reset()
+          }}
         />
         <SubmitButton busy={reset.busy}>
           {reset.busy ? t("common.sending") : t("resetPassword.sendLink")}
