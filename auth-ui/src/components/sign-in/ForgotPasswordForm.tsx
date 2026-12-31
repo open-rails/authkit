@@ -14,6 +14,14 @@ import { Button } from "#authui/ui/button"
 import { identifierKind, normalizeIdentifier } from "./identifier.ts"
 import { FormAlert, StepHeader, SubmitButton, TextField } from "./parts.tsx"
 
+// The server takes what is no username for an email or a phone number.
+const MALFORMED = new Set([
+  "invalid_identifier",
+  "invalid_email",
+  "invalid_phone_number",
+  "phone_number_must_be_e164",
+])
+
 export type ForgotPasswordFormProps = {
   initialIdentifier?: string
   defaultPhoneCountry?: string
@@ -33,6 +41,7 @@ export function ForgotPasswordForm({
   const [identifier, setIdentifier] = useState(initialIdentifier)
   const [touched, setTouched] = useState(false)
   const missing = touched && !identifier.trim()
+  const malformed = !!reset.error && MALFORMED.has(reset.error.code)
 
   const back = onBack && (
     <Button type="button" variant="ghost" className="w-full" onClick={onBack}>
@@ -77,7 +86,9 @@ export function ForgotPasswordForm({
           title={t("resetPassword.requestTitle")}
           description={t("resetPassword.requestDescription")}
         />
-        {reset.error && <FormAlert>{describe(reset.error)}</FormAlert>}
+        {reset.error && !malformed && (
+          <FormAlert>{describe(reset.error)}</FormAlert>
+        )}
         <TextField
           label={t("fields.usernameEmailOrPhone")}
           icon={Mail01Icon}
@@ -90,7 +101,13 @@ export function ForgotPasswordForm({
           autoFocus
           placeholder={t("fields.emailPlaceholder")}
           value={identifier}
-          error={missing ? t("validation.usernameEmailOrPhoneRequired") : null}
+          error={
+            missing
+              ? t("validation.usernameEmailOrPhoneRequired")
+              : malformed
+                ? t("validation.usernameEmailOrPhoneInvalid")
+                : null
+          }
           onChange={(e) => setIdentifier(e.target.value)}
         />
         <SubmitButton busy={reset.busy}>

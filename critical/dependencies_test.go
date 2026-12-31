@@ -272,6 +272,12 @@ var innerBuckets = map[string]func(t *testing.T, g *fixture){
 			return g.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": u.Email})
 		})
 	},
+	"password_reset_request_username": func(t *testing.T, g *fixture) {
+		u := g.user(t)
+		sendsOnce(t, g, u.Email, func() response {
+			return g.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": u.Username})
+		})
+	},
 	"device_key_enroll_begin_identifier": func(t *testing.T, g *fixture) {
 		u := g.user(t)
 		sendsOnce(t, g, u.Email, func() response {

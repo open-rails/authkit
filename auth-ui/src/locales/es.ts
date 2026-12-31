@@ -52,6 +52,8 @@ export const es: AuthUiMessageBundle = {
       "Introduce tu correo electrónico o número de teléfono",
     usernameEmailOrPhoneRequired:
       "Introduce tu usuario, correo o número de teléfono",
+    usernameEmailOrPhoneInvalid:
+      "Introduce un usuario, correo o número de teléfono válido",
     emailInvalid: "Ingresa un correo válido",
     phoneInvalid: "Ingresa un número de teléfono válido, p. ej. +1234567890",
     usernameRequired: "Nombre de usuario requerido",
@@ -175,7 +177,7 @@ export const es: AuthUiMessageBundle = {
       "Te enviamos instrucciones para restablecer la contraseña a tu teléfono por SMS. Sigue el enlace para establecer una nueva contraseña.",
     linkSentTitle: "Revisa tu correo o tu teléfono",
     linkSentDescription:
-      "Si este usuario tiene una cuenta, enviamos un enlace para restablecer la contraseña a su correo o número de teléfono.",
+      "Si este usuario tiene una cuenta con un correo o número de teléfono confirmado, enviamos allí un enlace para restablecer la contraseña. Si no llega nada, inténtalo de nuevo con tu correo.",
     title: "Restablecer contraseña",
     instructions:
       "Ingresa el código de verificación enviado a tu correo o teléfono, luego elige una nueva contraseña.",

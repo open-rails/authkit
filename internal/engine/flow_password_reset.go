@@ -67,8 +67,9 @@ func (s *Engine) emailPasswordReset(ctx context.Context, u *db.User, email strin
 	return nil
 }
 
-// RequestPasswordResetByUsername sends the reset link to the account's own
-// address, a proven one first. Past the sender check every answer is alike.
+// RequestPasswordResetByUsername sends the reset link to the account's proven
+// email address, or else its proven phone: a public name must not send a link
+// to an address nobody confirmed. Past the sender check every answer is alike.
 func (s *Engine) RequestPasswordResetByUsername(ctx context.Context, username string, ttl time.Duration, ip *string, ua *string) error {
 	if !s.EmailAvailable() && !s.SMSAvailable() {
 		return errmodel.ErrEmailUnavailable
@@ -78,15 +79,14 @@ func (s *Engine) RequestPasswordResetByUsername(ctx context.Context, username st
 		return nil
 	}
 	// A quota of its own: a public name must not spend its owner's.
-	if !s.admitCode(ctx, ratelimit.RLPasswordResetRequestIdentifier, u.ID) {
+	if !s.admitCode(ctx, ratelimit.RLPasswordResetRequestUsername, u.ID) {
 		return nil
 	}
 	email, phone := deref(u.Email), deref(u.PhoneNumber)
-	byEmail, bySMS := email != "" && s.EmailAvailable(), phone != "" && s.SMSAvailable()
 	switch {
-	case byEmail && (u.EmailVerified || !bySMS || !u.PhoneVerified):
+	case email != "" && u.EmailVerified && s.EmailAvailable():
 		err = s.emailPasswordReset(ctx, u, email, ttl, ip, ua)
-	case bySMS:
+	case phone != "" && u.PhoneVerified && s.SMSAvailable():
 		err = s.textPasswordReset(ctx, u, phone, ttl, ip, ua)
 	}
 	if err != nil {

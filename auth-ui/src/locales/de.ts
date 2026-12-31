@@ -52,6 +52,8 @@ export const de: AuthUiMessageBundle = {
       "Geben Sie Ihre E-Mail-Adresse oder Telefonnummer ein",
     usernameEmailOrPhoneRequired:
       "Geben Sie Ihren Benutzernamen, Ihre E-Mail oder Telefonnummer ein",
+    usernameEmailOrPhoneInvalid:
+      "Geben Sie einen gültigen Benutzernamen, eine gültige E-Mail oder Telefonnummer ein",
     emailInvalid: "Gültige E-Mail eingeben",
     phoneInvalid: "Geben Sie eine gültige Telefonnummer ein, z. B. +1234567890",
     usernameRequired: "Benutzername erforderlich",
@@ -179,7 +181,7 @@ export const de: AuthUiMessageBundle = {
       "Wir haben Ihnen per SMS Anweisungen zum Zurücksetzen des Passworts an Ihr Telefon gesendet. Folgen Sie dem Link, um ein neues Passwort festzulegen.",
     linkSentTitle: "Überprüfen Sie Ihre E-Mail oder Ihr Telefon",
     linkSentDescription:
-      "Wenn zu diesem Benutzernamen ein Konto besteht, haben wir einen Link zum Zurücksetzen an dessen E-Mail-Adresse oder Telefonnummer gesendet.",
+      "Wenn zu diesem Benutzernamen ein Konto mit bestätigter E-Mail-Adresse oder Telefonnummer besteht, haben wir einen Link zum Zurücksetzen dorthin gesendet. Wenn nichts ankommt, versuchen Sie es mit Ihrer E-Mail-Adresse erneut.",
     title: "Passwort zurücksetzen",
     instructions:
       "Geben Sie den an Ihre E-Mail oder Ihr Telefon gesendeten Bestätigungscode ein und wählen Sie dann ein neues Passwort.",

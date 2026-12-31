@@ -44,6 +44,14 @@ func TestCriticalRecovery(t *testing.T) {
 		if got := len(f.out.Messages(iam.MessagePasswordReset, u.Email)); got != sent+1 {
 			t.Fatalf("a reset by username sent %d links, want 1", got-sent)
 		}
+		// A public name sends nothing to an address its account never proved.
+		const unproven = "unproven-reset@example.com"
+		_, err := f.auth.Users().Create(t.Context(), iam.NewUser{Email: unproven, Username: "unprovenreset", Password: authtest.Password})
+		noError(t, err)
+		f.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": "unprovenreset"}).want(t, http.StatusAccepted, "")
+		if got := len(f.out.Messages(iam.MessagePasswordReset, unproven)); got != 0 {
+			t.Fatalf("a reset by username sent %d links to an unproven address", got)
+		}
 		f.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": "person.example.com"}).want(t, http.StatusBadRequest, "invalid_identifier")
 		phone := "+12025550177"
 		p, err := f.auth.Users().Create(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "smsresetperson", Password: authtest.Password})

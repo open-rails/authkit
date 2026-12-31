@@ -50,6 +50,7 @@ export const ko: AuthUiMessageBundle = {
   validation: {
     emailOrPhoneRequired: "이메일 또는 전화번호를 입력하세요",
     usernameEmailOrPhoneRequired: "사용자명, 이메일 또는 전화번호를 입력하세요",
+    usernameEmailOrPhoneInvalid: "유효한 사용자명, 이메일 또는 전화번호를 입력하세요",
     emailInvalid: "유효한 이메일을 입력하세요",
     phoneInvalid: "유효한 전화번호를 입력하세요 (예: +1234567890)",
     usernameRequired: "사용자명이 필요합니다",
@@ -171,7 +172,7 @@ export const ko: AuthUiMessageBundle = {
       "SMS로 휴대폰에 비밀번호 재설정 안내를 보냈습니다. 링크를 눌러 새 비밀번호를 설정하세요.",
     linkSentTitle: "이메일 또는 휴대폰을 확인하세요",
     linkSentDescription:
-      "이 사용자명의 계정이 있으면 계정의 이메일 또는 전화번호로 재설정 링크를 보냈습니다.",
+      "이 사용자명의 계정에 확인된 이메일 또는 전화번호가 있으면 그곳으로 재설정 링크를 보냈습니다. 도착하지 않으면 이메일 주소로 다시 시도하세요.",
     title: "비밀번호 재설정",
     instructions:
       "이메일 또는 휴대폰으로 전송된 인증 코드를 입력한 후 새 비밀번호를 설정하세요.",
