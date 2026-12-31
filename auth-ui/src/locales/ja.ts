@@ -51,8 +51,6 @@ export const ja: AuthUiMessageBundle = {
     emailOrPhoneRequired: "メールアドレスまたは電話番号を入力してください",
     usernameEmailOrPhoneRequired:
       "ユーザー名、メールアドレス、または電話番号を入力してください",
-    usernameEmailOrPhoneInvalid:
-      "有効なユーザー名、メールアドレス、または電話番号を入力してください",
     emailInvalid: "有効なメールアドレスを入力してください",
     phoneInvalid: "有効な電話番号を入力してください（例: +1234567890）",
     usernameRequired: "ユーザー名を入力してください",
@@ -165,7 +163,12 @@ export const ja: AuthUiMessageBundle = {
     requestNewLink: "新しいリンクをリクエスト",
     requestTitle: "パスワードをリセット",
     requestDescription:
-      "ユーザー名、メールアドレス、または電話番号を入力すると、リセット用のリンクをお送りします。",
+      "メールアドレスまたは電話番号を入力すると、リセット用のリンクをお送りします。",
+    requestEmailDescription:
+      "メールアドレスを入力してください。リセット用のリンクをお送りします。",
+    emailOnly: "メールアドレスを入力してください。ユーザー名は使えません。",
+    emailOrPhoneOnly:
+      "メールアドレスまたは電話番号を入力してください。ユーザー名は使えません。",
     sendLink: "リセットリンクを送信",
     emailSentTitle: "メールを確認してください",
     emailSentDescription:
@@ -173,9 +176,6 @@ export const ja: AuthUiMessageBundle = {
     smsSentTitle: "メッセージを確認してください",
     smsSentDescription:
       "パスワードリセットの手順をSMSでお送りしました。リンクから新しいパスワードを設定してください。",
-    linkSentTitle: "メールまたは電話を確認してください",
-    linkSentDescription:
-      "このユーザー名のアカウントに確認済みのメールアドレスまたは電話番号がある場合、そこにリセット用のリンクをお送りしました。届かない場合は、メールアドレスを入力してもう一度お試しください。",
     title: "パスワードをリセット",
     instructions: "アカウントの新しいパスワードを設定してください。",
     submit: "パスワードをリセット",

@@ -165,10 +165,6 @@ func criticalDependencyBoundaries(t *testing.T) {
 			t.Fatal("public probes concealed external sender failures")
 		}
 		f.call(t, "POST", "/passwordless/start", "", map[string]string{"identifier": u.Email, "mode": "login"}).want(t, 503, "email_unavailable")
-		// The outage must not tell a username that exists from one that does not.
-		for _, name := range []string{u.Username, "nobody-has-this-name"} {
-			f.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": name}).want(t, 503, "email_unavailable")
-		}
 		if len(f.out.Messages(iam.MessageVerification, u.Email)) != 0 {
 			t.Fatal("unavailable sender claimed delivery")
 		}
@@ -270,12 +266,6 @@ var innerBuckets = map[string]func(t *testing.T, g *fixture){
 		u := g.user(t)
 		sendsOnce(t, g, u.Email, func() response {
 			return g.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": u.Email})
-		})
-	},
-	"password_reset_request_username": func(t *testing.T, g *fixture) {
-		u := g.user(t)
-		sendsOnce(t, g, u.Email, func() response {
-			return g.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": u.Username})
 		})
 	},
 	"device_key_enroll_begin_identifier": func(t *testing.T, g *fixture) {

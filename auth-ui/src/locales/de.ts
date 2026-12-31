@@ -52,8 +52,6 @@ export const de: AuthUiMessageBundle = {
       "Geben Sie Ihre E-Mail-Adresse oder Telefonnummer ein",
     usernameEmailOrPhoneRequired:
       "Geben Sie Ihren Benutzernamen, Ihre E-Mail oder Telefonnummer ein",
-    usernameEmailOrPhoneInvalid:
-      "Geben Sie einen gültigen Benutzernamen, eine gültige E-Mail oder Telefonnummer ein",
     emailInvalid: "Gültige E-Mail eingeben",
     phoneInvalid: "Geben Sie eine gültige Telefonnummer ein, z. B. +1234567890",
     usernameRequired: "Benutzername erforderlich",
@@ -171,7 +169,13 @@ export const de: AuthUiMessageBundle = {
     requestNewLink: "Neuen Link anfordern",
     requestTitle: "Passwort zurücksetzen",
     requestDescription:
-      "Geben Sie Ihren Benutzernamen, Ihre E-Mail oder Telefonnummer ein, und wir senden Ihnen einen Link zum Zurücksetzen.",
+      "Geben Sie Ihre E-Mail oder Telefonnummer ein, und wir senden Ihnen einen Link zum Zurücksetzen.",
+    requestEmailDescription:
+      "Geben Sie Ihre E-Mail-Adresse ein, und wir senden Ihnen einen Link zum Zurücksetzen.",
+    emailOnly:
+      "Geben Sie Ihre E-Mail-Adresse ein. Ein Benutzername funktioniert hier nicht.",
+    emailOrPhoneOnly:
+      "Geben Sie Ihre E-Mail-Adresse oder Telefonnummer ein. Ein Benutzername funktioniert hier nicht.",
     sendLink: "Link senden",
     emailSentTitle: "Überprüfen Sie Ihre E-Mail",
     emailSentDescription:
@@ -179,9 +183,6 @@ export const de: AuthUiMessageBundle = {
     smsSentTitle: "Überprüfen Sie Ihre Nachrichten",
     smsSentDescription:
       "Wir haben Ihnen per SMS Anweisungen zum Zurücksetzen des Passworts an Ihr Telefon gesendet. Folgen Sie dem Link, um ein neues Passwort festzulegen.",
-    linkSentTitle: "Überprüfen Sie Ihre E-Mail oder Ihr Telefon",
-    linkSentDescription:
-      "Wenn zu diesem Benutzernamen ein Konto mit bestätigter E-Mail-Adresse oder Telefonnummer besteht, haben wir einen Link zum Zurücksetzen dorthin gesendet. Wenn nichts ankommt, versuchen Sie es mit Ihrer E-Mail-Adresse erneut.",
     title: "Passwort zurücksetzen",
     instructions:
       "Geben Sie den an Ihre E-Mail oder Ihr Telefon gesendeten Bestätigungscode ein und wählen Sie dann ein neues Passwort.",

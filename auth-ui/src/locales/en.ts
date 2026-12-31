@@ -51,8 +51,6 @@ export const en = {
   validation: {
     emailOrPhoneRequired: "Enter your email or phone number",
     usernameEmailOrPhoneRequired: "Enter your username, email or phone number",
-    usernameEmailOrPhoneInvalid:
-      "Enter a valid username, email or phone number",
     emailInvalid: "Enter a valid email address",
     phoneInvalid: "Enter a valid phone number, e.g. +1234567890",
     usernameRequired: "Username is required",
@@ -161,7 +159,12 @@ export const en = {
   resetPassword: {
     requestTitle: "Reset password",
     requestDescription:
-      "Enter your username, email or phone number and we'll send you a reset link.",
+      "Enter your email or phone number and we'll send you a reset link.",
+    requestEmailDescription:
+      "Enter your email and we'll send you a reset link.",
+    emailOnly: "Enter your email address. A username does not work here.",
+    emailOrPhoneOnly:
+      "Enter your email or phone number. A username does not work here.",
     sendLink: "Send reset link",
     emailSentTitle: "Check your email",
     emailSentDescription:
@@ -169,9 +172,6 @@ export const en = {
     smsSentTitle: "Check your messages",
     smsSentDescription:
       "We sent password reset instructions to your phone via SMS. Follow the link to set a new password.",
-    linkSentTitle: "Check your email or phone",
-    linkSentDescription:
-      "If this username has an account with a confirmed email address or phone number, we sent a reset link there. If nothing arrives, try again with your email address.",
     title: "Reset password",
     instructions: "Choose a new password for your account.",
     submit: "Reset password",

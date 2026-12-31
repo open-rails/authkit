@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"sync"
 	"testing"
 
@@ -35,31 +34,24 @@ func TestCriticalRecovery(t *testing.T) {
 		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}).want(t, http.StatusUnauthorized, "invalid_credentials")
 		u.Password = changed
 		f.signIn(t, u)
-		// A username reaches the account's own address, and an unknown one is
-		// answered alike.
+		// A username is no address: it is refused, and spends no budget.
+		g := f.limitedTo(t, "password_reset_request")
 		sent := len(f.out.Messages(iam.MessagePasswordReset, u.Email))
-		for _, name := range []string{strings.ToUpper(u.Username), "nobody-has-this-name"} {
-			f.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": name}).want(t, http.StatusAccepted, "")
+		for i, want := range []int{http.StatusBadRequest, http.StatusAccepted, http.StatusTooManyRequests} {
+			identifier := u.Email
+			if i == 0 {
+				identifier = u.Username
+			}
+			if r := g.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": identifier}); r.status != want {
+				t.Fatalf("reset request %d answered %d, want %d: %s", i, r.status, want, r.body)
+			}
 		}
-		if got := len(f.out.Messages(iam.MessagePasswordReset, u.Email)); got != sent+1 {
-			t.Fatalf("a reset by username sent %d links, want 1", got-sent)
+		if got := len(f.out.Messages(iam.MessagePasswordReset, u.Email)) - sent; got != 1 {
+			t.Fatalf("the reset requests sent %d links, want 1", got)
 		}
-		// A public name sends nothing to an address its account never proved.
-		const unproven = "unproven-reset@example.com"
-		_, err := f.auth.Users().Create(t.Context(), iam.NewUser{Email: unproven, Username: "unprovenreset", Password: authtest.Password})
-		noError(t, err)
-		f.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": "unprovenreset"}).want(t, http.StatusAccepted, "")
-		if got := len(f.out.Messages(iam.MessagePasswordReset, unproven)); got != 0 {
-			t.Fatalf("a reset by username sent %d links to an unproven address", got)
-		}
-		f.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": "person.example.com"}).want(t, http.StatusBadRequest, "invalid_identifier")
 		phone := "+12025550177"
 		p, err := f.auth.Users().Create(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "smsresetperson", Password: authtest.Password})
 		noError(t, err)
-		f.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": "smsresetperson"}).want(t, http.StatusAccepted, "")
-		if len(f.out.Messages(iam.MessagePasswordReset, phone)) != 1 {
-			t.Fatal("a reset by username did not reach a phone-only account")
-		}
 		proof = f.resetProof(t, phone)
 		f.call(t, "POST", "/password/reset/confirm", "", map[string]string{"token": proof, "new_password": changed}).want(t, http.StatusNoContent, "")
 		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": phone, "password": authtest.Password}).want(t, http.StatusUnauthorized, "invalid_credentials")

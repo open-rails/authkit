@@ -9,18 +9,11 @@ import { useState } from "react"
 
 import { useMessages } from "#authui/i18n/context"
 import { usePasswordReset } from "#authui/react/account"
+import { useCapabilities } from "#authui/react/context"
 import { AuthUiRoot } from "#authui/scope"
 import { Button } from "#authui/ui/button"
 import { identifierKind, normalizeIdentifier } from "./identifier.ts"
 import { FormAlert, StepHeader, SubmitButton, TextField } from "./parts.tsx"
-
-// The server takes what is no username for an email or a phone number.
-const MALFORMED = new Set([
-  "invalid_identifier",
-  "invalid_email",
-  "invalid_phone_number",
-  "phone_number_must_be_e164",
-])
 
 export type ForgotPasswordFormProps = {
   initialIdentifier?: string
@@ -38,10 +31,12 @@ export function ForgotPasswordForm({
 }: ForgotPasswordFormProps) {
   const { t, error: describe } = useMessages()
   const reset = usePasswordReset()
-  const [identifier, setIdentifier] = useState(initialIdentifier)
-  const [touched, setTouched] = useState(false)
-  const missing = touched && !identifier.trim()
-  const malformed = !!reset.error && MALFORMED.has(reset.error.code)
+  // The sign-in form hands over what was typed there, often a username.
+  const [identifier, setIdentifier] = useState(
+    identifierKind(initialIdentifier) === "other" ? "" : initialIdentifier
+  )
+  const [refused, setRefused] = useState(false)
+  const sms = useCapabilities().capabilities?.channels.sms !== false
 
   const back = onBack && (
     <Button type="button" variant="ghost" className="w-full" onClick={onBack}>
@@ -51,15 +46,22 @@ export function ForgotPasswordForm({
   )
 
   if (reset.state.step === "sent") {
-    const kind = identifierKind(reset.state.identifier)
-    const sent = kind === "phone" ? "sms" : kind === "email" ? "email" : "link"
+    const phone = identifierKind(reset.state.identifier) === "phone"
     return (
       <AuthUiRoot className={className}>
         <div className="flex flex-col gap-5" role="status">
           <StepHeader
             icon={MailSend01Icon}
-            title={t(`resetPassword.${sent}SentTitle`)}
-            description={t(`resetPassword.${sent}SentDescription`)}
+            title={
+              phone
+                ? t("resetPassword.smsSentTitle")
+                : t("resetPassword.emailSentTitle")
+            }
+            description={
+              phone
+                ? t("resetPassword.smsSentDescription")
+                : t("resetPassword.emailSentDescription")
+            }
           />
           {back}
         </div>
@@ -74,8 +76,10 @@ export function ForgotPasswordForm({
         noValidate
         onSubmit={(e) => {
           e.preventDefault()
-          setTouched(true)
-          if (!identifier.trim()) return
+          const kind = identifierKind(identifier)
+          const usable = kind === "email" || (sms && kind === "phone")
+          setRefused(!usable)
+          if (!usable) return
           void reset.request(
             normalizeIdentifier(identifier, defaultPhoneCountry)
           )
@@ -84,13 +88,15 @@ export function ForgotPasswordForm({
         <StepHeader
           icon={ResetPasswordIcon}
           title={t("resetPassword.requestTitle")}
-          description={t("resetPassword.requestDescription")}
+          description={
+            sms
+              ? t("resetPassword.requestDescription")
+              : t("resetPassword.requestEmailDescription")
+          }
         />
-        {reset.error && !malformed && (
-          <FormAlert>{describe(reset.error)}</FormAlert>
-        )}
+        {reset.error && <FormAlert>{describe(reset.error)}</FormAlert>}
         <TextField
-          label={t("fields.usernameEmailOrPhone")}
+          label={sms ? t("fields.emailOrPhone") : t("fields.email")}
           icon={Mail01Icon}
           name="identifier"
           type="text"
@@ -102,15 +108,15 @@ export function ForgotPasswordForm({
           placeholder={t("fields.emailPlaceholder")}
           value={identifier}
           error={
-            missing
-              ? t("validation.usernameEmailOrPhoneRequired")
-              : malformed
-                ? t("validation.usernameEmailOrPhoneInvalid")
-                : null
+            refused
+              ? sms
+                ? t("resetPassword.emailOrPhoneOnly")
+                : t("resetPassword.emailOnly")
+              : null
           }
           onChange={(e) => {
             setIdentifier(e.target.value)
-            if (malformed) reset.reset()
+            setRefused(false)
           }}
         />
         <SubmitButton busy={reset.busy}>

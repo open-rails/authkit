@@ -50,7 +50,6 @@ export const zh: AuthUiMessageBundle = {
   validation: {
     emailOrPhoneRequired: "请输入电子邮箱或电话号码",
     usernameEmailOrPhoneRequired: "请输入用户名、电子邮箱或电话号码",
-    usernameEmailOrPhoneInvalid: "请输入有效的用户名、电子邮箱或电话号码",
     emailInvalid: "请输入有效的邮箱地址",
     phoneInvalid: "请输入有效的手机号，例如 +1234567890",
     usernameRequired: "用户名必填",
@@ -157,8 +156,10 @@ export const zh: AuthUiMessageBundle = {
     backToSignIn: "返回登录",
     requestNewLink: "请求新链接",
     requestTitle: "重置密码",
-    requestDescription:
-      "输入你的用户名、邮箱或手机号，我们会向你发送重置链接。",
+    requestDescription: "输入你的邮箱或手机号，我们会向你发送重置链接。",
+    requestEmailDescription: "输入您的邮箱，我们会向您发送重置链接。",
+    emailOnly: "请输入邮箱地址。此处不能使用用户名。",
+    emailOrPhoneOnly: "请输入邮箱或手机号。此处不能使用用户名。",
     sendLink: "发送重置链接",
     emailSentTitle: "请查看邮箱",
     emailSentDescription:
@@ -166,9 +167,6 @@ export const zh: AuthUiMessageBundle = {
     smsSentTitle: "请查看您的短信",
     smsSentDescription:
       "我们已通过短信向您的手机发送了密码重置说明。请点击链接设置新密码。",
-    linkSentTitle: "请查看邮箱或手机",
-    linkSentDescription:
-      "如果该用户名对应的账户有已验证的邮箱或手机号，我们已将重置链接发送到那里。如果没有收到，请改用邮箱地址重试。",
     title: "重置密码",
     instructions: "输入发送到您邮箱或手机的验证码，然后设置新密码。",
     submit: "重置密码",

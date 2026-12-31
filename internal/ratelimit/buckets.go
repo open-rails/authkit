@@ -59,7 +59,6 @@ const (
 	RLRegisterCreateIdentifier       = "register_create_identifier"
 	RLVerifyRequestIdentifier        = "verify_request_identifier"
 	RLPasswordResetRequestIdentifier = "password_reset_request_identifier"
-	RLPasswordResetRequestUsername   = "password_reset_request_username"
 	RLDeviceKeyEnrollBeginIdentifier = "device_key_enroll_begin_identifier"
 
 	RLPasswordResetRequest = "password_reset_request"
@@ -181,7 +180,6 @@ var buckets = map[string]Limit{
 	RLRegisterCreateIdentifier:       {Limit: 12, Window: time.Hour},
 	RLVerifyRequestIdentifier:        {Limit: 45, Window: time.Hour},
 	RLPasswordResetRequestIdentifier: {Limit: 12, Window: time.Hour},
-	RLPasswordResetRequestUsername:   {Limit: 4, Window: time.Hour}, // low instead: a name is public, and a reset by email still works
 	RLDeviceKeyEnrollBeginIdentifier: {Limit: 30, Window: time.Hour},
 	// Every text message, beside its route's bucket. Per number and account
 	// more than one address may send (RLSMSAddress).
