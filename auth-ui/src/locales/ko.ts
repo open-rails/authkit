@@ -35,6 +35,7 @@ export const ko: AuthUiMessageBundle = {
   },
   fields: {
     emailOrPhone: "이메일 또는 전화번호",
+    usernameEmailOrPhone: "사용자명, 이메일 또는 전화번호",
     email: "이메일",
     emailPlaceholder: "you@example.com",
     phone: "전화번호",
@@ -48,6 +49,7 @@ export const ko: AuthUiMessageBundle = {
   },
   validation: {
     emailOrPhoneRequired: "이메일 또는 전화번호를 입력하세요",
+    usernameEmailOrPhoneRequired: "사용자명, 이메일 또는 전화번호를 입력하세요",
     emailInvalid: "유효한 이메일을 입력하세요",
     phoneInvalid: "유효한 전화번호를 입력하세요 (예: +1234567890)",
     usernameRequired: "사용자명이 필요합니다",
@@ -160,6 +162,11 @@ export const ko: AuthUiMessageBundle = {
     requestTitle: "비밀번호 재설정",
     requestDescription:
       "이메일 또는 전화번호를 입력하면 재설정 링크를 보내드립니다.",
+    requestEmailDescription: "이메일을 입력하면 재설정 링크를 보내드립니다.",
+    emailOnly:
+      "이메일 주소를 입력하세요. 여기서는 사용자명이나 전화번호를 사용할 수 없습니다.",
+    emailOrPhoneOnly:
+      "이메일 또는 전화번호를 입력하세요. 여기서는 사용자명을 사용할 수 없습니다.",
     sendLink: "재설정 링크 보내기",
     emailSentTitle: "이메일을 확인하세요",
     emailSentDescription:
@@ -665,6 +672,8 @@ export const ko: AuthUiMessageBundle = {
     provider_unavailable:
       "로그인 제공자를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해주세요.",
     rate_limited: "시도 횟수가 너무 많습니다. 잠시 후 다시 시도해주세요.",
+    rate_limited_in:
+      "시도 횟수가 너무 많습니다. {time} 후에 다시 시도해주세요.",
     remote_application_issuer_conflict:
       "해당 발급자는 이미 다른 원격 애플리케이션에 속해 있습니다.",
     remote_application_not_found: "원격 애플리케이션을 찾을 수 없습니다.",

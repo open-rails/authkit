@@ -34,6 +34,21 @@ func TestCriticalRecovery(t *testing.T) {
 		f.call(t, "POST", "/password/login", "", map[string]string{"identifier": u.Email, "password": u.Password}).want(t, http.StatusUnauthorized, "invalid_credentials")
 		u.Password = changed
 		f.signIn(t, u)
+		// A username is no address: it is refused, and spends no budget.
+		g := f.limitedTo(t, "password_reset_request")
+		sent := len(f.out.Messages(iam.MessagePasswordReset, u.Email))
+		for i, want := range []int{http.StatusBadRequest, http.StatusAccepted, http.StatusTooManyRequests} {
+			identifier := u.Email
+			if i == 0 {
+				identifier = u.Username
+			}
+			if r := g.call(t, "POST", "/password/reset/request", "", map[string]string{"identifier": identifier}); r.status != want {
+				t.Fatalf("reset request %d answered %d, want %d: %s", i, r.status, want, r.body)
+			}
+		}
+		if got := len(f.out.Messages(iam.MessagePasswordReset, u.Email)) - sent; got != 1 {
+			t.Fatalf("the reset requests sent %d links, want 1", got)
+		}
 		phone := "+12025550177"
 		p, err := f.auth.Users().Create(t.Context(), iam.NewUser{Phone: phone, PhoneVerified: true, Username: "smsresetperson", Password: authtest.Password})
 		noError(t, err)

@@ -61,6 +61,15 @@ func (s *Engine) Register(ctx context.Context, in authflow.RegisterInput) (authf
 	if err := s.requireRegistrationAgreements(agreements); err != nil {
 		return authflow.RegisterOutcome{}, err
 	}
+	// What the input alone decides comes before the breach check and lookups.
+	if err := s.ValidateUsername(username); err != nil {
+		return authflow.RegisterOutcome{}, err
+	}
+	isPhone := contact.ValidatePhone(identifier) == nil
+	isEmail := contact.ValidateEmail(identifier) == nil
+	if isPhone == isEmail {
+		return authflow.RegisterOutcome{}, errmodel.ErrInvalidIdentifier
+	}
 	if err := s.ValidatePasswordContext(ctx, in.Password, username, identifier); err != nil {
 		return authflow.RegisterOutcome{}, err
 	}
@@ -69,11 +78,6 @@ func (s *Engine) Register(ctx context.Context, in authflow.RegisterInput) (authf
 			return authflow.RegisterOutcome{}, err
 		}
 		return authflow.RegisterOutcome{}, stageErr("validate_username", err)
-	}
-	isPhone := contact.ValidatePhone(identifier) == nil
-	isEmail := contact.ValidateEmail(identifier) == nil
-	if isPhone == isEmail {
-		return authflow.RegisterOutcome{}, errmodel.ErrInvalidIdentifier
 	}
 	// Before the password is hashed, so a dead code costs one read.
 	invite, err := s.presentedInvite(ctx, in.AccountInviteToken)

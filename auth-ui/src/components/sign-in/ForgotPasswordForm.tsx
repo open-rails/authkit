@@ -9,6 +9,7 @@ import { useState } from "react"
 
 import { useMessages } from "#authui/i18n/context"
 import { usePasswordReset } from "#authui/react/account"
+import { useCapabilities } from "#authui/react/context"
 import { AuthUiRoot } from "#authui/scope"
 import { Button } from "#authui/ui/button"
 import { identifierKind, normalizeIdentifier } from "./identifier.ts"
@@ -31,8 +32,8 @@ export function ForgotPasswordForm({
   const { t, error: describe } = useMessages()
   const reset = usePasswordReset()
   const [identifier, setIdentifier] = useState(initialIdentifier)
-  const [touched, setTouched] = useState(false)
-  const missing = touched && !identifier.trim()
+  const [refused, setRefused] = useState(false)
+  const sms = useCapabilities().capabilities?.channels.sms !== false
 
   const back = onBack && (
     <Button type="button" variant="ghost" className="w-full" onClick={onBack}>
@@ -72,8 +73,13 @@ export function ForgotPasswordForm({
         noValidate
         onSubmit={(e) => {
           e.preventDefault()
-          setTouched(true)
-          if (!identifier.trim()) return
+          const kind = identifierKind(identifier)
+          const usable = kind === "email" || (sms && kind === "phone")
+          setRefused(!usable)
+          if (!usable) {
+            reset.reset()
+            return
+          }
           void reset.request(
             normalizeIdentifier(identifier, defaultPhoneCountry)
           )
@@ -82,11 +88,15 @@ export function ForgotPasswordForm({
         <StepHeader
           icon={ResetPasswordIcon}
           title={t("resetPassword.requestTitle")}
-          description={t("resetPassword.requestDescription")}
+          description={
+            sms
+              ? t("resetPassword.requestDescription")
+              : t("resetPassword.requestEmailDescription")
+          }
         />
         {reset.error && <FormAlert>{describe(reset.error)}</FormAlert>}
         <TextField
-          label={t("fields.emailOrPhone")}
+          label={sms ? t("fields.emailOrPhone") : t("fields.email")}
           icon={Mail01Icon}
           name="identifier"
           type="text"
@@ -97,8 +107,17 @@ export function ForgotPasswordForm({
           autoFocus
           placeholder={t("fields.emailPlaceholder")}
           value={identifier}
-          error={missing ? t("validation.emailOrPhoneRequired") : null}
-          onChange={(e) => setIdentifier(e.target.value)}
+          error={
+            refused
+              ? sms
+                ? t("resetPassword.emailOrPhoneOnly")
+                : t("resetPassword.emailOnly")
+              : null
+          }
+          onChange={(e) => {
+            setIdentifier(e.target.value)
+            setRefused(false)
+          }}
         />
         <SubmitButton busy={reset.busy}>
           {reset.busy ? t("common.sending") : t("resetPassword.sendLink")}

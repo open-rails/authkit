@@ -35,6 +35,7 @@ export const de: AuthUiMessageBundle = {
   },
   fields: {
     emailOrPhone: "E-Mail oder Telefon",
+    usernameEmailOrPhone: "Benutzername, E-Mail oder Telefon",
     email: "E-Mail",
     emailPlaceholder: "sie@beispiel.de",
     phone: "Telefonnummer",
@@ -49,6 +50,8 @@ export const de: AuthUiMessageBundle = {
   validation: {
     emailOrPhoneRequired:
       "Geben Sie Ihre E-Mail-Adresse oder Telefonnummer ein",
+    usernameEmailOrPhoneRequired:
+      "Geben Sie Ihren Benutzernamen, Ihre E-Mail oder Telefonnummer ein",
     emailInvalid: "Gültige E-Mail eingeben",
     phoneInvalid: "Geben Sie eine gültige Telefonnummer ein, z. B. +1234567890",
     usernameRequired: "Benutzername erforderlich",
@@ -167,6 +170,12 @@ export const de: AuthUiMessageBundle = {
     requestTitle: "Passwort zurücksetzen",
     requestDescription:
       "Geben Sie Ihre E-Mail oder Telefonnummer ein, und wir senden Ihnen einen Link zum Zurücksetzen.",
+    requestEmailDescription:
+      "Geben Sie Ihre E-Mail-Adresse ein, und wir senden Ihnen einen Link zum Zurücksetzen.",
+    emailOnly:
+      "Geben Sie Ihre E-Mail-Adresse ein. Benutzername und Telefonnummer funktionieren hier nicht.",
+    emailOrPhoneOnly:
+      "Geben Sie Ihre E-Mail-Adresse oder Telefonnummer ein. Ein Benutzername funktioniert hier nicht.",
     sendLink: "Link senden",
     emailSentTitle: "Überprüfen Sie Ihre E-Mail",
     emailSentDescription:
@@ -708,6 +717,8 @@ export const de: AuthUiMessageBundle = {
     provider_unavailable:
       "Der Anmeldeanbieter ist vorübergehend nicht verfügbar. Bitte versuchen Sie es gleich noch einmal.",
     rate_limited: "Zu viele Versuche. Bitte versuchen Sie es später erneut.",
+    rate_limited_in:
+      "Zu viele Versuche. Bitte versuchen Sie es in {time} erneut.",
     remote_application_issuer_conflict:
       "Dieser Aussteller gehört bereits zu einer anderen Remote-Anwendung.",
     remote_application_not_found: "Die Remote-Anwendung wurde nicht gefunden.",

@@ -57,6 +57,7 @@ const PASSWORD_CODES = new Set([
   "password_too_long",
   "password_too_common",
   "password_contains_identifier",
+  "password_compromised",
   "invalid_password",
 ])
 const fieldOf = (code: string) =>
@@ -237,7 +238,7 @@ function RegisterFields({
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
   const [revealed, setRevealed] = useState(false)
-  const [submitted, setSubmitted] = useState<RegisterInput | null>(null)
+  const [touched, setTouched] = useState(false)
   const availability = useAvailability(register, username)
   const { busy, error } = register
   const normalized = normalizeIdentifier(identifier, defaultPhoneCountry)
@@ -250,22 +251,23 @@ function RegisterFields({
     ? required.map(({ key, version }) => ({ key, version }))
     : undefined
 
-  // Server errors stick to their field until that field changes.
+  // What the last request sent: its errors stick to their field until that
+  // field changes, not to what a later, locally refused try held.
+  const [sent, setSent] = useState<RegisterInput | null>(null)
   const serverField = error ? fieldOf(error.code) : null
   const server = (field: "identifier" | "username" | "password") =>
     serverField === field &&
-    submitted &&
+    sent &&
     (field === "identifier"
-      ? submitted.identifier === normalized
+      ? sent.identifier === normalized
       : field === "username"
-        ? submitted.username === username.trim()
-        : submitted.password === password)
+        ? sent.username === username.trim()
+        : sent.password === password)
       ? describe(error)
       : null
   const unavailable = (s: Status) =>
     s && typeof s === "object" ? describe(s.code) : null
 
-  const touched = submitted !== null
   const identifierError =
     server("identifier") ??
     (touched && !identifier.trim()
@@ -310,7 +312,7 @@ function RegisterFields({
             password,
             agreements: accepted,
           }
-          setSubmitted(input)
+          setTouched(true)
           if (
             (required.length > 0 && !agreed) ||
             !input.identifier ||
@@ -321,6 +323,7 @@ function RegisterFields({
             unavailable(availability.username)
           )
             return
+          setSent(input)
           void register.register(input)
         }}
       >

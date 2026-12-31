@@ -174,6 +174,7 @@ func (s *Service) handlePasswordResetRequestPOST(w http.ResponseWriter, r *http.
 	}
 	ch, id, ok := s.requireContactChannel(w, req.Identifier)
 	if !ok {
+		refundRoute(r)
 		return
 	}
 	if !ch.senderAvailable() {

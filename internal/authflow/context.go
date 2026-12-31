@@ -253,6 +253,19 @@ func ValidationErrorCode(err error) errmodel.Code {
 	return ""
 }
 
+// malformedCodes refuse input for what it is, never for what is stored.
+var malformedCodes = map[errmodel.Code]bool{
+	errmodel.CodeUsernameTooShort: true, errmodel.CodeUsernameTooLong: true, errmodel.CodeUsernameMustStartWithLetter: true,
+	errmodel.CodeUsernameCannotContainAt: true, errmodel.CodeUsernameCannotStartWithPlus: true, errmodel.CodeUsernameInvalidCharacters: true,
+	errmodel.CodeInvalidIdentifier: true, errmodel.CodeInvalidEmail: true, errmodel.CodeInvalidPhoneNumber: true,
+	errmodel.CodePasswordTooShort: true, errmodel.CodePasswordTooLong: true, errmodel.CodePasswordTooCommon: true,
+	errmodel.CodePasswordContainsIdentifier: true,
+}
+
+// MalformedInput reports whether err refuses the input itself: the answer
+// says nothing about an account, and nothing was sent.
+func MalformedInput(err error) bool { return malformedCodes[errmodel.CodeOf(err)] }
+
 // NormalizePreferredLanguage is lang.Normalize for an account's stored
 // preference: "" clears it, and a value naming no language is refused.
 func NormalizePreferredLanguage(language string) (string, error) {

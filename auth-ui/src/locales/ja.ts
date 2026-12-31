@@ -35,6 +35,7 @@ export const ja: AuthUiMessageBundle = {
   },
   fields: {
     emailOrPhone: "メールアドレスまたは電話番号",
+    usernameEmailOrPhone: "ユーザー名、メールアドレス、または電話番号",
     email: "メールアドレス",
     emailPlaceholder: "you@example.com",
     phone: "電話番号",
@@ -48,6 +49,8 @@ export const ja: AuthUiMessageBundle = {
   },
   validation: {
     emailOrPhoneRequired: "メールアドレスまたは電話番号を入力してください",
+    usernameEmailOrPhoneRequired:
+      "ユーザー名、メールアドレス、または電話番号を入力してください",
     emailInvalid: "有効なメールアドレスを入力してください",
     phoneInvalid: "有効な電話番号を入力してください（例: +1234567890）",
     usernameRequired: "ユーザー名を入力してください",
@@ -161,6 +164,12 @@ export const ja: AuthUiMessageBundle = {
     requestTitle: "パスワードをリセット",
     requestDescription:
       "メールアドレスまたは電話番号を入力すると、リセット用のリンクをお送りします。",
+    requestEmailDescription:
+      "メールアドレスを入力してください。リセット用のリンクをお送りします。",
+    emailOnly:
+      "メールアドレスを入力してください。ユーザー名と電話番号は使えません。",
+    emailOrPhoneOnly:
+      "メールアドレスまたは電話番号を入力してください。ユーザー名は使えません。",
     sendLink: "リセットリンクを送信",
     emailSentTitle: "メールを確認してください",
     emailSentDescription:
@@ -678,6 +687,7 @@ export const ja: AuthUiMessageBundle = {
       "サインインプロバイダーは一時的に利用できません。しばらくしてからもう一度お試しください。",
     rate_limited:
       "試行回数が多すぎます。しばらくしてからもう一度お試しください。",
+    rate_limited_in: "試行回数が多すぎます。{time}後にもう一度お試しください。",
     remote_application_issuer_conflict:
       "その発行者はすでに別のリモートアプリケーションに属しています。",
     remote_application_not_found: "リモートアプリケーションが見つかりません。",

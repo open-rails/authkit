@@ -42,6 +42,9 @@ func (s *Service) handleRegisterUnifiedPOST(w http.ResponseWriter, r *http.Reque
 		Agreements: req.Agreements, UserAgent: r.UserAgent(), IP: s.requestIP(r),
 	})
 	if err != nil {
+		if authflow.MalformedInput(err) {
+			refundRoute(r)
+		}
 		s.writeError(w, err)
 		return
 	}

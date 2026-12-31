@@ -35,6 +35,7 @@ export const zh: AuthUiMessageBundle = {
   },
   fields: {
     emailOrPhone: "邮箱或手机号",
+    usernameEmailOrPhone: "用户名、邮箱或手机号",
     email: "邮箱",
     emailPlaceholder: "you@example.com",
     phone: "手机号",
@@ -48,6 +49,7 @@ export const zh: AuthUiMessageBundle = {
   },
   validation: {
     emailOrPhoneRequired: "请输入电子邮箱或电话号码",
+    usernameEmailOrPhoneRequired: "请输入用户名、电子邮箱或电话号码",
     emailInvalid: "请输入有效的邮箱地址",
     phoneInvalid: "请输入有效的手机号，例如 +1234567890",
     usernameRequired: "用户名必填",
@@ -155,6 +157,9 @@ export const zh: AuthUiMessageBundle = {
     requestNewLink: "请求新链接",
     requestTitle: "重置密码",
     requestDescription: "输入你的邮箱或手机号，我们会向你发送重置链接。",
+    requestEmailDescription: "输入你的邮箱，我们会向你发送重置链接。",
+    emailOnly: "请输入邮箱地址。此处不能使用用户名或手机号。",
+    emailOrPhoneOnly: "请输入邮箱或手机号。此处不能使用用户名。",
     sendLink: "发送重置链接",
     emailSentTitle: "请查看邮箱",
     emailSentDescription:
@@ -611,6 +616,7 @@ export const zh: AuthUiMessageBundle = {
     provider_not_linked: "尚未关联该登录方式。",
     provider_unavailable: "登录提供方暂时不可用，请稍后重试。",
     rate_limited: "尝试次数过多，请稍后再试。",
+    rate_limited_in: "尝试次数过多，请在{time}后重试。",
     too_many_accounts: "今天从此设备登录的账户过多，请稍后再试。",
     too_many_devices:
       "今天登录此账户的新设备过多，请稍后再试，或使用你之前用过的设备。",
