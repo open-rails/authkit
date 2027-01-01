@@ -654,6 +654,7 @@ export const zh: AuthUiMessageBundle = {
     unsupported_token_typ: "不支持该令牌类型。",
     use_dpop_nonce: "请求必须使用服务器提供的 DPoP nonce 重试。",
     user_banned: "您的账户已被禁用。",
+    user_banned_until: "您的账户已被封禁，解封时间为{time}。",
     user_not_found: "未找到用户。",
     user_referenced: "该用户仍被引用。",
     username_cannot_contain_at: "用户名不能包含 @。",

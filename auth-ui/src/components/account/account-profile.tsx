@@ -55,8 +55,8 @@ export function AccountProfile({
       <div className="flex items-start gap-4 sm:gap-5">
         {avatar && <div className="shrink-0">{avatar}</div>}
         <div className="grid min-w-0 flex-1 gap-3">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <h2 className="min-w-0 truncate text-xl font-semibold sm:text-2xl">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3">
+            <h2 className="min-w-0 basis-full text-xl font-semibold break-words sm:basis-auto sm:truncate sm:text-2xl">
               {username ?? user?.username ?? t("common.loading")}
             </h2>
             {nameAction}

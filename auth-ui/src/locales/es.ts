@@ -748,6 +748,7 @@ export const es: AuthUiMessageBundle = {
     use_dpop_nonce:
       "La solicitud debe reintentarse con el nonce DPoP del servidor.",
     user_banned: "Tu cuenta está deshabilitada.",
+    user_banned_until: "Tu cuenta está bloqueada hasta el {time}.",
     user_not_found: "Usuario no encontrado.",
     user_referenced: "El usuario todavía está referenciado.",
     username_cannot_contain_at: "El nombre de usuario no puede contener @.",

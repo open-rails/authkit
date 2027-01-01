@@ -27,6 +27,7 @@ func ErrorMetadata() map[errmodel.Code]any {
 		errmodel.CodeTooManyAccounts:          errmodel.SignInLimit{},
 		errmodel.CodeTooManyDevices:           errmodel.SignInLimit{},
 		errmodel.CodeRenameRateLimited:        errmodel.ActionAvailability{},
+		errmodel.CodeUserBanned:               errmodel.BanEnd{},
 		errmodel.CodeStepUpRequired:           authflow.StepUpRequired{},
 		errmodel.CodeVerificationRequired:     errmodel.ContactProofRequired{},
 		errmodel.CodeContactNotVerified:       errmodel.ContactProofRequired{},

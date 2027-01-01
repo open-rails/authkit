@@ -27,8 +27,8 @@ func (s *Engine) completeProviderLink(ctx context.Context, link authflow.Externa
 	if err != nil {
 		return err
 	}
-	if account.DeletedAt != nil || banInForce(account.Banned, account.BannedUntil, time.Now()) {
-		return errmodel.ErrUserBanned
+	if err := accessRefused(account.DeletedAt, account.Banned, account.BannedUntil); err != nil {
+		return err
 	}
 	if err := requireProvenContactOn(ctx, tx, link.UserID); err != nil {
 		return err

@@ -499,6 +499,7 @@ export const en = {
   errors: {
     ...AUTH_ERROR_MESSAGES,
     rate_limited_in: "Too many attempts. Try again in {time}.",
+    user_banned_until: "Your account is banned until {time}.",
     generic: "Something went wrong. Please try again.",
     network_error:
       "Couldn't reach the server. Check your connection and try again.",

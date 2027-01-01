@@ -152,6 +152,10 @@ export type BackupCodes = {
   backup_codes: string[]
 }
 
+export type BanEnd = {
+  until: string | null
+}
+
 export type BanRequest = {
   reason?: string | null
   until?: string | null

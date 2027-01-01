@@ -770,6 +770,7 @@ export const de: AuthUiMessageBundle = {
     use_dpop_nonce:
       "Die Anfrage muss mit der DPoP-Nonce des Servers wiederholt werden.",
     user_banned: "Ihr Konto ist deaktiviert.",
+    user_banned_until: "Ihr Konto ist bis zum {time} gesperrt.",
     user_not_found: "Benutzer nicht gefunden.",
     user_referenced: "Der Benutzer wird noch referenziert.",
     username_cannot_contain_at: "Der Benutzername darf kein @ enthalten.",

@@ -51,6 +51,17 @@ func banInForce(banned bool, bannedUntil *time.Time, now time.Time) bool {
 	return banned && (bannedUntil == nil || bannedUntil.After(now))
 }
 
+// accessRefused is user_banned for a deleted account or a ban in force, with
+// the ban's end, else nil.
+func accessRefused(deletedAt *time.Time, banned bool, bannedUntil *time.Time) error {
+	if deletedAt != nil {
+		bannedUntil = nil
+	} else if !banInForce(banned, bannedUntil, time.Now()) {
+		return nil
+	}
+	return errmodel.E(errmodel.CodeUserBanned, errmodel.WithDetails(errmodel.BanEnd{Until: utcTime(bannedUntil)}))
+}
+
 // publicMetadata decodes a public_metadata column, an object by constraint.
 func publicMetadata(raw []byte) map[string]any {
 	out := map[string]any{}
@@ -95,10 +106,7 @@ func (s *Engine) ensureUserAccess(_ context.Context, u *db.User) error {
 	if u == nil {
 		return authflow.ErrProofMismatch
 	}
-	if u.DeletedAt != nil || banInForce(u.Banned, u.BannedUntil, time.Now()) {
-		return errmodel.ErrUserBanned
-	}
-	return nil
+	return accessRefused(u.DeletedAt, u.Banned, u.BannedUntil)
 }
 
 // mapUserUniqueViolation turns a users-table unique violation into the typed

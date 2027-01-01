@@ -719,6 +719,7 @@ export const ko: AuthUiMessageBundle = {
     unsupported_token_typ: "지원하지 않는 토큰 유형입니다.",
     use_dpop_nonce: "서버의 DPoP nonce로 요청을 다시 시도해야 합니다.",
     user_banned: "계정이 비활성화되었습니다.",
+    user_banned_until: "계정이 {time}까지 정지되었습니다.",
     user_not_found: "사용자를 찾을 수 없습니다.",
     user_referenced: "사용자가 아직 참조되고 있습니다.",
     username_cannot_contain_at: "사용자 이름에 @를 포함할 수 없습니다.",

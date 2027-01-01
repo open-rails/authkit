@@ -63,6 +63,12 @@ type SignInLimit struct {
 	RetryAfterSeconds int64 `json:"retry_after_seconds"`
 }
 
+// BanEnd is user_banned's metadata: when the ban ends, null for one without
+// an end and for a deleted account.
+type BanEnd struct {
+	Until *time.Time `json:"until"`
+}
+
 // LengthBounds is a length rule a value broke: the metadata of
 // username_too_short/long and password_too_short/long.
 type LengthBounds struct {
