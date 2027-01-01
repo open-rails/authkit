@@ -44,17 +44,27 @@ func TestCriticalPasswordAdmission(t *testing.T) {
 		noError(t, err)
 		unproven, err := g.auth.Users().Create(t.Context(), iam.NewUser{Email: "unproven-state@example.com", Username: "unprovenstate"})
 		noError(t, err)
-		for _, u := range []iam.User{banned, noPassword} {
-			noError(t, g.auth.Users().Ban(t.Context(), iam.SystemIdentity(), u.ID, iam.Ban{}))
-		}
+		until := time.Now().Add(72 * time.Hour).UTC().Truncate(time.Second)
+		noError(t, g.auth.Users().Ban(t.Context(), iam.SystemIdentity(), banned.ID, iam.Ban{Until: &until}))
+		noError(t, g.auth.Users().Ban(t.Context(), iam.SystemIdentity(), noPassword.ID, iam.Ban{}))
 		login := func(identifier, password string) response {
 			return g.call(t, "POST", "/password/login", "", map[string]string{"identifier": identifier, "password": password})
 		}
 		for _, identifier := range []string{*banned.Email, banned.Username, *banned.Phone, *noPassword.Email, noPassword.Username, *noPassword.Phone, *unproven.Email, unproven.Username} {
-			login(identifier, "wrong-password").want(t, http.StatusUnauthorized, "invalid_credentials")
+			refused := login(identifier, "wrong-password")
+			refused.want(t, http.StatusUnauthorized, "invalid_credentials")
+			var env iam.ErrorEnvelope
+			if decode(t, refused.body, &env); env.Error.Metadata != nil {
+				t.Fatalf("wrong password for %s answered metadata %v", identifier, env.Error.Metadata)
+			}
 		}
 		for _, identifier := range []string{*banned.Email, banned.Username, *banned.Phone} {
-			login(identifier, authtest.Password).want(t, http.StatusUnauthorized, "user_banned")
+			refused := login(identifier, authtest.Password)
+			refused.want(t, http.StatusUnauthorized, "user_banned")
+			var env iam.ErrorEnvelope
+			if decode(t, refused.body, &env); env.Error.Metadata["until"] != until.Format(time.RFC3339) {
+				t.Fatalf("ban until %s answered metadata %v", until.Format(time.RFC3339), env.Error.Metadata)
+			}
 		}
 		// An answer that skips the password check comes many times sooner, on
 		// either side: for the account's state or for a missing account.

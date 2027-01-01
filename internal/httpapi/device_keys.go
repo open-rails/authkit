@@ -76,8 +76,10 @@ func (s *Service) handleDeviceKeyEnrollFinishPOST(w http.ResponseWriter, r *http
 		case errors.Is(err, authflow.ErrProofUnverifiable), errors.Is(err, authflow.ErrProofMismatch):
 			s.svc.RecordFailedDeviceKeyEnrollment(r.Context(), req.EnrollmentID)
 			s.fail(w, errmodel.CodeInvalidCode)
+		case errors.Is(err, errmodel.ErrUserBanned):
+			s.fail(w, errmodel.CodeInvalidCredentials) // without the ban's end
 		default:
-			s.writeError(w, remap(err, map[error]errmodel.Code{errmodel.ErrUserBanned: errmodel.CodeInvalidCredentials}))
+			s.writeError(w, err)
 		}
 		return
 	}

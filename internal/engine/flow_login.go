@@ -130,7 +130,7 @@ func (s *Engine) loginUserByUsername(ctx context.Context, username string) (*db.
 func loginRejection(err error) error {
 	switch {
 	case errors.Is(err, errmodel.ErrUserBanned):
-		return errmodel.ErrUserBanned
+		return errmodel.As(err) // with the ban's end
 	case errors.Is(err, errmodel.ErrPasswordResetEmailSent):
 		return errmodel.ErrPasswordResetEmailSent
 	case errors.Is(err, errmodel.ErrPasswordResetSupportRequired):

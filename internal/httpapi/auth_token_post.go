@@ -50,7 +50,7 @@ func (s *Service) handleAuthTokenPOST(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, errmodel.ErrUserBanned) {
 			// Authoritative about the whole browser: the cookie goes.
 			s.clearRefreshCookie(w, r)
-			s.fail(w, errmodel.CodeUserBanned)
+			s.writeError(w, err)
 			return
 		}
 		// Only a known credential refusal is a 401. Database, pool and signer

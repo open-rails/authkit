@@ -62,6 +62,12 @@ function mergeInto(target: Tree, source: Tree): Tree {
   return out
 }
 
+// Refusals that may state a time, each with the message that says it.
+const TIMED = [
+  ["rate_limited", "rate_limited_in"],
+  ["user_banned", "user_banned_until"],
+] as const
+
 /** Layers bundles over English; later bundles win, missing keys fall back. */
 export function resolveMessages(
   bundles?: AuthUiMessageBundle | readonly AuthUiMessageBundle[]
@@ -70,10 +76,12 @@ export function resolveMessages(
   let tree = en as unknown as Tree
   for (const bundle of list) {
     tree = mergeInto(tree, bundle as Tree)
-    const { rate_limited, rate_limited_in } = bundle.errors ?? {}
-    // A host's own words win over ours in another language.
-    if (rate_limited && !rate_limited_in)
-      tree = mergeInto(tree, { errors: { rate_limited_in: rate_limited } })
+    for (const [code, timed] of TIMED) {
+      const own = bundle.errors?.[code]
+      // A host's own words win over ours in another language.
+      if (own && !bundle.errors?.[timed])
+        tree = mergeInto(tree, { errors: { [timed]: own } })
+    }
   }
   return tree as unknown as AuthUiMessages
 }
@@ -140,6 +148,18 @@ function waitTime(seconds: unknown, language?: string): string | undefined {
   }
 }
 
+function dateTime(iso: unknown, language?: string): string | undefined {
+  if (typeof iso !== "string" || !language) return undefined
+  try {
+    return new Intl.DateTimeFormat(language.replace("_", "-"), {
+      dateStyle: "long",
+      timeStyle: "short",
+    }).format(new Date(iso))
+  } catch {
+    return undefined // not a language tag, or not a date
+  }
+}
+
 export function createTranslator(
   messages: AuthUiMessages,
   hostT?: AuthUiTranslate,
@@ -155,18 +175,21 @@ export function createTranslator(
     const own = lookup(messages, key)
     return own === undefined ? undefined : interpolate(own, vars)
   }
-  // The wait is written in the language of the sentence that holds it.
-  const rateLimited = (vars: MessageVars, seconds: unknown) => {
-    const key = "errors.rate_limited_in"
+  // The time is written in the language of the sentence that holds it.
+  const timed = (code: string, vars: MessageVars, metadata?: MessageVars) => {
+    const key = TIMED.find(([plain]) => plain === code)?.[1]
+    if (!key) return undefined
     const say = (from: typeof host, lang?: string) => {
-      const time = waitTime(seconds, lang)
-      return time && from(key, { ...vars, time })
+      const time =
+        key === "rate_limited_in"
+          ? waitTime(metadata?.retry_after_seconds, lang)
+          : dateTime(metadata?.until, lang)
+      return time && from(`errors.${key}`, { ...vars, time })
     }
-    const english =
-      messages.errors.rate_limited_in === en.errors.rate_limited_in
+    const english = messages.errors[key] === en.errors[key]
     return (
       say(host, language) ??
-      host("errors.rate_limited", vars) ??
+      host(`errors.${code}`, vars) ??
       say(translate, english ? "en" : language)
     )
   }
@@ -184,9 +207,7 @@ export function createTranslator(
             : undefined
         const all = { ...metadata, ...vars }
         const message =
-          (code === "rate_limited" &&
-            rateLimited(all, metadata?.retry_after_seconds)) ||
-          translate(`errors.${code}`, all)
+          timed(code, all, metadata) || translate(`errors.${code}`, all)
         if (message) return message
       }
       return (

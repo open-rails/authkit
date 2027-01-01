@@ -734,6 +734,7 @@ export const ja: AuthUiMessageBundle = {
     use_dpop_nonce:
       "サーバーのDPoP nonceを使ってリクエストを再試行する必要があります。",
     user_banned: "お使いのアカウントは無効になっています。",
+    user_banned_until: "お使いのアカウントは{time}まで利用を停止されています。",
     user_not_found: "ユーザーが見つかりません。",
     user_referenced: "このユーザーはまだ参照されています。",
     username_cannot_contain_at: "ユーザー名に @ は使用できません。",

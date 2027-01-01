@@ -68,7 +68,7 @@ func (s *Service) authResult(w http.ResponseWriter, r *http.Request, out authflo
 		res.Status = AuthDeviceVerificationRequired
 		res.DeviceVerification = deviceVerificationStep(out.UserID, out.Device)
 	default:
-		return AuthResult{}, errmodel.E(loginRejectionCode(out.Reason))
+		return AuthResult{}, errmodel.Recode(out.Reason, loginRejectionCode(out.Reason))
 	}
 	return res, nil
 }

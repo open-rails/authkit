@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `user_banned` says when the ban ends: `metadata.until` (RFC 3339, null for a ban without an end or a deleted account). It shows where `user_banned` already did, once the sign-in's proof is right; a wrong password still answers a bare `invalid_credentials`.
 - A sign-up or a password reset request refused for its input alone (a common password, a malformed address or username) gives its entry in the route's budget back, so the corrected try is not refused by the one-minute cooldown. `password_compromised` still spends it.
 - Request-scoped permission resolution & engine simplification (`authkit#521`): `verify.WithRequestMemo` preserves a lazy per-request memo across `Authenticate` → `Can`/`CanBatch`/`EffectivePermissions` (memoizing `AuthorityGroup`, `GroupUserAssignmentsForGroups`, `AccountSessionLive`, `UserMFAPolicy`, `MFAListFactorsByUser`), added batched `CanBatch` and user-first `AssignedScopes`/`AssignedGroupIDs`, exported direct `verify.ResolveTenantMember`, and fixed N+1 queries in `/me/permissions` and `/me/permissions/batch`. **Breaking:** `internal/engine` now requires `Deps.Postgres` (hard-cut PG-less ephemeral mode; DB-less verification remains in `verify.Verifier`).
 - `iam.UserUpdate.RemovePassword` deletes an account's password (system identity only, not beside `Password` or `PasswordHash`), revoking its sessions as a password change does: an importer follows the source system removing a password. A repeat changes nothing.

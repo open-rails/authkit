@@ -112,8 +112,8 @@ func (s *Engine) ConfirmPasswordReset(ctx context.Context, token, newPassword st
 	}
 	var proven []revokedSession
 	err = s.mutateCredentials(ctx, rt.UserID, nil, authflow.SessionRevokeReasonPasswordChange, func(tx pgx.Tx, q *db.Queries, account db.UserCredentialVersionForUpdateRow) error {
-		if account.DeletedAt != nil || banInForce(account.Banned, account.BannedUntil, time.Now()) {
-			return errmodel.ErrUserBanned
+		if err := accessRefused(account.DeletedAt, account.Banned, account.BannedUntil); err != nil {
+			return err
 		}
 		c := account.Email
 		if rt.Channel == "sms" {

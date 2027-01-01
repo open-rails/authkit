@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/open-rails/authkit/iam"
@@ -79,8 +78,8 @@ func (s *Engine) changePassword(ctx context.Context, userID, new string, keepSes
 	var proven []revokedSession
 	err = s.mutateCredentials(ctx, userID, keepSessionID, reason, func(tx pgx.Tx, q *db.Queries, account db.UserCredentialVersionForUpdateRow) error {
 		if grant != nil {
-			if account.DeletedAt != nil || banInForce(account.Banned, account.BannedUntil, time.Now()) {
-				return errmodel.ErrUserBanned
+			if err := accessRefused(account.DeletedAt, account.Banned, account.BannedUntil); err != nil {
+				return err
 			}
 			contact := account.Email
 			if grant.Channel == "sms" {

@@ -8701,6 +8701,26 @@
           "backup_codes"
         ]
       },
+      "BanEnd": {
+        "type": "object",
+        "properties": {
+          "until": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "RFC 3339, UTC"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "until"
+        ]
+      },
       "BanRequest": {
         "type": "object",
         "properties": {
@@ -15198,7 +15218,10 @@
     },
     "user_banned": {
       "status": 401,
-      "message": "Your account is disabled."
+      "message": "Your account is disabled.",
+      "metadata": {
+        "$ref": "#/components/schemas/BanEnd"
+      }
     },
     "user_not_found": {
       "status": 404,

@@ -31,7 +31,7 @@
   "AK-J03-C08": "one client address's resends and wrong codes leave a pending sign-up's own code good",
   "AK-J03-C09": "of two sign-ups for one name that both pass the name check, the second is refused (username_in_use) at once and the first confirms; the pending name refuses another sign-up and CreateUser, and lapses with its sign-up",
   "AK-J04-C04": "wrong-device proof and replay",
-  "AK-J04-C08": "wrong password answers alike and as slowly for banned, passwordless and missing accounts, and a missing account no sooner than a held one",
+  "AK-J04-C08": "wrong password answers alike and as slowly for banned, passwordless and missing accounts, and a missing account no sooner than a held one; only the right password shows a ban and its end",
   "AK-J04-C10": "password sign-in is limited per client address (an IPv6 /64) only: wrong passwords from many addresses never lock the owner out, and the guessing address is refused whichever accounts it named, its right password too",
   "AK-J05-C01": "refresh rotation and concurrent callers",
   "AK-J05-C02": "revoked current/other/all sessions",

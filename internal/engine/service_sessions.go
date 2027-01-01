@@ -459,8 +459,11 @@ func (s *Engine) lockAuthenticationAccount(ctx context.Context, q *db.Queries, u
 		return nil, err
 	}
 
-	if (!allowDeleted && account.DeletedAt != nil) || banInForce(account.Banned, account.BannedUntil, time.Now()) {
-		return nil, errmodel.ErrUserBanned
+	if allowDeleted {
+		account.DeletedAt = nil
+	}
+	if err := accessRefused(account.DeletedAt, account.Banned, account.BannedUntil); err != nil {
+		return nil, err
 	}
 	if expectedVersion > 0 && account.CredentialVersion != expectedVersion {
 		return nil, authflow.ErrProofUnverifiable
